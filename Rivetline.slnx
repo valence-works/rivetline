@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj" />
+  <Project Path="src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj" />
+</Solution>

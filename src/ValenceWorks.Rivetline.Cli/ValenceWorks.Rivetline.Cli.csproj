@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>rivetline</ToolCommandName>
+    <PackageId>ValenceWorks.Rivetline.Cli</PackageId>
+    <Description>Build locked OCI distributions with Rivetline.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/valence-works/rivetline</RepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj" />
+  </ItemGroup>
+</Project>
