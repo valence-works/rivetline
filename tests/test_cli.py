@@ -79,13 +79,16 @@ class TestDistribution(unittest.TestCase):
             timeout=90)
 
     def test_locked_preflight_rejects_missing_or_changed_package_before_any_docker(self):
-        archive = self.package("Elsa.Example", "1.0.0")
+        package_id = "Elsa.ActorFoundation.BuiltIn.Hosting"
+        self.package(package_id, "4.0.12-preview")
+        archive = self.package(package_id, "4.0.13-preview")
         original = archive.read_bytes()
         encoded = base64.b64encode(hashlib.sha512(original).digest()).decode()
         (self.root / "inventory.json").write_text(json.dumps({"schemaVersion": "2.0", "packages": [
-            {"id": "Elsa.Example", "version": "1.0.0", "hash": "sha512:" + encoded}
+            {"id": package_id, "version": "4.0.13-preview", "hash": "sha512:" + encoded}
         ]}))
-        self.write_recipe(self.target("studio"), self.target("server", packageFeed="feed", packageInventory="inventory.json"))
+        self.write_recipe(self.target("studio"), self.target(
+            "server", allowPrerelease=True, packageFeed="feed", packageInventory="inventory.json"))
         unavailable = self.build("no-lock", "--locked")
         self.assertNotEqual(unavailable.returncode, 0)
         self.assertIn("requires an existing distribution lock", unavailable.stderr)
@@ -101,7 +104,7 @@ class TestDistribution(unittest.TestCase):
 
         archive.unlink()
         missing = self.build("missing", "--locked")
-        self.assertIn("Missing package 'Elsa.Example 1.0.0'", missing.stderr)
+        self.assertIn("Missing package 'Elsa.ActorFoundation.BuiltIn.Hosting 4.0.13-preview'", missing.stderr)
         self.assertNotEqual(missing.returncode, 0)
         self.assertFalse((self.root / "missing" / self.receipt).exists())
         self.assertFalse(calls.exists())
