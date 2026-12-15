@@ -2,7 +2,7 @@ using ValenceWorks.Rivetline;
 
 if (args is ["--help"] or ["build", "--help"])
 {
-    Console.WriteLine("Usage: rivetline build --recipe FILE --lock FILE --output DIRECTORY [--locked]");
+    Console.WriteLine("Usage: rivetline build --recipe FILE --output DIRECTORY [--lock FILE] [--locked]");
     return 0;
 }
 
@@ -21,16 +21,26 @@ try
     Console.WriteLine(result.ReceiptPath);
     return 0;
 }
-catch (OperationCanceledException)
+catch (DistributionBuildCancelledException error)
 {
-    Console.Error.WriteLine("Rivetline build cancelled.");
+    PrintFailure(error.Failure);
     return 130;
 }
-catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException or
-    System.Text.Json.JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+catch (DistributionBuildException error)
+{
+    PrintFailure(error.Failure);
+    return 1;
+}
+catch (ArgumentException error)
 {
     Console.Error.WriteLine($"Rivetline build failed. {error.Message}");
     return 1;
+}
+
+static void PrintFailure(DistributionBuildFailure failure)
+{
+    var target = failure.Target is null ? "" : $" ({failure.Target})";
+    Console.Error.WriteLine($"Rivetline {failure.Category} during {failure.Phase}{target}. {failure.Diagnostic}");
 }
 
 static DistributionBuildRequest ReadRequest(string[] arguments)
@@ -53,10 +63,10 @@ static DistributionBuildRequest ReadRequest(string[] arguments)
             index + 1 == arguments.Length ||
             arguments[index + 1].StartsWith("--", StringComparison.Ordinal) ||
             !values.TryAdd(option, arguments[++index]))
-            throw new ArgumentException("Specify --recipe, --lock and --output once, optionally followed by --locked.");
+            throw new ArgumentException("Specify --recipe and --output once. Use --lock and --locked for a pinned replay.");
     }
 
-    if (values.Count != 3)
-        throw new ArgumentException("The build requires --recipe, --lock and --output.");
-    return new DistributionBuildRequest(values["--recipe"], values["--lock"], values["--output"], locked);
+    if (!values.ContainsKey("--recipe") || !values.ContainsKey("--output"))
+        throw new ArgumentException("The build requires --recipe and --output.");
+    return new DistributionBuildRequest(values["--recipe"], values["--output"], values.GetValueOrDefault("--lock"), locked);
 }

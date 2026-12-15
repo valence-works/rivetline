@@ -8,19 +8,22 @@ public interface IDistributionBuilder
     Task<DistributionBuildResult> BuildAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default);
 }
 
-public sealed record DistributionBuildRequest(string RecipePath, string LockPath, string OutputDirectory, bool RequireLock = false);
-public sealed record DistributionBuildResult(string ReceiptPath, DistributionBuildReceipt Receipt);
+public sealed record DistributionBuildRequest(string RecipePath, string OutputDirectory, string? LockPath = null, bool RequireLock = false,
+    IProgress<DistributionBuildProgress>? Progress = null);
+public sealed record DistributionBuildResult(string LockPath, string ReceiptPath, DistributionBuildReceipt Receipt);
 public sealed record DistributionBuildReceipt(
     int SchemaVersion,
     string BuilderVersion,
     string RecipeSha256,
     string LockSha256,
     SourceProvenance Source,
-    IReadOnlyList<TargetBuildReceipt> Targets);
+    IReadOnlyList<TargetBuildReceipt> Targets,
+    BuildToolchain Toolchain);
 public sealed record TargetBuildReceipt(
     string Name,
     string Platform,
     string BaseImage,
+    string BasePlatformDigest,
     string ImageManifestDigest,
     string ConfigDigest,
     string Archive,

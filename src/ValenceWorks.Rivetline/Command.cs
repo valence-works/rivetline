@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ValenceWorks.Rivetline;
@@ -6,9 +7,12 @@ namespace ValenceWorks.Rivetline;
 // The process lifecycle follows Nuplane Image Builder's MIT-licensed Command helper.
 internal static partial class Command
 {
+    private const int OutputLimit = 1024 * 1024;
+
     internal static async Task<string> RunAsync(string file, IReadOnlyList<string> arguments, string directory,
-        string operation, CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool captureOutput = false)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo(file)
         {
             WorkingDirectory = directory,
@@ -19,36 +23,57 @@ internal static partial class Command
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
 
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start {file}.");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The external tool could not start.");
+        var stdout = DrainAsync(process.StandardOutput, OutputLimit);
+        var stderr = DrainAsync(process.StandardError, OutputLimit);
         try
         {
             await process.WaitForExitAsync(cancellationToken);
         }
         catch (OperationCanceledException)
         {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
             await process.WaitForExitAsync(CancellationToken.None);
             await Task.WhenAll(stdout, stderr);
             throw;
         }
 
         await Task.WhenAll(stdout, stderr);
+        var output = await stdout;
+        var errors = await stderr;
         if (process.ExitCode != 0)
         {
-            // Provider diagnostics can contain authenticated source URLs or secret values supplied by the caller.
-            var diagnostics = NuGetCode().Matches((await stdout) + "\n" + (await stderr))
-                .Select(match => match.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-            var codes = string.Join(", ", diagnostics);
-            throw new InvalidOperationException($"{operation} failed with exit code {process.ExitCode}" +
-                (codes.Length == 0 ? "." : $" ({codes})."));
+            var codes = SafeCode().Matches(errors.Text + "\n" + output.Text)
+                .Select(match => match.Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Take(12);
+            throw new CommandFailure(process.ExitCode, string.Join(", ", codes));
         }
-
-        return (await stdout).Trim();
+        if (captureOutput && output.Truncated)
+            throw new InvalidDataException("External tool metadata exceeded the supported size.");
+        return captureOutput ? output.Text.Trim() : "";
     }
 
-    [GeneratedRegex(@"\bNU[0-9]{4}\b", RegexOptions.CultureInvariant)]
-    private static partial Regex NuGetCode();
+    private static async Task<(string Text, bool Truncated)> DrainAsync(StreamReader stream, int limit)
+    {
+        var retained = new StringBuilder();
+        var buffer = new char[4096];
+        var truncated = false;
+        int read;
+        while ((read = await stream.ReadAsync(buffer)) > 0)
+        {
+            var count = Math.Min(read, limit - retained.Length);
+            retained.Append(buffer, 0, count);
+            truncated |= count < read;
+        }
+        return (retained.ToString(), truncated);
+    }
+
+    [GeneratedRegex(@"\b(?:NU[0-9]{4}|exit code: [0-9]{1,3})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SafeCode();
+}
+
+internal sealed class CommandFailure(int exitCode, string diagnostic) : Exception
+{
+    internal int ExitCode { get; } = exitCode;
+    internal string Diagnostic { get; } = diagnostic;
 }

@@ -30,18 +30,28 @@ internal static class DistributionFiles
         await JsonSerializer.SerializeAsync(stream, value, Json, token);
     }
 
-    internal static async Task WriteNewAsync<T>(string path, T value, CancellationToken token)
+    internal static async Task<string> WriteNewAsync<T>(string path, T value, CancellationToken token)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             await WriteAsync(temporary, value, token);
+            var hash = await HashAsync(temporary, token);
+            token.ThrowIfCancellationRequested();
             File.Move(temporary, path);
+            return hash;
         }
-        finally
+        catch
         {
-            File.Delete(temporary);
+            TryCleanup(() => File.Delete(temporary));
+            throw;
         }
+    }
+
+    internal static void TryCleanup(Action action)
+    {
+        try { action(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     internal static async Task<string> HashAsync(string path, CancellationToken token)

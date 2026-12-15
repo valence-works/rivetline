@@ -8,18 +8,65 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
 {
     private const int Version = 1;
 
+    private readonly Action<string> deleteWorkspace;
+    private readonly Action<string> deleteMarker;
+
+    public DistributionBuilder() : this(path => Directory.Delete(path, recursive: true), File.Delete) { }
+
+    internal DistributionBuilder(Action<string> deleteWorkspace, Action<string> deleteMarker)
+    {
+        this.deleteWorkspace = deleteWorkspace;
+        this.deleteMarker = deleteMarker;
+    }
+
     public async Task<DistributionBuildResult> BuildAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        var token = cancellationToken;
+        var state = new BuildState(request?.Progress);
+        try
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            return await ExecuteAsync(request, state, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new DistributionBuildCancelledException(state.Failure(DistributionFailureCategory.Cancelled,
+                "The distribution build was cancelled."), cancellationToken);
+        }
+        catch (BuildInputException error)
+        {
+            throw new DistributionBuildException(state.Failure(error.Category, error.Message));
+        }
+        catch (CommandFailure error)
+        {
+            var diagnostic = error.Diagnostic.Length == 0 ? "" : $" ({error.Diagnostic})";
+            throw new DistributionBuildException(state.Failure(state.Category,
+                $"The external tool failed with exit code {error.ExitCode}{diagnostic}.", error.ExitCode));
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or
+            InvalidOperationException or System.Text.Json.JsonException or System.Xml.XmlException or
+            System.ComponentModel.Win32Exception or KeyNotFoundException or FormatException or OverflowException)
+        {
+            throw new DistributionBuildException(state.Failure(state.Category, state.Diagnostic));
+        }
+    }
+
+    private async Task<DistributionBuildResult> ExecuteAsync(DistributionBuildRequest request, BuildState state, CancellationToken token)
+    {
+        state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput);
+        token.ThrowIfCancellationRequested();
         var recipePath = Path.GetFullPath(request.RecipePath);
-        var lockPath = Path.GetFullPath(request.LockPath);
         var output = Path.GetFullPath(request.OutputDirectory);
+        var lockPath = request.LockPath is null ? Path.Combine(output, "distribution.lock.json") : Path.GetFullPath(request.LockPath);
         var recipeDirectory = Path.GetDirectoryName(recipePath)!;
-        if (SamePath(recipePath, lockPath) || Within(recipePath, output) || Within(lockPath, output))
-            throw new ArgumentException("Choose separate paths for the recipe, lock and build output.");
-        if (request.RequireLock && !File.Exists(lockPath))
-            throw new InvalidOperationException("The locked build requires an existing distribution lock.");
+        if (SamePath(recipePath, lockPath) || Within(recipePath, output) || SamePath(lockPath, output) ||
+            (Within(lockPath, output) && (!SamePath(Path.GetDirectoryName(lockPath)!, output) ||
+                ReservedOutputName(Path.GetFileName(lockPath)))))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Choose separate paths for the recipe, lock and build artifacts.");
+        if (request.RequireLock && (request.LockPath is null || !File.Exists(lockPath)))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, "The locked build requires an existing distribution lock supplied explicitly.");
+        if (request.LockPath is null && File.Exists(lockPath))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput,
+                "The default lock already exists. Supply it explicitly to replay into a new output directory.");
 
         var (recipe, recipeHash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(recipePath, token));
         ValidateRecipe(recipe);
@@ -28,8 +75,8 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         if (File.Exists(lockPath))
             (known, knownHash) = DistributionFiles.ReadSnapshot<DistributionLock>(await File.ReadAllBytesAsync(lockPath, token));
         if (known is not null && (known.SchemaVersion != Version || known.RecipeSha256 != recipeHash ||
-            known.Targets is null || !known.Targets.Select(item => item.Name).SequenceEqual(recipe.Targets.Select(item => item.Name))))
-            throw new InvalidOperationException("The existing distribution lock does not match the recipe.");
+            known.Targets is null || !known.Targets.Select(item => item?.Name).SequenceEqual(recipe.Targets.Select(item => item.Name))))
+            throw new BuildInputException(DistributionFailureCategory.Integrity, "The existing distribution lock does not match the recipe.");
 
         foreach (var target in recipe.Targets)
         {
@@ -37,80 +84,85 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             {
                 var path = Path.GetFullPath(source, recipeDirectory);
                 if (Within(output, path) || Within(path, output) || Within(lockPath, path))
-                    throw new ArgumentException($"The lock and output must be outside the input directories for '{target.Name}'.");
+                    throw new BuildInputException(DistributionFailureCategory.InvalidInput,
+                        "The lock and output must be outside the assembly input directories.");
             }
         }
 
+        state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
         Directory.CreateDirectory(output);
         var marker = Path.Combine(output, ".rivetline-building");
         var ownership = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        var workspace = Path.Combine(output, ".work");
+        var ownsWorkspace = false;
+        var buildStarted = false;
         try
         {
-            if (Directory.EnumerateFileSystemEntries(output).Any(entry => !SamePath(entry, marker)))
-                throw new InvalidOperationException("Choose an empty output directory for each distribution build.");
-
-            var workspace = Path.Combine(output, ".work");
+            if (Directory.EnumerateFileSystemEntries(output).Any(entry => !SamePath(entry, marker) && !SamePath(entry, lockPath)))
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Choose an empty output directory for each build.");
             Directory.CreateDirectory(workspace);
-            var phase = "preflight";
-            try
+            ownsWorkspace = buildStarted = true;
+
+            var planned = await PrepareAllAsync(recipe, known, recipeDirectory, workspace, state, token);
+            state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
+            var lockHash = knownHash ?? await DistributionFiles.WriteNewAsync(lockPath,
+                new DistributionLock(Version, recipeHash, planned.Select(item => item.Lock).ToArray()), token);
+            await VerifyInputsAsync();
+
+            state.Enter(DistributionBuildPhase.Assembly, DistributionFailureCategory.Assembly);
+            var toolchain = await ReadToolchainAsync(workspace, token);
+            var receipts = new List<TargetBuildReceipt>();
+            foreach (var target in planned)
+                receipts.Add(await BuildTargetAsync(target, toolchain.Builder, state, token));
+
+            state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
+            await VerifyInputsAsync();
+            foreach (var target in planned)
+                File.Move(Path.Combine(target.Workspace, target.Recipe.Name + ".oci.tar"),
+                    Path.Combine(output, target.Recipe.Name + ".oci.tar"));
+            var builderVersion = typeof(DistributionBuilder).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+            var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source, receipts, toolchain);
+            var receiptPath = Path.Combine(output, "build-receipt.json");
+            var result = new DistributionBuildResult(lockPath, receiptPath, receipt);
+            deleteWorkspace(workspace);
+            ownsWorkspace = false;
+            token.ThrowIfCancellationRequested();
+            await DistributionFiles.WriteNewAsync(receiptPath, receipt, token);
+            return result;
+
+            async Task VerifyInputsAsync()
             {
-                var planned = await PrepareAllAsync(recipe, known, recipeDirectory, workspace, token);
-                if (known is null)
-                {
-                    var written = new DistributionLock(Version, recipeHash, planned.Select(item => item.Lock).ToArray());
-                    await DistributionFiles.WriteNewAsync(lockPath, written, token);
-                }
-                var lockHash = knownHash ?? await DistributionFiles.HashAsync(lockPath, token);
                 if (await DistributionFiles.HashAsync(lockPath, token) != lockHash ||
                     await DistributionFiles.HashAsync(recipePath, token) != recipeHash)
-                    throw new InvalidOperationException("The recipe or lock changed during preflight.");
-
-                var receipts = new List<TargetBuildReceipt>();
-                foreach (var target in planned)
-                {
-                    phase = "assembling " + target.Recipe.Name;
-                    receipts.Add(await BuildTargetAsync(target, token));
-                }
-
-                phase = "writing the distribution receipt";
-                if (await DistributionFiles.HashAsync(lockPath, token) != lockHash ||
-                    await DistributionFiles.HashAsync(recipePath, token) != recipeHash)
-                    throw new InvalidOperationException("The recipe or lock changed during assembly.");
-                foreach (var target in planned)
-                    File.Move(Path.Combine(target.Workspace, target.Recipe.Name + ".oci.tar"),
-                        Path.Combine(output, target.Recipe.Name + ".oci.tar"));
-                var builderVersion = typeof(DistributionBuilder).Assembly
-                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-                var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source, receipts);
-                var receiptPath = Path.Combine(output, "build-receipt.json");
-                await DistributionFiles.WriteNewAsync(receiptPath, receipt, token);
-                return new DistributionBuildResult(receiptPath, receipt);
+                    throw new BuildInputException(DistributionFailureCategory.Integrity, "The recipe or lock changed during the build.");
             }
-            catch
-            {
-                try { await File.WriteAllTextAsync(Path.Combine(output, "build-failed.txt"), $"Build did not complete during {phase}.\n"); }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-                throw;
-            }
-            finally
-            {
-                Directory.Delete(workspace, recursive: true);
-            }
+        }
+        catch
+        {
+            if (buildStarted)
+                DistributionFiles.TryCleanup(() => File.WriteAllText(Path.Combine(output, "build-failed.txt"),
+                    $"Build did not complete during {state.Phase}.\n"));
+            if (ownsWorkspace)
+                DistributionFiles.TryCleanup(() => deleteWorkspace(workspace));
+            throw;
         }
         finally
         {
-            ownership.Dispose();
-            File.Delete(marker);
+            // The marker is advisory after the atomic receipt rename. It cannot revoke success or mask a failure.
+            DistributionFiles.TryCleanup(ownership.Dispose);
+            DistributionFiles.TryCleanup(() => deleteMarker(marker));
         }
     }
 
     private static async Task<IReadOnlyList<PreparedTarget>> PrepareAllAsync(DistributionRecipe recipe, DistributionLock? locked,
-        string recipeDirectory, string workspace, CancellationToken token)
+        string recipeDirectory, string workspace, BuildState state, CancellationToken token)
     {
         var staged = new List<PreparedTarget>(recipe.Targets.Count);
         for (var index = 0; index < recipe.Targets.Count; index++)
         {
             var target = recipe.Targets[index];
+            state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput, target.Name);
             var prior = locked?.Targets[index];
             if (prior is not null && (prior.Platform != target.Platform || prior.Packages is null))
                 throw new InvalidOperationException($"Target '{target.Name}' differs from its distribution lock.");
@@ -118,63 +170,99 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             var context = Path.Combine(directory, "context");
             var contextHash = await DistributionFiles.SnapshotAsync(Path.GetFullPath(target.Context, recipeDirectory), context, token);
             if (prior is not null && prior.ContextSha256 != contextHash)
-                throw new InvalidOperationException($"Assembly context changed for '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.Integrity, "The assembly context changed since the distribution was locked.");
             var dockerfilePath = Path.Combine(context, "Dockerfile");
             var dockerfile = await File.ReadAllTextAsync(dockerfilePath, token);
             if (FromInstruction().Matches(dockerfile).Count != 1 || !BaseInstruction().IsMatch(dockerfile) ||
                 FrontendInstruction().IsMatch(dockerfile))
                 throw new InvalidOperationException($"Target '{target.Name}' must use one FROM rivetline-base and Docker's bundled frontend.");
+            state.Enter(DistributionBuildPhase.PackageResolution, DistributionFailureCategory.Resolution, target.Name);
             var packageDirectory = Path.Combine(directory, "packages");
             var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token);
             var baseLayout = target.BaseLayout is null ? null : Path.GetFullPath(target.BaseLayout, recipeDirectory);
             staged.Add(new PreparedTarget(target, new TargetLock(target.Name, target.Platform,
-                prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout));
+                prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout, ""));
         }
 
         // Every target's package bytes and context are validated before invoking Docker.
         for (var index = 0; index < staged.Count; index++)
         {
             var target = staged[index];
-            var reference = await ResolveBaseAsync(target, locked is not null, token);
-            staged[index] = target with { Lock = target.Lock with { BaseImage = reference } };
+            state.Enter(DistributionBuildPhase.BaseResolution, target.BaseLayout is null
+                ? DistributionFailureCategory.Resolution : DistributionFailureCategory.Integrity, target.Recipe.Name);
+            var (reference, platformDigest) = await ResolveBaseAsync(target, locked is not null, token);
+            staged[index] = target with { Lock = target.Lock with { BaseImage = reference }, BasePlatformDigest = platformDigest };
         }
         return staged;
     }
 
-    private static async Task<string> ResolveBaseAsync(PreparedTarget target, bool hasLock, CancellationToken token)
+    private static async Task<(string Reference, string PlatformDigest)> ResolveBaseAsync(
+        PreparedTarget target, bool hasLock, CancellationToken token)
     {
         var requested = target.Recipe.BaseImage;
         var requestedDigest = requested.Contains('@') ? requested.Split('@')[1] : null;
         var repository = Repository(requested);
         var reference = !hasLock && requestedDigest is not null ? repository + "@" + requestedDigest : target.Lock.BaseImage;
-        if (!reference.Contains('@'))
+        if (!reference.Contains('@') && (hasLock || target.BaseLayout is not null))
+            throw new BuildInputException(DistributionFailureCategory.Integrity, "The base image requires a lock-pinned SHA-256 digest.");
+        if (reference.Contains('@'))
         {
-            if (hasLock || target.BaseLayout is not null)
-                throw new InvalidOperationException($"Target '{target.Recipe.Name}' requires a SHA-256 base digest.");
-            var digest = await Command.RunAsync("docker", ["buildx", "imagetools", "inspect", requested, "--format", "{{.Manifest.Digest}}"],
-                target.Workspace, $"Base resolution for '{target.Recipe.Name}'", token);
-            reference = repository + "@" + digest;
+            var pinned = reference.Split('@');
+            if (pinned.Length != 2 || pinned[0] != repository || !OciImages.IsDigest(pinned[1]) ||
+                (requestedDigest is not null && pinned[1] != requestedDigest))
+                throw new BuildInputException(DistributionFailureCategory.Integrity, "The base digest differs from its recipe or lock.");
+            if (target.BaseLayout is not null)
+                return (reference, await OciImages.VerifyBaseAsync(target.BaseLayout, pinned[1], target.Recipe.Platform, token));
         }
 
-        var pinned = reference.Split('@');
-        if (pinned.Length != 2 || pinned[0] != repository || !OciImages.IsDigest(pinned[1]) ||
-            (requestedDigest is not null && pinned[1] != requestedDigest))
-            throw new InvalidOperationException($"Target '{target.Recipe.Name}' has a base digest different from its recipe or lock.");
-        if (target.BaseLayout is not null)
-            await OciImages.VerifyBaseAsync(target.BaseLayout, pinned[1], target.Recipe.Platform, token);
-        return pinned[0] + "@" + pinned[1];
+        var metadata = await Command.RunAsync("docker",
+            ["buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}"],
+            target.Workspace, token, captureOutput: true);
+        using var description = System.Text.Json.JsonDocument.Parse(metadata);
+        var root = description.RootElement;
+        var digest = ReadBaseDigest(root);
+        if (reference.Contains('@') && reference != repository + "@" + digest)
+            throw new BuildInputException(DistributionFailureCategory.Integrity, "The registry returned a different base digest.");
+        var selected = root.TryGetProperty("manifests", out var children)
+            ? ReadBaseDigest(children.EnumerateArray().Single(item => item.TryGetProperty("platform", out var platform) &&
+                OciImages.MatchesPlatform(platform, target.Recipe.Platform)))
+            : digest;
+        return (repository + "@" + digest, selected);
     }
 
-    private static async Task<TargetBuildReceipt> BuildTargetAsync(PreparedTarget target, CancellationToken token)
+    private static string ReadBaseDigest(System.Text.Json.JsonElement descriptor)
+    {
+        var digest = descriptor.GetProperty("digest").GetString();
+        return digest is not null && OciImages.IsDigest(digest) ? digest :
+            throw new BuildInputException(DistributionFailureCategory.Integrity, "The registry returned an invalid base digest.");
+    }
+
+    private static async Task<BuildToolchain> ReadToolchainAsync(string workspace, CancellationToken token)
+    {
+        var sdk = await Command.RunAsync("dotnet", ["--version"], workspace, token, captureOutput: true);
+        var buildx = await Command.RunAsync("docker", ["buildx", "version"], workspace, token, captureOutput: true);
+        var builder = await Command.RunAsync("docker", ["buildx", "inspect", "--bootstrap"], workspace, token, captureOutput: true);
+        var name = BuilderName().Match(builder).Groups[1].Value;
+        var versions = BuildKitVersion().Matches(builder).Select(match => match.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var buildxVersion = ToolVersion().Match(buildx).Value;
+        if (!ToolVersion().IsMatch(sdk) || ToolVersion().Match(sdk).Value != sdk ||
+            name.Length == 0 || buildxVersion.Length == 0 || versions.Length == 0)
+            throw new InvalidDataException("Unable to identify the effective build tools.");
+        return new BuildToolchain(sdk, buildxVersion, name, versions);
+    }
+
+    private static async Task<TargetBuildReceipt> BuildTargetAsync(PreparedTarget target, string builder, BuildState state, CancellationToken token)
     {
         var name = target.Recipe.Name;
+        state.Enter(DistributionBuildPhase.Assembly, DistributionFailureCategory.Assembly, name);
         var archive = name + ".oci.tar";
         var context = Path.Combine(target.Workspace, "context");
         var outputPath = Path.Combine(target.Workspace, archive);
         var selectedDockerfile = Path.Combine(target.Workspace, "Dockerfile");
         var arguments = new List<string>
         {
-            "buildx", "build", "--platform", target.Recipe.Platform, "--pull=false", "--network", "none",
+            "buildx", "build", "--builder", builder, "--platform", target.Recipe.Platform, "--pull=false", "--network", "none",
             "--provenance=false", "--sbom=false", "--progress=plain", "--output", $"type=oci,dest={archive}",
             "--label", "org.opencontainers.image.base.name=" + target.Lock.BaseImage,
             "--build-context", "rivetline-packages=./packages"
@@ -189,14 +277,15 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         }
         else
         {
-            originalDockerfile = BaseInstruction().Replace(originalDockerfile, "FROM " + target.Lock.BaseImage);
+            originalDockerfile = BaseInstruction().Replace(originalDockerfile, "FROM " + Repository(target.Lock.BaseImage) + "@" + target.BasePlatformDigest);
         }
 
         await File.WriteAllTextAsync(selectedDockerfile, originalDockerfile, new UTF8Encoding(false), token);
         arguments.AddRange(["--file", "Dockerfile", "./context"]);
-        await Command.RunAsync("docker", arguments, target.Workspace, $"OCI assembly for '{name}'", token);
+        await Command.RunAsync("docker", arguments, target.Workspace, token);
+        state.Enter(DistributionBuildPhase.ArtifactVerification, DistributionFailureCategory.Integrity, name);
         var (manifest, config) = await OciImages.DescribeArchiveAsync(outputPath, target.Recipe.Platform, token);
-        return new TargetBuildReceipt(name, target.Recipe.Platform, target.Lock.BaseImage, manifest, config,
+        return new TargetBuildReceipt(name, target.Recipe.Platform, target.Lock.BaseImage, target.BasePlatformDigest, manifest, config,
             archive, await DistributionFiles.HashAsync(outputPath, token), target.Lock.Packages);
     }
 
@@ -232,8 +321,50 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             !Path.IsPathRooted(relative);
     }
 
+    private static bool ReservedOutputName(string name) =>
+        new[] { ".work", ".rivetline-building", "build-receipt.json", "build-failed.txt" }.Contains(name, StringComparer.OrdinalIgnoreCase) ||
+        name.EndsWith(".oci.tar", StringComparison.OrdinalIgnoreCase);
+
     private static bool SamePath(string path, string other) => Path.GetRelativePath(path, other) == ".";
-    private sealed record PreparedTarget(TargetRecipe Recipe, TargetLock Lock, string Workspace, string? BaseLayout);
+    private sealed record PreparedTarget(TargetRecipe Recipe, TargetLock Lock, string Workspace, string? BaseLayout,
+        string BasePlatformDigest);
+
+    private sealed class BuildState(IProgress<DistributionBuildProgress>? progress)
+    {
+        private string? target;
+        internal DistributionBuildPhase Phase { get; private set; }
+        internal DistributionFailureCategory Category { get; private set; }
+        internal string Diagnostic => Phase switch
+        {
+            DistributionBuildPhase.Inputs => "The recipe, lock or assembly inputs are invalid or unreadable.",
+            DistributionBuildPhase.PackageResolution => "The package inputs could not be resolved or verified.",
+            DistributionBuildPhase.BaseResolution => "The pinned base image could not be resolved or verified.",
+            DistributionBuildPhase.Assembly => "The OCI assembly or build tool configuration failed.",
+            DistributionBuildPhase.ArtifactVerification => "The exported OCI image is incomplete or inconsistent.",
+            _ => "The output could not be written or finalized."
+        };
+
+        internal void Enter(DistributionBuildPhase phase, DistributionFailureCategory category, string? name = null)
+        {
+            Phase = phase;
+            Category = category;
+            target = name;
+            progress?.Report(new DistributionBuildProgress(phase, name));
+        }
+
+        internal DistributionBuildFailure Failure(DistributionFailureCategory category, string diagnostic, int? exitCode = null) =>
+            new(Phase, target, category, diagnostic, exitCode);
+    }
+
+    [GeneratedRegex(@"^Name:[ \t]+([a-zA-Z0-9._-]+)[ \t]*\r?$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex BuilderName();
+
+    [GeneratedRegex(@"^BuildKit version:[ \t]+(v?[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+-]*)[ \t]*\r?$",
+        RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex BuildKitVersion();
+
+    [GeneratedRegex(@"\bv?[0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9.+-]*", RegexOptions.CultureInvariant)]
+    private static partial Regex ToolVersion();
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9_-]{0,62}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TargetName();

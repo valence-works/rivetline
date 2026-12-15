@@ -10,7 +10,20 @@ dotnet tool run rivetline -- build \
   --output ./artifacts/elsa-core
 ```
 
-The workspace needs .NET 10 and a Docker Buildx builder with the OCI exporter. Use a new or empty output directory. With no existing lock, the builder resolves the package graph for each target, snapshots the complete distribution lock once, then builds every target from it. `--locked` requires the existing lock. Review or explicitly replace a lock when changing the recipe or a staged assembly context.
+The workspace needs .NET 10 and a Docker Buildx builder with the OCI exporter. Use a new or empty output directory. Omit `--lock` to resolve once and create `distribution.lock.json` in the output directory. An explicit path replays an existing lock or creates the named file on fresh resolution. `--locked` requires an explicit path to an existing lock, and replay leaves its bytes intact. To replay a generated default lock, pass its path and choose a new output directory.
+
+Embedded consumers use the same SDK. The lock and receipt paths are returned as absolute paths.
+
+```csharp
+IDistributionBuilder builder = new DistributionBuilder();
+var result = await builder.BuildAsync(
+    new DistributionBuildRequest(RecipePath: recipePath, OutputDirectory: outputDirectory),
+    cancellationToken);
+```
+
+The [packed SDK example](examples/LocalConsumer) uses the file-based recipe API. Packboat can retain the returned lock with its build record and pass it to the SDK for a pinned replay. The consumer owns package selection, runtime verification and promotion.
+
+The SDK exposes sanitized failures with phase, target, category, diagnostic and optional process exit code. Cancellation throws `DistributionBuildCancelledException`, an `OperationCanceledException`. Set `Progress` on the request to observe phase and target changes. Raw subprocess streams are excluded.
 
 ## Recipe
 
@@ -36,11 +49,11 @@ A recipe names the source Git revision and one or more Linux image targets. Each
 }
 ```
 
-Use either an explicit `nuGetConfig` or a local `packageFeed` to resolve `packages`. Exact versions remain exact. A null selects the newest eligible stable version through NuGet's floating version rules. Set `allowPrerelease` to include prereleases. The target framework defaults to `net10.0`.
+Use either an explicit `nuGetConfig` or a local `packageFeed` to resolve `packages`. A string names an exact direct package version. Use JSON null for a floating direct version. NuGet selects the latest eligible stable direct version by default and includes prereleases when `allowPrerelease` is true. NuGet resolves transitives using the packages’ own dependency ranges and its normal resolution rules. Arbitrary version ranges in the recipe are unsupported. Conflicting constraints fail resolution. A newer package becomes eligible during fresh resolution. Locked replay preserves the selected identities and archive hashes.
 
-Consumers that already have a Nuplane 2.0 package lock can specify that file in `packageInventory` instead of `packages`. A local `packageFeed` must contain the archive for each exact package. The builder checks package membership, embedded identities and SHA-512 hashes for every target before Docker starts. The named context `rivetline-packages` exposes the checked archives and the generated `nuplane.lock.json` and `profile-desired.json`. Copy the files into the locations your host uses.
+Consumers can supply an already selected baked inventory in `packageInventory` using Nuplane 2.0 format. A local `packageFeed` supplies those exact archives. This mode preserves the consumer’s chosen baked subset and bypasses graph resolution. In `packages` mode the resolved archives form the staged inventory. The trusted Dockerfile determines which staged files the image actually contains. The `rivetline-packages` build context provides the checked archives and the generated `nuplane.lock.json` and `profile-desired.json` integration files for Nuplane hosts. The consumer owns its shell settings and host compatibility.
 
-Rivetline writes one `<target>.oci.tar` per target and a single `build-receipt.json` after the distribution succeeds. The receipt binds recipe, lock, builder, source, platform, package and OCI digests. OCI archives can be inspected or imported independently of the producing builder. Rivetline builds artifacts locally. Publication and deployment use their own workflows.
+Rivetline verifies the exported OCI graph and writes one `<target>.oci.tar` per target. The atomic creation of `build-receipt.json` commits the distribution. Archives left without that receipt are incomplete and ineligible for publication. The receipt binds recipe, lock, builder, source, platform, package and OCI digests, including the selected base manifest for the target platform. It records the effective .NET SDK, Buildx version, selected builder and reported BuildKit worker versions. CI can select a pinned Buildx builder with `BUILDX_BUILDER`. A locked rebuild can differ at the byte level. Promote the exact artifacts that passed qualification.
 
 The process helper derives from [Nuplane Image Builder at db86fad](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2), copyright Valence Works, under the MIT license. NuGet resolves dependency graphs, and the consuming host owns CShells configuration and installed acceptance.
 
@@ -48,3 +61,5 @@ The process helper derives from [Nuplane Image Builder at db86fad](https://githu
 dotnet build Rivetline.slnx -c Release
 python3 tests/test_cli.py -v
 ```
+
+To run the native packed-SDK example with a separate Docker image store, first pack the SDK into a local feed, then run `bash tests/test_real_build.sh FEED NEW_OUTPUT_DIRECTORY VERSION`. This witness uses a privileged nested Docker daemon with networking disabled.

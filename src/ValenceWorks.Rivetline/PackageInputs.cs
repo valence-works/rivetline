@@ -18,16 +18,17 @@ internal static partial class PackageInputs
         if (target.PackageInventory is not null)
         {
             if (target.PackageFeed is null || roots.Count != 0 || target.NuGetConfig is not null || locked?.NuGetLock is not null)
-                throw new InvalidOperationException($"Target '{target.Name}' needs an offline feed with its imported Nuplane inventory.");
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' needs an offline feed with its imported Nuplane inventory.");
             var inventory = await DistributionFiles.ReadAsync<NuplaneInventory>(
                 Path.GetFullPath(target.PackageInventory, recipeDirectory), token, lenient: true);
-            if (inventory.SchemaVersion != "2.0" || inventory.Packages is null)
-                throw new InvalidOperationException($"Target '{target.Name}' needs a Nuplane 2.0 package inventory.");
+            if (inventory.SchemaVersion != "2.0" || inventory.Packages is null ||
+                inventory.Packages.Any(package => package is null || package.Hash is null))
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' needs a Nuplane 2.0 package inventory.");
             var archives = Normalize(inventory.Packages.Select(package =>
                 new PackageArchive(package.Id, package.Version, package.Hash.StartsWith("sha512:", StringComparison.Ordinal)
                     ? package.Hash[7..] : package.Hash)), target);
             if (locked is not null && !archives.SequenceEqual(locked.Packages))
-                throw new InvalidOperationException($"Target '{target.Name}' has a package inventory different from the distribution lock.");
+                throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has a package inventory different from the distribution lock.");
             var feed = Path.GetFullPath(target.PackageFeed, recipeDirectory);
             await CopyLockedAsync(archives, Directory.EnumerateFiles(feed, "*.nupkg"), destination, target, token);
             return (archives, null);
@@ -36,12 +37,12 @@ internal static partial class PackageInputs
         if (roots.Count == 0)
         {
             if (locked is not null && (locked.Packages.Count != 0 || locked.NuGetLock is not null))
-                throw new InvalidOperationException($"Target '{target.Name}' has packages that are missing from the recipe.");
+                throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has packages that are missing from the recipe.");
             return ([], null);
         }
 
-        if (!Framework().IsMatch(target.TargetFramework))
-            throw new InvalidOperationException($"Target '{target.Name}' has an invalid .NET target framework.");
+        if (!Framework().IsMatch(target.TargetFramework ?? ""))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' has an invalid .NET target framework.");
         var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (id, value) in roots)
         {
@@ -50,18 +51,18 @@ internal static partial class PackageInputs
                 ? (target.AllowPrerelease ? "*-*" : "*")
                 : $"[{ExactVersion(value, target).ToNormalizedString()}]";
             if (!pins.TryAdd(id, pin))
-                throw new InvalidOperationException($"Duplicate package ID '{id}' in '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Duplicate package ID '{id}' in '{target.Name}'.");
         }
 
         if (locked is not null && locked.NuGetLock is not { ValueKind: JsonValueKind.Object })
-            throw new InvalidOperationException($"Target '{target.Name}' is missing its NuGet restore lock.");
+            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' is missing its NuGet restore lock.");
 
         var project = Path.Combine(workspace, "Restore.csproj");
         var packages = Path.Combine(workspace, "nuget");
         var lockPath = Path.Combine(workspace, "packages.lock.json");
         var config = Path.Combine(workspace, "NuGet.Config");
         if (target.NuGetConfig is not null && target.PackageFeed is not null)
-            throw new InvalidOperationException($"Target '{target.Name}' must choose a NuGet configuration or an offline package feed.");
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' must choose a NuGet configuration or an offline package feed.");
         if (target.NuGetConfig is not null)
         {
             config = Path.GetFullPath(target.NuGetConfig, recipeDirectory);
@@ -74,7 +75,7 @@ internal static partial class PackageInputs
         }
         else
         {
-            throw new InvalidOperationException($"Target '{target.Name}' must explicitly configure its NuGet sources.");
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' must explicitly configure its NuGet sources.");
         }
 
         new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
@@ -87,14 +88,16 @@ internal static partial class PackageInputs
         var arguments = new List<string>
         {
             "restore", project, "--configfile", config, "--packages", packages, "--lock-file-path", lockPath,
-            "--no-http-cache", "-p:RestoreFallbackFolders=", "-p:DisableImplicitNuGetFallbackFolder=true"
+            "--no-http-cache", "-p:RestoreFallbackFolders=", "-p:DisableImplicitNuGetFallbackFolder=true",
+            "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false",
+            "-p:ImportDirectoryPackagesProps=false", "-p:ImportDirectorySolutionProps=false"
         };
         if (locked?.NuGetLock is { } restoreLock)
         {
             await File.WriteAllTextAsync(lockPath, restoreLock.GetRawText(), token);
             arguments.Add("--locked-mode");
         }
-        await Command.RunAsync("dotnet", arguments, workspace, $"NuGet restore for '{target.Name}'", token);
+        await Command.RunAsync("dotnet", arguments, workspace, token);
 
         using var assets = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(workspace, "obj", "project.assets.json"), token));
         var found = new List<PackageArchive>();
@@ -118,10 +121,10 @@ internal static partial class PackageInputs
             var actual = resolved.SingleOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
             if (actual is null || (version is not null && !VersionComparer.VersionRelease.Equals(
                     ExactVersion(version, target), ExactVersion(actual.Version, target))))
-                throw new InvalidOperationException($"NuGet did not resolve the requested package '{id}' in '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"NuGet did not resolve the requested package '{id}' in '{target.Name}'.");
         }
         if (locked is not null && !resolved.SequenceEqual(locked.Packages))
-            throw new InvalidOperationException($"Target '{target.Name}' has resolved package bytes different from its distribution lock.");
+            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has resolved package bytes different from its distribution lock.");
         await CopyLockedAsync(resolved, Directory.EnumerateFiles(packages, "*.nupkg", SearchOption.AllDirectories),
             destination, target, token);
         using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(lockPath, token));
@@ -136,15 +139,23 @@ internal static partial class PackageInputs
         {
             var name = ArchiveName(package.Id, package.Version);
             var paths = feed[name].ToArray();
+            token.ThrowIfCancellationRequested();
             if (paths.Length != 1)
-                throw new InvalidOperationException($"{(paths.Length == 0 ? "Missing" : "Ambiguous")} package '{package.Id} {package.Version}' for '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.Integrity, $"{(paths.Length == 0 ? "Missing" : "Ambiguous")} package '{package.Id} {package.Version}' for '{target.Name}'.");
             var staged = Path.Combine(destination, name);
             await DistributionFiles.CopyAsync(paths[0], staged, token);
             if (await FileHashAsync(staged, token) != package.Sha512)
-                throw new InvalidOperationException($"Archive hash changed for '{package.Id} {package.Version}' in '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.Integrity, $"Archive hash changed for '{package.Id} {package.Version}' in '{target.Name}'.");
             CheckIdentity(staged, package, target);
         }
 
+        await WriteNuplaneMetadataAsync(selected, destination, token);
+    }
+
+    // These optional files are a convention for Nuplane hosts. The archive inventory belongs to the distribution.
+    private static async Task WriteNuplaneMetadataAsync(IReadOnlyList<PackageArchive> selected,
+        string destination, CancellationToken token)
+    {
         var timestamp = DateTimeOffset.UnixEpoch;
         await DistributionFiles.WriteAsync(Path.Combine(destination, "nuplane.lock.json"), new
         {
@@ -167,14 +178,14 @@ internal static partial class PackageInputs
         var entry = archive.Entries.SingleOrDefault(item =>
             !item.FullName.Contains('/') && item.Name.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase));
         if (entry is null || entry.Length > 2 * 1024 * 1024)
-            throw new InvalidOperationException($"Package '{package.Id} {package.Version}' requires a valid NuGet manifest.");
+            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Package '{package.Id} {package.Version}' requires a valid NuGet manifest.");
         using var stream = entry.Open();
         var metadata = XDocument.Load(stream).Root?.Elements().SingleOrDefault(node => node.Name.LocalName == "metadata");
         var id = metadata?.Elements().SingleOrDefault(node => node.Name.LocalName == "id")?.Value;
         var version = metadata?.Elements().SingleOrDefault(node => node.Name.LocalName == "version")?.Value;
         if (!package.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || version is null ||
             !VersionComparer.VersionRelease.Equals(ExactVersion(package.Version, target), ExactVersion(version, target)))
-            throw new InvalidOperationException($"Archive identity differs from '{package.Id} {package.Version}' in '{target.Name}'.");
+            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Archive identity differs from '{package.Id} {package.Version}' in '{target.Name}'.");
     }
 
     private static PackageArchive[] Normalize(IEnumerable<PackageArchive> packages, TargetRecipe target)
@@ -187,7 +198,7 @@ internal static partial class PackageInputs
             Span<byte> digest = stackalloc byte[64];
             if (!ids.Add(package.Id) ||
                 !Convert.TryFromBase64String(package.Sha512, digest, out var length) || length != digest.Length)
-                throw new InvalidOperationException($"Duplicate package identity or invalid SHA-512 for '{package.Id}' in '{target.Name}'.");
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Duplicate package identity or invalid SHA-512 for '{package.Id}' in '{target.Name}'.");
             return new PackageArchive(package.Id, version, Convert.ToBase64String(digest));
         }).OrderBy(package => package.Id, StringComparer.OrdinalIgnoreCase).ToArray();
     }
@@ -195,13 +206,13 @@ internal static partial class PackageInputs
     private static void ValidateId(string id, TargetRecipe target)
     {
         if (string.IsNullOrEmpty(id) || !PackageId().IsMatch(id))
-            throw new InvalidOperationException($"Target '{target.Name}' contains an invalid NuGet package ID.");
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' contains an invalid NuGet package ID.");
     }
 
     private static NuGetVersion ExactVersion(string value, TargetRecipe target)
     {
         if (!NuGetVersion.TryParse(value, out var version) || (version.IsPrerelease && !target.AllowPrerelease))
-            throw new InvalidOperationException($"Target '{target.Name}' requires exact NuGet versions and explicit permission for prereleases.");
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' requires exact NuGet versions and explicit permission for prereleases.");
         return version;
     }
 
