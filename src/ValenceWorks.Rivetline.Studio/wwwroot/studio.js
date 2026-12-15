@@ -187,7 +187,7 @@ function recipesPage() {
       archived: recipe.archived,
       search: [recipe.name, base?.name, recipe.platform].join(' '),
       columns: [
-        [link(recipe.name, directions('recipes', recipe.id)), node('small', {}, recipe.archived ? 'Archived' : 'Recipe')],
+        [link(recipe.name, directions('recipes', recipe.id)), recipe.archived ? node('small', {}, 'Archived') : null],
         base?.name ?? 'Unknown base',
         recipe.platform,
         build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'
@@ -346,9 +346,9 @@ async function recipePage(id, query, token) {
 
   const related = recipe ? state.builds.filter(build => build.edition.id === recipe.id) : [];
   const side = [
-    panel('Build history', related.length ? node('div', { class: 'stack' }, related.slice(0, 6).map(build =>
+    recipe ? panel('Build history', related.length ? node('div', { class: 'stack' }, related.slice(0, 6).map(build =>
       node('div', { class: 'pills' }, link(formatTime(build.createdAt), directions('builds', build.id)), status(build.status))))
-      : p('Build this recipe to generate a lock and verified OCI archive.', 'hint')),
+      : p('Build this recipe to generate a lock and verified OCI archive.', 'hint')) : null,
     panel('Inputs', node('div', { class: 'stack' },
       link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
   ];
