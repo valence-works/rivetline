@@ -80,7 +80,7 @@ def run_image(receipt, original, expected_status, proof):
     else:
         raise AssertionError("Docker did not load the verified image.")
 
-    container = docker("run", "-d", "--rm", "--network", "none", "--pull", "never", tag, capture_output=True).stdout.strip()
+    container = docker("run", "-d", "--network", "none", "--pull", "never", tag, capture_output=True).stdout.strip()
     try:
         deadline = time.monotonic() + 35
         while time.monotonic() < deadline:
@@ -106,8 +106,8 @@ def run_image(receipt, original, expected_status, proof):
         docker("logs", container)
         raise TimeoutError("The stock CShells host did not become ready.")
     finally:
-        docker("stop", container, stdout=subprocess.DEVNULL)
-        docker("image", "rm", tag, stdout=subprocess.DEVNULL)
+        docker("rm", "-f", container, stdout=subprocess.DEVNULL)
+        subprocess.run(["docker", "image", "rm", tag], stdout=subprocess.DEVNULL, check=False)
 
 
 def verify(origin, cli, proof):

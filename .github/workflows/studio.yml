@@ -37,7 +37,6 @@ jobs:
     env:
       RIVETLINE_STUDIO_PORT: "5187"
       RIVETLINE_BUILDER: rivetline-studio-worker
-      BUILDX_BUILDER: rivetline-studio-replay
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
       DOTNET_NOLOGO: "true"
     steps:
@@ -65,6 +64,8 @@ jobs:
             --tool-path "$RUNNER_TEMP/rivetline-bin" --configfile "$RUNNER_TEMP/Rivetline.NuGet.Config"
 
       - name: Verify the editions and replay the downloaded lock
+        env:
+          BUILDX_BUILDER: rivetline-studio-replay
         run: |
           set -euo pipefail
           docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
