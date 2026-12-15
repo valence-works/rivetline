@@ -1,5 +1,7 @@
 # Rivetline
 
+Rivetline builds Docker images for modular ASP.NET Core apps. It can bake selected NuGet packages into a host image so Nuplane can load their assemblies from disk at startup and CShells can enable the configured features. See [Package a modular ASP.NET Core app](docs/modular-apps.md) for the build and startup flow.
+
 Rivetline builds a distribution of named OCI images from one recipe and one package lock. The SDK and .NET tool use the same builder.
 
 [Documentation](docs/README.md) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md)

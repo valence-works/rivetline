@@ -1,5 +1,7 @@
 # Quickstart
 
+This example exercises the CLI with a small image. For a host that loads features from baked NuGet packages, see [Package a modular ASP.NET Core app](modular-apps.md).
+
 Build a Linux container from a pinned Alpine base, then replay its lock. This example uses a local copy of the preview tool and downloads the base from Docker Hub.
 
 ## Prerequisites
