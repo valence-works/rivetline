@@ -7,7 +7,7 @@ var started = Environment.GetEnvironmentVariable("RIVETLINE_TEST_STARTED") ?? "e
 IDistributionBuilder builder = scenario switch
 {
     "marker-cleanup" => new DistributionBuilder(path => Directory.Delete(path, true),
-        _ => throw new UnauthorizedAccessException("sensitive fail detail")),
+        _ => throw new InvalidOperationException("sensitive fail detail")),
     "workspace-cleanup" or "preserve-original" => new DistributionBuilder(
         _ => throw new IOException("sensitive fail detail"), File.Delete),
     _ => new DistributionBuilder()

@@ -51,7 +51,10 @@ internal static class DistributionFiles
     internal static void TryCleanup(Action action)
     {
         try { action(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch
+        {
+            // Cleanup is secondary to both the original failure and the already committed receipt.
+        }
     }
 
     internal static async Task<string> HashAsync(string path, CancellationToken token)
