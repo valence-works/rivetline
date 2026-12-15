@@ -1,32 +1,59 @@
-// Adapted from the Image Builder workbench's local API and job polling pattern.
 const element = id => document.getElementById(id);
-const terminal = new Set(['Verified', 'Failed', 'Interrupted']);
+const view = element('view');
+const zero = '00000000-0000-0000-0000-000000000000';
+const sections = { recipes: 'Recipes', bases: 'Base images', sources: 'Package sources', builds: 'Builds' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
-  PackageResolution: 'Verifying the baked packages',
+  PackageResolution: 'Verifying baked packages',
   BaseResolution: 'Checking the pinned base image',
   Assembly: 'Assembling the image with Buildx',
   ArtifactVerification: 'Verifying the OCI archive',
   Completion: 'Receipt committed'
 };
-
-let settings;
-let editions = [];
-let selected;
-let builds = [];
-let activeBuild;
+const activeBuild = build => ['Queued', 'Running'].includes(build.status);
+const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
+let pageChange = 0;
 let refreshTimer;
+let submitTask;
 
-async function request(path, body) {
-  const options = body === undefined ? {} : {
+function node(tag, attributes = {}, ...children) {
+  const part = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith('on')) part.addEventListener(name.slice(2), value);
+    else if (typeof value === 'boolean') part.toggleAttribute(name, value);
+    else if (value !== undefined && value !== null) part.setAttribute(name, value);
+  }
+  part.append(...children.flat().filter(child => child !== null && child !== undefined));
+  return part;
+}
+
+const p = (text, className = '') => node('p', { class: className }, text);
+const label = (title, input, hint) => node('label', { class: 'field' }, title, input, hint ? node('span', { class: 'hint' }, hint) : null);
+const link = (text, href, className = 'entity') => node('a', { href, class: className }, text);
+const button = (text, onclick, className = '') => node('button', { type: 'button', onclick, class: className }, text);
+const primaryLink = (text, href) => link(text, href, 'button primary');
+const status = text => node('span', { class: 'status ' + text.toLowerCase() }, text);
+const archived = entry => status(entry.archived ? 'Archived' : 'Active');
+const directions = (section, id) => '#/' + section + (id ? '/' + id : '');
+const baseById = id => state.bases.find(base => base.id === (id ?? zero));
+const sourceById = id => state.sources.find(source => source.id === (id ?? zero));
+const formatTime = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const shortReference = value => value.split('@')[0];
+const latestBuild = id => state.builds.find(build => build.edition.id === id);
+
+async function api(path, body) {
+  const post = body !== undefined;
+  const response = await fetch('/api' + path, post ? {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Rivetline-Studio': '1' },
-    body: JSON.stringify(body)
-  };
-  const response = await fetch('/api' + path, options);
+    headers: {
+      'X-Rivetline-Studio': '1',
+      'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json'
+    },
+    body: body instanceof Blob ? body : JSON.stringify(body)
+  } : {});
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || 'The Studio request failed.');
+    throw new Error(error.error || 'Studio could not complete this request.');
   }
   return response.json();
 }
@@ -36,198 +63,504 @@ function notice(text = '', error = false) {
   element('notice').classList.toggle('error', error);
 }
 
-function surfaceError(error) {
+function showError(error) {
   notice(error.message, true);
 }
 
-function renderEditions() {
-  element('no-editions').hidden = editions.length > 0;
-  element('edition-list').replaceChildren(...editions.map(edition => {
-    const link = document.createElement('a');
-    link.className = 'edition-link';
-    link.href = '#edition-' + edition.id;
-    link.textContent = edition.name;
-    if (edition.id === selected?.id) link.setAttribute('aria-current', 'page');
-    const label = document.createElement('small');
-    label.textContent = edition.helloEnabled ? 'Hello enabled' : 'Hello disabled';
-    link.append(label);
-    return link;
-  }));
+function connection(ready) {
+  element('connection-dot').classList.toggle('ready', ready);
+  element('connection').textContent = ready ? 'Local worker connected' : 'Worker unavailable';
 }
 
-function updateSelected(edition) {
-  selected = edition;
-  element('edition-title').textContent = edition.name;
-  element('edition-name').value = edition.name;
-  element('platform').value = edition.platform;
-  element('hello-enabled').checked = edition.helloEnabled;
-  renderEditions();
+function heading(title, description, actions = []) {
+  return node('div', { class: 'page-title' },
+    node('div', {}, node('h1', {}, title), description ? p(description) : null),
+    node('div', { class: 'actions' }, actions)
+  );
 }
 
-async function select(id, updateLocation = false) {
-  clearTimeout(refreshTimer);
-  activeBuild = null;
-  builds = [];
-  selected = editions.find(edition => edition.id === id);
-  element('welcome').hidden = Boolean(selected);
-  element('edition-view').hidden = !selected;
-  element('build-hello').textContent = editions.some(edition => edition.name === 'Hello') ? 'Open Hello' : 'Build Hello';
-  renderEditions();
-  renderBuild();
-  if (selected) {
-    updateSelected(selected);
-    if (updateLocation) history.replaceState(null, '', '#edition-' + selected.id);
-    await refreshBuilds(id);
+function breadcrumbs(section, detail) {
+  const main = link(sections[section], directions(section), '');
+  const list = detail ? [main, node('span', { 'aria-hidden': 'true' }, '/'), node('span', { 'aria-current': 'page' }, detail)]
+    : [node('span', { 'aria-current': 'page' }, sections[section])];
+  element('breadcrumbs').replaceChildren(...list);
+  for (const item of element('navigation').children) {
+    if (item.dataset.section === section) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
   }
 }
 
-function renderBuild() {
-  const build = builds.find(item => item.id === activeBuild);
-  element('no-builds').hidden = Boolean(build);
-  element('build-detail').hidden = !build;
-  element('build-history-label').hidden = builds.length < 2;
-  element('build-history').replaceChildren(...builds.map(item =>
-    new Option(new Date(item.createdAt).toLocaleString() + ' · ' + item.status, item.id, false, item.id === activeBuild)
-  ));
-  if (!build) return;
-
-  element('build-status').textContent = build.status;
-  element('build-phase').textContent = [phases[build.phase], build.target].filter(Boolean).join(' · ');
-  const failure = build.failure;
-  element('build-error').textContent = failure
-    ? [failure.category, failure.target, failure.diagnostic].filter(Boolean).join(' · ')
-    : build.status === 'Interrupted' ? 'The worker restarted. Start a new build to try again.' : '';
-  const image = build.receipt?.targets[0];
-  element('build-result').hidden = !image;
-  if (!image) return;
-
-  element('image-platform').textContent = image.platform;
-  element('replay-platform').textContent = image.platform;
-  element('image-archive').textContent = image.archive;
-  element('image-digest').textContent = image.imageManifestDigest;
-  for (const [id, kind] of Object.entries({
-    'download-bundle': 'bundle', 'download-image': 'oci', 'download-lock': 'lock', 'download-receipt': 'receipt'
-  })) element(id).href = `/api/builds/${build.id}/downloads/${kind}`;
+function panel(title, ...children) {
+  return node('section', { class: 'panel' }, node('h2', {}, title), children);
 }
 
-async function refreshBuilds(editionId) {
-  const current = await request(`/editions/${editionId}/builds`);
-  if (selected?.id !== editionId) return;
-  const historyMenu = element('build-history');
-  builds = current;
-  if (!builds.some(build => build.id === activeBuild)) activeBuild = builds[0]?.id;
-  // Updating the native select while the user is choosing would close it.
-  if (document.activeElement !== historyMenu) renderBuild();
-  if (builds.some(build => !terminal.has(build.status))) {
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => refreshBuilds(editionId).catch(surfaceError), 900);
+function definitions(rows) {
+  return node('dl', {}, rows.flatMap(([term, value]) => [node('dt', {}, term), node('dd', {}, value)]));
+}
+
+function table(headers, rows, searchLabel, allowArchived = false) {
+  const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel });
+  const visibility = node('select', { 'aria-label': 'Show archived items' },
+    new Option('Active only', 'active'), new Option('Archived only', 'archived'), new Option('All items', 'all'));
+  const body = node('tbody');
+
+  function update() {
+    const query = search.value.toLowerCase().trim();
+    const visible = rows.filter(row => row.search.toLowerCase().includes(query)
+      && (!allowArchived || visibility.value === 'all' || Boolean(row.archived) === (visibility.value === 'archived')));
+    body.replaceChildren(...(visible.length
+      ? visible.map(row => node('tr', {}, row.columns.map(value => node('td', {}, value))))
+      : [node('tr', {}, node('td', { colspan: headers.length, class: 'table-empty' }, 'No items match this view.'))]));
   }
+
+  search.addEventListener('input', update);
+  visibility.addEventListener('change', update);
+  update();
+  return node('section', { class: 'table-panel' },
+    node('div', { class: 'toolbar' }, search, allowArchived ? visibility : null),
+    node('div', { class: 'table-scroll' }, node('table', {},
+      node('thead', {}, node('tr', {}, headers.map(title => node('th', { scope: 'col' }, title)))), body
+    ))
+  );
 }
 
-function recipeInput() {
-  return {
-    name: element('edition-name').value,
-    platform: element('platform').value,
-    helloEnabled: element('hello-enabled').checked
-  };
+function task(title, contents, action, callback) {
+  element('dialog-title').textContent = title;
+  element('dialog-body').replaceChildren(node('div', { class: 'stack' }, contents));
+  element('dialog-error').textContent = '';
+  element('dialog-submit').textContent = action;
+  submitTask = callback;
+  element('task-dialog').showModal();
 }
 
-async function startBuild(edition) {
-  const job = await request(`/editions/${edition.id}/builds`, {});
-  if (selected?.id !== edition.id) return;
-  activeBuild = job.id;
-  await refreshBuilds(edition.id);
-}
-
-element('build-hello').addEventListener('click', async event => {
-  const button = event.currentTarget;
-  button.disabled = true;
-  notice();
+element('close-dialog').addEventListener('click', () => element('task-dialog').close());
+element('task-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = element('dialog-submit');
+  submit.disabled = true;
+  element('dialog-error').textContent = '';
   try {
-    const existing = editions.find(edition => edition.name === 'Hello');
-    if (existing) {
-      await select(existing.id, true);
+    await submitTask();
+    element('task-dialog').close();
+  } catch (error) {
+    element('dialog-error').textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+async function navigate(hash) {
+  if (location.hash === hash) await route();
+  else location.hash = hash;
+}
+
+async function startBuild(recipe) {
+  const job = await api('/editions/' + recipe.id + '/builds', {});
+  await navigate(directions('builds', job.id));
+}
+
+async function buildHello(event) {
+  event.currentTarget.disabled = true;
+  const control = event.currentTarget;
+  try {
+    const saved = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
+    if (saved) {
+      await navigate(directions('recipes', saved.id));
       return;
     }
-    const hello = await request('/editions', { name: 'Hello', platform: settings.defaultPlatform, helloEnabled: true });
-    editions.push(hello);
-    await select(hello.id, true);
+    const hello = await api('/editions', { name: 'Hello', platform: state.settings.defaultPlatform, helloEnabled: true });
     await startBuild(hello);
   } catch (error) {
-    surfaceError(error);
+    showError(error);
   } finally {
-    button.disabled = false;
+    control.disabled = false;
   }
-});
+}
 
-element('recipe-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const editionId = selected?.id;
-  const buttons = [element('build-edition'), element('save-edition')];
-  for (const button of buttons) button.disabled = true;
-  notice();
+function recipesPage() {
+  const sample = state.recipes.some(recipe => recipe.name.toLowerCase() === 'hello') ? 'Open Hello' : 'Build Hello sample';
+  const actions = [button(sample, buildHello), primaryLink('Create recipe', directions('recipes', 'new'))];
+  const rows = state.recipes.map(recipe => {
+    const base = baseById(recipe.baseId);
+    const build = latestBuild(recipe.id);
+    return {
+      archived: recipe.archived,
+      search: [recipe.name, base?.name, recipe.platform].join(' '),
+      columns: [
+        [link(recipe.name, directions('recipes', recipe.id)), node('small', {}, recipe.archived ? 'Archived' : 'Recipe')],
+        base?.name ?? 'Unknown base',
+        recipe.platform,
+        build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'
+      ]
+    };
+  });
+  view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
+    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', true)
+      : node('section', { class: 'empty' }, node('h2', {}, 'Start your first recipe'),
+        p('Build the Hello sample to try the workflow, or choose the inputs for a recipe of your own.', 'hint'),
+        node('div', { class: 'actions action-foot' }, button(sample, buildHello, 'primary'))));
+}
+
+function duplicate(recipe) {
+  const name = node('input', { required: true, maxlength: 60, value: (recipe.name + ' copy').slice(0, 60) });
+  task('Create a variant', [
+    p('Start from the same base image, packages, and shell settings. You can change them in the new recipe.', 'hint'),
+    label('New recipe name', name)
+  ], 'Create variant', async () => {
+    const copy = await api('/editions/' + recipe.id + '/duplicate', { name: name.value });
+    await navigate(directions('recipes', copy.id));
+  });
+}
+
+function archiveTask(section, id, name, isArchived) {
+  const types = { recipes: ['recipe', '/editions'], bases: ['base image', '/bases'], sources: ['package source', '/package-sources'] };
+  const [type, endpoint] = types[section];
+  const action = isArchived ? 'Restore' : 'Archive';
+  const effect = isArchived ? 'It will be available for new work again.'
+    : section === 'recipes' ? 'Existing build receipts and replay bundles stay available.'
+      : 'Recipes already using this input keep access to it. New recipes cannot select it.';
+  task(action + ' ' + type, [p(name + '. ' + effect, 'hint')], action, async () => {
+    await api(endpoint + '/' + id + '/archive', { archived: !isArchived });
+    await route();
+    notice(type.charAt(0).toUpperCase() + type.slice(1) + (isArchived ? ' restored.' : ' archived.'));
+  });
+}
+
+async function recipePage(id, query, token) {
+  const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
+  if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
+  const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
+  const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
+  const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
+  const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (archived)' : ''), entry.id)));
+  const source = node('select', {}, sources.map(entry => new Option(entry.name + (entry.archived ? ' (archived)' : ''), entry.id)));
+  base.value = bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? zero;
+  source.value = sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? zero;
+  const platform = node('select');
+  const packageList = node('div', { class: 'packages' });
+  const packageInputs = [];
+  const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
+  const mode = node('select', {}, new Option('Hello preset', 'hello'), new Option('Custom shell settings', 'custom'));
+  mode.value = recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
+  const shells = node('textarea', { rows: 12, spellcheck: false, required: true }, recipe?.shellsJson ?? JSON.stringify({
+    CShells: { Shells: { default: { Configuration: { WebRouting: { Path: 'demo' } }, Features: {} } } }
+  }, null, 2));
+  const helloField = node('label', { class: 'check' }, hello, 'Enable the Hello endpoint in the default shell');
+  const customField = label('Shell settings JSON', shells, 'Use the CShells schema expected by the selected host.');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const save = node('button', { type: 'submit', value: 'save' }, recipe ? 'Save recipe' : 'Create recipe');
+  const submit = node('button', { type: 'submit', value: 'build', class: 'primary', disabled: recipe?.archived ?? false },
+    recipe ? 'Save and build' : 'Create and build');
+
+  function showPlatforms() {
+    const previous = platform.value || recipe?.platform || state.settings.defaultPlatform;
+    const available = baseById(base.value).platforms;
+    platform.replaceChildren(...available.map(value => new Option(value)));
+    if (available.includes(previous)) platform.value = previous;
+  }
+
+  function showShells() {
+    helloField.hidden = mode.value === 'custom';
+    customField.hidden = mode.value !== 'custom';
+    shells.disabled = mode.value !== 'custom';
+  }
+
+  let loadId = 0;
+  async function showPackages(useSavedSelection) {
+    const currentLoad = ++loadId;
+    const selectedSource = source.value;
+    packageInputs.length = 0;
+    packageList.replaceChildren(p('Loading package versions…', 'hint'));
+    save.disabled = submit.disabled = true;
+    try {
+      const versions = await api('/package-sources/' + selectedSource + '/packages');
+      if (currentLoad !== loadId || pageChange !== token) return;
+      const selectedPackages = useSavedSelection ? recipe?.packages : null;
+      const items = versions.map(version => {
+        const input = node('input', {
+          type: 'checkbox',
+          checked: selectedPackages
+            ? selectedPackages.some(item => item.id === version.id && item.version === version.version)
+            : selectedSource === zero
+        });
+        packageInputs.push({ input, version });
+        return node('label', { class: 'check' }, input, node('span', {}, version.id + ' ', node('code', {}, version.version)));
+      });
+      packageList.replaceChildren(...(items.length ? items : [
+        p('Add a package archive to this source before building.', 'hint'),
+        link('Open package source', directions('sources', selectedSource))
+      ]));
+      save.disabled = !items.length;
+      submit.disabled = !items.length || Boolean(recipe?.archived);
+    } catch (failure) {
+      if (pageChange === token && currentLoad === loadId) error.textContent = failure.message;
+    }
+  }
+
+  base.addEventListener('change', showPlatforms);
+  source.addEventListener('change', () => {
+    if (source.value !== zero) mode.value = 'custom';
+    showShells();
+    showPackages(false);
+  });
+  mode.addEventListener('change', showShells);
+  showPlatforms();
+  showShells();
+
+  const form = node('form', {},
+    panel('Choose what to build', node('div', { class: 'fields' },
+      label('Recipe name', name), label('Target platform', platform),
+      label('Pinned base image', base), label('Offline package source', source))),
+    panel('Select packages to bake', p('Select one version per package. Include any dependencies the host does not already provide.', 'hint'),
+      node('div', { class: 'stack' }, packageList)),
+    panel('Configure startup', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
+    error,
+    node('div', { class: 'actions action-foot' }, submit, save)
+  );
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    error.textContent = '';
+    save.disabled = submit.disabled = true;
+    try {
+      const saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
+        name: name.value,
+        platform: platform.value,
+        helloEnabled: hello.checked,
+        baseId: base.value,
+        sourceId: source.value,
+        packages: packageInputs.filter(item => item.input.checked).map(item => item.version),
+        shellsJson: mode.value === 'custom' ? shells.value : null
+      });
+      if (event.submitter === submit) await startBuild(saved);
+      else {
+        await navigate(directions('recipes', saved.id));
+        notice('Recipe saved.');
+      }
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      submit.disabled = Boolean(recipe?.archived);
+      save.disabled = false;
+    }
+  });
+
+  const related = recipe ? state.builds.filter(build => build.edition.id === recipe.id) : [];
+  const side = [
+    panel('Build history', related.length ? node('div', { class: 'stack' }, related.slice(0, 6).map(build =>
+      node('div', { class: 'pills' }, link(formatTime(build.createdAt), directions('builds', build.id)), status(build.status))))
+      : p('Build this recipe to generate a lock and verified OCI archive.', 'hint')),
+    panel('Inputs', node('div', { class: 'stack' },
+      link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
+  ];
+  view.replaceChildren(
+    heading(recipe?.name ?? 'Create a recipe',
+      recipe?.archived ? 'Restore this recipe before starting a new build.' : 'Choose the host, decide what to ship, and configure what starts.',
+      recipe ? [
+        button('Create variant', () => duplicate(recipe)),
+        button(recipe.archived ? 'Restore recipe' : 'Archive recipe', () => archiveTask('recipes', recipe.id, recipe.name, recipe.archived))
+      ] : []),
+    node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
+  );
+  await showPackages(true);
+}
+
+function registerBase() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Company CShells Host' });
+  const reference = node('input', { required: true, maxlength: 512, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
+  const platforms = state.settings.platforms.map(platform => ({
+    platform, input: node('input', { type: 'checkbox', checked: platform === state.settings.defaultPlatform })
+  }));
+  task('Register a pinned base image', [
+    p('Choose a registry image that follows the CShells host layout. Studio will verify the digest and target platform during the build.', 'hint'),
+    label('Base image name', name), label('Pinned OCI reference', reference),
+    node('div', { class: 'stack' }, node('h3', {}, 'Supported platforms'),
+      platforms.map(({ platform, input }) => node('label', { class: 'check' }, input, platform)))
+  ], 'Register base image', async () => {
+    const base = await api('/bases', { name: name.value, reference: reference.value,
+      platforms: platforms.filter(item => item.input.checked).map(item => item.platform) });
+    await navigate(directions('bases', base.id));
+  });
+}
+
+function basesPage(id) {
+  const base = id ? baseById(id) : null;
+  if (id && !base) throw new Error('This base image could not be found.');
+  if (base) {
+    const users = state.recipes.filter(recipe => recipe.baseId === id);
+    view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
+      [
+        base.archived ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
+        base.builtIn ? null : button(base.archived ? 'Restore base' : 'Archive base',
+          () => archiveTask('bases', base.id, base.name, base.archived))
+      ]),
+    panel('Image identity', definitions([
+      ['Status', archived(base)], ['Pinned reference', node('code', {}, base.reference)],
+      ['Declared platforms', base.platforms.join(', ')]
+    ])),
+    panel('Recipes using this base', users.length
+      ? node('div', { class: 'stack' }, users.map(recipe => link(recipe.name, directions('recipes', recipe.id))))
+      : p('No recipes use this base yet.', 'hint')));
+    return;
+  }
+  view.replaceChildren(heading('Base images', 'Register immutable host images so recipes can select a known base.',
+    [button('Register base image', registerBase, 'primary')]),
+  table(['Base image', 'Platforms', 'Status'], state.bases.map(item => ({
+    archived: item.archived, search: item.name + ' ' + item.reference + ' ' + item.platforms.join(' '),
+    columns: [[link(item.name, directions('bases', item.id)), node('small', {}, shortReference(item.reference))],
+      item.platforms.join(', '), archived(item)]
+  })), 'Search base images', true));
+}
+
+function createSource() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Product features' });
+  task('Create an offline package source', [
+    p('Group exact NuGet archives you want to make available to recipes.', 'hint'),
+    label('Package source name', name)
+  ], 'Create source', async () => {
+    const source = await api('/package-sources', { name: name.value });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function addArchive(source) {
+  const file = node('input', { type: 'file', accept: '.nupkg', required: true });
+  task('Add a NuGet package archive', [
+    p('Upload the version you want recipes to bake. Existing package versions keep their original bytes.', 'hint'),
+    label('Package archive', file)
+  ], 'Add archive', async () => {
+    const archive = file.files[0];
+    if (!archive || !archive.name.toLowerCase().endsWith('.nupkg')) throw new Error('Choose a .nupkg archive.');
+    await api('/package-sources/' + source.id + '/packages', archive);
+    await route();
+    notice('Package archive added. It is now available when creating a recipe.');
+  });
+}
+
+async function sourcesPage(id, token) {
+  if (id) {
+    const source = sourceById(id);
+    if (!source) throw new Error('This package source could not be found.');
+    const versions = await api('/package-sources/' + id + '/packages');
+    if (pageChange !== token) return;
+    view.replaceChildren(heading(source.name, 'Choose these exact versions when creating a recipe.',
+      [
+        !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
+        !source.archived && versions.length ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        source.builtIn ? null : button(source.archived ? 'Restore source' : 'Archive source',
+          () => archiveTask('sources', id, source.name, source.archived))
+      ]),
+    table(['Package ID', 'Version'], versions.map(item => ({
+      search: item.id + ' ' + item.version,
+      columns: [node('strong', {}, item.id), node('code', {}, item.version)]
+    })), 'Search package versions'));
+    return;
+  }
+  view.replaceChildren(heading('Package sources', 'Keep reusable offline feeds of the NuGet archives your images need.',
+    [button('Create package source', createSource, 'primary')]),
+  table(['Package source', 'Type', 'Status'], state.sources.map(item => ({
+    archived: item.archived, search: item.name,
+    columns: [link(item.name, directions('sources', item.id)), item.builtIn ? 'Built-in sample' : 'Offline NuGet feed', archived(item)]
+  })), 'Search package sources', true));
+}
+
+function buildPage(id, token) {
+  if (!id) {
+    view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
+      [primaryLink('Choose a recipe', directions('recipes'))]),
+    table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.map(build => ({
+      search: [build.edition.name, build.status, build.edition.platform].join(' '),
+      columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
+        build.edition.platform, status(build.status)]
+    })), 'Search builds'));
+    if (state.builds.some(activeBuild)) scheduleBuildRefresh(token);
+    return;
+  }
+  const build = state.builds.find(item => item.id === id);
+  if (!build) throw new Error('This build could not be found.');
+  breadcrumbs('builds', build.edition.name);
+  const phase = phases[build.phase];
+  const image = build.receipt?.targets[0];
+  const actions = image ? [
+    primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
+    link('OCI archive', '/api/builds/' + id + '/downloads/oci', 'button')
+  ] : [];
+  view.replaceChildren(heading(build.edition.name + ' build', 'Started ' + formatTime(build.createdAt), actions),
+    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null,
+      build.target ? node('code', {}, build.target) : null),
+    build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
+    build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
+    node('div', { class: 'actions action-foot' }, link('Open recipe', directions('recipes', build.edition.id)))),
+    image ? panel('Verified OCI image',
+      definitions([['Archive', image.archive], ['Platform', image.platform], ['Manifest digest', node('code', {}, image.imageManifestDigest)],
+        ['Baked packages', image.packages.map(item => item.id + ' ' + item.version).join(', ')]]),
+      node('div', { class: 'actions action-foot' },
+        link('Download lock', '/api/builds/' + id + '/downloads/lock', 'button'),
+        link('Download receipt', '/api/builds/' + id + '/downloads/receipt', 'button'))) : null,
+    image ? panel('Replay in CI',
+      p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
+      node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
+  );
+  if (activeBuild(build)) scheduleBuildRefresh(token, id);
+}
+
+function scheduleBuildRefresh(token, id) {
+  const previous = buildSignature(id, state.builds);
+  refreshTimer = setTimeout(async () => {
+    try {
+      const current = id ? [await api('/builds/' + id)] : await api('/builds');
+      if (pageChange !== token) return;
+      if (buildSignature(id, current) !== previous) await route();
+      else scheduleBuildRefresh(token, id);
+    } catch (error) {
+      if (pageChange !== token) return;
+      showError(error);
+      scheduleBuildRefresh(token, id);
+    }
+  }, 1400);
+}
+
+function buildSignature(id, builds) {
+  return builds.filter(build => !id || build.id === id)
+    .map(build => [build.id, build.status, build.phase, build.target].join('/')).join('|');
+}
+
+async function route() {
+  clearTimeout(refreshTimer);
+  const token = ++pageChange;
+  const legacy = location.hash.startsWith('#edition-');
+  const locationPath = legacy ? '/recipes/' + location.hash.slice('#edition-'.length) : location.hash.slice(1) || '/recipes';
+  const locationUrl = new URL(locationPath, location.origin);
+  const [, requested, id] = locationUrl.pathname.split('/');
+  const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
   try {
-    const saved = await request(`/editions/${editionId}`, recipeInput());
-    editions = editions.map(edition => edition.id === saved.id ? saved : edition);
-    if (selected?.id !== saved.id) return;
-    updateSelected(saved);
-    if (event.submitter === element('build-edition')) await startBuild(saved);
-    else notice('Recipe saved.');
+    const [settings, recipes, bases, sources, builds] = await Promise.all([
+      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'), api('/builds')
+    ]);
+    if (pageChange !== token) return;
+    Object.assign(state, { settings, recipes, bases, sources, builds });
+    connection(true);
+    const detail = id === 'new' ? 'Create recipe' : id && (
+      section === 'recipes' ? recipes.find(item => item.id === id)?.name
+        : section === 'bases' ? baseById(id)?.name
+        : section === 'sources' ? sourceById(id)?.name : null
+    );
+    breadcrumbs(section, detail);
+    if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
+    else if (section === 'recipes') recipesPage();
+    else if (section === 'bases') basesPage(id);
+    else if (section === 'sources') await sourcesPage(id, token);
+    else buildPage(id, token);
   } catch (error) {
-    surfaceError(error);
-  } finally {
-    for (const button of buttons) button.disabled = false;
+    if (pageChange !== token) return;
+    if (!state.settings) connection(false);
+    breadcrumbs(section);
+    view.replaceChildren(heading('Workspace unavailable', error.message,
+      [button('Try again', route, 'primary'), link('All recipes', directions('recipes'), 'button')]));
   }
-});
-
-element('duplicate').addEventListener('click', () => {
-  element('duplicate-error').textContent = '';
-  element('duplicate-name').value = (selected.name + ' copy').slice(0, 60);
-  element('duplicate-dialog').showModal();
-  element('duplicate-name').select();
-});
-element('close-duplicate').addEventListener('click', () => element('duplicate-dialog').close());
-element('duplicate-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
-  try {
-    const copy = await request(`/editions/${selected.id}/duplicate`, { name: element('duplicate-name').value });
-    editions.push(copy);
-    element('duplicate-dialog').close();
-    notice();
-    await select(copy.id, true);
-    element('edition-name').focus();
-  } catch (error) {
-    element('duplicate-error').textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-});
-element('build-history').addEventListener('change', event => {
-  activeBuild = event.currentTarget.value;
-  renderBuild();
-});
-element('build-history').addEventListener('blur', renderBuild);
-
-function currentEdition() {
-  return location.hash.startsWith('#edition-') ? location.hash.slice('#edition-'.length) : null;
 }
 
 window.addEventListener('hashchange', () => {
   notice();
-  select(currentEdition()).catch(surfaceError);
+  route();
 });
-
-async function openWorkspace() {
-  [settings, editions] = await Promise.all([request('/settings'), request('/editions')]);
-  element('platform').replaceChildren(...settings.platforms.map(platform => new Option(platform)));
-  element('base-version').textContent = settings.baseVersion;
-  element('base-image').textContent = settings.baseImage;
-  element('package-source').textContent = settings.package.source;
-  element('sample-package').textContent = settings.package.id + ' ' + settings.package.version;
-  element('build-hello').disabled = false;
-  await select(currentEdition() ?? editions[0]?.id, true);
-}
-
-openWorkspace().catch(surfaceError);
+route();

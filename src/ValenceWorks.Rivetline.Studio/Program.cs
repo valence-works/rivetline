@@ -5,7 +5,7 @@ using ValenceWorks.Rivetline.Studio;
 
 var builder = WebApplication.CreateBuilder(args);
 var workerMode = builder.Configuration.GetValue("RIVETLINE_STUDIO_WORKER", false);
-builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024);
+builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024 * 1024);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 if (workerMode)
@@ -44,18 +44,29 @@ if (workerMode)
         catch (FileNotFoundException)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
-            await context.Response.WriteAsJsonAsync(new { error = "This edition or build could not be found." });
+            await context.Response.WriteAsJsonAsync(new { error = "This workspace item could not be found." });
         }
     });
 
     var api = app.MapGroup("/api");
     api.MapGet("/settings", (Workspace workspace) => workspace.Settings);
+    api.MapGet("/bases", (Workspace workspace) => workspace.BaseImages());
+    api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));
+    api.MapPost("/bases/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBase(id, input.Archived));
+    api.MapGet("/package-sources", (Workspace workspace) => workspace.PackageSources());
+    api.MapPost("/package-sources", (EditionName input, Workspace workspace) => workspace.CreateSource(input.Name));
+    api.MapPost("/package-sources/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveSource(id, input.Archived));
+    api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
+    api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
+        workspace.AddPackageAsync(id, request.Body, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());
     api.MapPost("/editions", (EditionInput input, Workspace workspace) => workspace.Create(input));
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
     api.MapPost("/editions/{id:guid}/duplicate", (Guid id, EditionName input, Workspace workspace) => workspace.Duplicate(id, input.Name));
+    api.MapPost("/editions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveEdition(id, input.Archived));
     api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
     api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
+    api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
     api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
         workspace.Download(id, kind) is { } download

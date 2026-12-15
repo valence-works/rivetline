@@ -1,27 +1,28 @@
 using System.IO.Compression;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ValenceWorks.Rivetline.Studio;
 
-internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled);
+internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
+    Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null);
 internal sealed record EditionName(string Name);
-internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled);
+internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
+    Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
+    string? ShellsJson = null, bool Archived = false);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
     DistributionBuildFailure? Failure = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
-internal sealed class Workspace(IConfiguration config)
+internal sealed partial class Workspace(IConfiguration config)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
     internal const string PackageVersion = "0.1.0-preview.2";
-    internal static readonly string PackageFile = $"{PackageId.ToLowerInvariant()}.{PackageVersion}.nupkg";
-    private static readonly string[] Platforms = ["linux/amd64", "linux/arm64"];
+    private static string[] Platforms => ["linux/amd64", "linux/arm64"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -50,10 +51,23 @@ internal sealed class Workspace(IConfiguration config)
     internal Edition Duplicate(Guid id, string name)
     {
         var original = GetEdition(id);
-        return Create(new EditionInput(name, original.Platform, original.HelloEnabled));
+        return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
+            original.BaseId, original.SourceId, original.Packages, original.ShellsJson));
     }
 
     internal Edition GetEdition(Guid id) => Read<Edition>(EditionPath(id));
+
+    internal Edition ArchiveEdition(Guid id, bool archived)
+    {
+        lock (edits)
+        {
+            var edition = GetEdition(id) with { Archived = archived };
+            Write(EditionPath(id), edition);
+            return edition;
+        }
+    }
+
+    internal IReadOnlyList<StudioBuild> Builds() => AllBuilds().OrderByDescending(build => build.CreatedAt).ToArray();
 
     internal IReadOnlyList<StudioBuild> Builds(Guid edition)
     {
@@ -78,28 +92,23 @@ internal sealed class Workspace(IConfiguration config)
 
     internal string Prepare(StudioBuild build)
     {
+        var edition = build.Edition;
         var input = Input(build.Id);
         var context = Directory.CreateDirectory(Path.Combine(input, "context")).FullName;
         var feed = Directory.CreateDirectory(Path.Combine(input, "feed")).FullName;
         File.Copy(Path.Combine(sample, "Dockerfile"), Path.Combine(context, "Dockerfile"));
-        var package = Path.Combine(feed, PackageFile);
-        File.Copy(Path.Combine(sample, PackageFile), package);
-        using var archive = File.OpenRead(package);
+        var packages = (edition.Packages ?? [SamplePackage]).Select(package =>
+        {
+            var archive = Path.Combine(feed, package.FileName);
+            File.Copy(ArchivePath(edition.SourceId, package), archive);
+            return new { package.Id, package.Version, hash = HashPackage(archive) };
+        }).ToArray();
         Write(Path.Combine(input, "inventory.json"), new
         {
             schemaVersion = "2.0",
-            packages = new[] { new { id = PackageId, version = PackageVersion, hash = "sha512:" + Convert.ToBase64String(SHA512.HashData(archive)) } }
+            packages
         });
-        Write(Path.Combine(context, "shells.json"), new
-        {
-            CShells = new
-            {
-                Shells = new Dictionary<string, object>
-                {
-                    ["default"] = new { Configuration = new { WebRouting = new { Path = "demo" } }, Features = new { Hello = build.Edition.HelloEnabled } }
-                }
-            }
-        }, preserveNames: true);
+        File.WriteAllText(Path.Combine(context, "shells.json"), edition.ShellsJson ?? HelloShells(edition.HelloEnabled));
         var recipe = Path.Combine(input, "recipe.json");
         Write(recipe, new
         {
@@ -109,7 +118,7 @@ internal sealed class Workspace(IConfiguration config)
             {
                 new
                 {
-                    name = "hello", platform = build.Edition.Platform, baseImage = BaseImage, context = "context",
+                    name = TargetName(edition.Name), platform = edition.Platform, baseImage = GetBase(edition.BaseId).Reference, context = "context",
                     packageInventory = "inventory.json", packageFeed = "feed", allowPrerelease = true
                 }
             }
@@ -125,32 +134,67 @@ internal sealed class Workspace(IConfiguration config)
         if (build.Status != BuildStatus.Verified || build.Receipt is null)
             return null;
         var output = Output(id);
+        var archive = Path.GetFileName(build.Receipt.Targets.Single().Archive);
         return kind switch
         {
             "receipt" => new(Path.Combine(output, "build-receipt.json"), "application/json", "build-receipt.json"),
             "lock" => new(Path.Combine(output, "distribution.lock.json"), "application/json", "distribution.lock.json"),
-            "oci" => new(Path.Combine(output, "hello.oci.tar"), "application/x-tar", "hello.oci.tar"),
-            "bundle" => new(Export(id), "application/zip", "rivetline-hello-replay.zip"),
+            "oci" => new(Path.Combine(output, archive), "application/x-tar", archive),
+            "bundle" => new(Export(id), "application/zip", $"{TargetName(build.Edition.Name)}-replay.zip"),
             _ => null
         };
     }
 
+    private static string TargetName(string name)
+    {
+        var parts = new string(name.ToLowerInvariant().Select(character => char.IsAsciiLetterOrDigit(character) ? character : '-').ToArray())
+            .Split('-', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? "recipe" : string.Join('-', parts);
+    }
+
     private Edition Save(Guid id, EditionInput input, bool creating)
     {
-        var name = input.Name?.Trim();
-        if (string.IsNullOrEmpty(name) || name.Length > 60 || name.Any(char.IsControl) || !Platforms.Contains(input.Platform))
-            throw new ArgumentException("Enter an edition name up to 60 characters and choose a supported Linux platform.");
+        var name = Label(input.Name, "recipe");
         lock (edits)
         {
-            if (!creating)
-                GetEdition(id);
+            var current = creating ? null : GetEdition(id);
             if (Editions().Any(edition => edition.Id != id && edition.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                throw new ArgumentException("An edition with that name already exists.");
-            var saved = new Edition(id, name, input.Platform, input.HelloEnabled);
+                throw new ArgumentException("A recipe with that name already exists.");
+            var image = GetBase(input.BaseId ?? current?.BaseId ?? Guid.Empty);
+            var source = GetSource(input.SourceId ?? current?.SourceId ?? Guid.Empty);
+            if (!image.Platforms.Contains(input.Platform) || image.Archived && current?.BaseId != image.Id)
+                throw new ArgumentException("Choose an available base image that supports the target platform.");
+            if (source.Archived && current?.SourceId != source.Id)
+                throw new ArgumentException("Choose an active package source.");
+            var available = Packages(source.Id);
+            var requested = input.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
+            if (requested.Count == 0 || requested.Any(package => !available.Contains(package))
+                || requested.Select(package => package.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != requested.Count)
+                throw new ArgumentException("Choose at least one available package and one version per package ID.");
+            var shells = input.ShellsJson?.Trim();
+            if (!string.IsNullOrEmpty(shells))
+            {
+                using var document = JsonDocument.Parse(shells);
+                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new ArgumentException("Shell settings must be a JSON object.");
+            }
+            var saved = new Edition(id, name, input.Platform, input.HelloEnabled, image.Id, source.Id, requested,
+                string.IsNullOrEmpty(shells) ? null : shells, current?.Archived ?? false);
             Write(EditionPath(id), saved);
             return saved;
         }
     }
+
+    private static string HelloShells(bool enabled) => JsonSerializer.Serialize(new
+    {
+        CShells = new
+        {
+            Shells = new Dictionary<string, object>
+            {
+                ["default"] = new { Configuration = new { WebRouting = new { Path = "demo" } }, Features = new { Hello = enabled } }
+            }
+        }
+    }, new JsonSerializerOptions { WriteIndented = true });
 
     private string Export(Guid id)
     {
@@ -199,14 +243,13 @@ internal sealed class Workspace(IConfiguration config)
         return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? throw new JsonException("Invalid workspace record.");
     }
 
-    private static void Write<T>(string path, T value, bool preserveNames = false)
+    private static void Write<T>(string path, T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(value, preserveNames
-                ? new JsonSerializerOptions { WriteIndented = true } : Json));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(value, Json));
             File.Move(temporary, path, overwrite: true);
         }
         finally

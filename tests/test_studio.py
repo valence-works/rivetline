@@ -17,8 +17,8 @@ from prepare_docker_archive import prepare
 
 
 def request(origin, path, body=None):
-    headers = {"X-Rivetline-Studio": "1", "Content-Type": "application/json"}
-    data = json.dumps(body).encode() if body is not None else None
+    headers = {"X-Rivetline-Studio": "1", "Content-Type": "application/octet-stream" if isinstance(body, bytes) else "application/json"}
+    data = body if isinstance(body, bytes) or body is None else json.dumps(body).encode()
     try:
         return urllib.request.urlopen(urllib.request.Request(origin + path, data=data, headers=headers), timeout=30)
     except urllib.error.HTTPError as error:
@@ -116,10 +116,26 @@ def verify(origin, cli, proof):
     assert api(origin, "/editions") == [], "Start this test against a fresh Compose workspace."
     hello = api(origin, "/editions", {"name": "Hello", "platform": settings["defaultPlatform"], "helloEnabled": True})
     original = build(origin, hello)
+    sample_bundle = proof / "hello.zip"
+    download(origin, original, "bundle", sample_bundle)
+    with zipfile.ZipFile(sample_bundle) as archive:
+        package_bytes = archive.read("feed/nuplane.imagebuilder.examples.hello.0.1.0-preview.2.nupkg")
+    image = api(origin, "/bases", {"name": "Approved Hello Host", "reference": settings["baseImage"],
+                                     "platforms": [settings["defaultPlatform"]]})
+    source = api(origin, "/package-sources", {"name": "Release packages"})
+    package = api(origin, f"/package-sources/{source['id']}/packages", package_bytes)
+
     base = api(origin, f"/editions/{hello['id']}/duplicate", {"name": "Hello Base"})
     assert base["helloEnabled"] is True
-    base = api(origin, f"/editions/{base['id']}", {**base, "helloEnabled": False})
+    base = api(origin, f"/editions/{base['id']}", {
+        **base, "helloEnabled": False, "baseId": image["id"], "sourceId": source["id"], "packages": [package]
+    })
+    # Existing recipes retain their inputs when an administrator retires them.
+    assert api(origin, f"/bases/{image['id']}/archive", {"archived": True})["archived"]
+    assert api(origin, f"/package-sources/{source['id']}/archive", {"archived": True})["archived"]
     edition = build(origin, base)
+    assert api(origin, f"/editions/{base['id']}/archive", {"archived": True})["archived"]
+    assert not api(origin, f"/editions/{base['id']}/archive", {"archived": False})["archived"]
     assert {item["name"]: item["helloEnabled"] for item in api(origin, "/editions")} == {"Hello": True, "Hello Base": False}
     assert original["receipt"]["targets"][0]["packages"] == edition["receipt"]["targets"][0]["packages"]
     assert original["receipt"]["lockSha256"] != edition["receipt"]["lockSha256"]
@@ -154,9 +170,10 @@ def verify(origin, cli, proof):
     assert receipt["lockSha256"] == edition["receipt"]["lockSha256"]
     for field in ("basePlatformDigest", "packages", "platform"):
         assert receipt["targets"][0][field] == edition["receipt"]["targets"][0][field]
-    run_image(replay_receipt, replay / "hello.oci.tar", 404, proof)
+    run_image(replay_receipt, replay / receipt["targets"][0]["archive"], 404, proof)
     (proof / "result.txt").write_text(
         "Hello returned HTTP 200. The second edition's exported lock replayed unchanged outside Studio.\n"
+        "Hello Base retained its registered base and uploaded package after both inputs were archived.\n"
         "Hello Base returned HTTP 404. Both images ran with Docker networking disabled.\n"
     )
     print((proof / "result.txt").read_text(), flush=True)

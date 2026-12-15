@@ -1,6 +1,6 @@
 # Rivetline Studio
 
-Build two editions of the same modular ASP.NET Core app, then replay an exported edition in CI. Studio and its build worker use the same Rivetline SDK as the CLI.
+Manage recipes, pinned base images, offline NuGet feeds, and image builds. Studio and its build worker use the same Rivetline SDK as the CLI.
 
 ## Start Studio
 
@@ -21,14 +21,21 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
-## Build Hello and create a second edition
+## Start with the Hello sample
 
-1. Select **Build Hello**. Studio uses the stock host and a locally packed Hello sample feature. Watch the build through package verification, image assembly, and OCI verification.
-2. Select **Duplicate edition** and name the copy **Hello Base**. Clear **Enable the Hello feature**, then select **Build edition**.
-3. Open either edition to see its build history. Both images contain the same baked NuGet archive. The first edition enables the feature in CShells and serves `/demo/hello`. The second runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
-4. On the verified **Hello Base** build, choose **Download CI bundle**. The build also offers the OCI archive, lock, and receipt individually.
+1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The build page shows package verification, image assembly, and OCI verification.
+2. Select **Open recipe**, then **Create variant**. Name the variant **Hello Base**, clear **Enable the Hello endpoint in the default shell**, and select **Save and build**.
+3. Both images contain the same baked NuGet archive. Hello enables the feature in CShells and serves `/demo/hello`. Hello Base runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
+4. On the verified **Hello Base** build, choose **Download CI bundle**. Individual downloads are available for the OCI archive, lock, and receipt.
 
-The milestone exposes the stock base and bundled package source. Both editions can choose either platform. The configured Buildx builder needs to support the selected platform.
+## Build from your own inputs
+
+1. In **Base images**, register a CShells-compatible registry image with an `@sha256:` digest and declare its supported Linux platforms. Rivetline verifies the digest and platform during the build. Register a separate entry for a new digest.
+2. In **Package sources**, create an offline source and add the `.nupkg` archives you want recipes to use. Each ID and version keeps its original bytes. Include any dependencies the host does not already provide.
+3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
+4. Select **Create and build** to save the recipe and watch its progress. Find previous builds from the recipe or the **Builds** view.
+
+Archiving a base image or package source removes it from new recipe selections. Existing recipes retain access to their pinned inputs. Archive a recipe to stop new builds while retaining its build history, or restore it to build again.
 
 ## Replay the second edition in CI
 
@@ -42,8 +49,8 @@ rivetline build --recipe editions/hello-base/recipe.json \
 
 Use the platform shown in the Studio build and receipt. Commit the entire extracted bundle so the relative paths resolve in CI. To install the unpublished preview tool from source, use the local packaging and installation steps in the [Studio workflow](../.github/workflows/studio.yml).
 
-That workflow starts the same Compose services in GitHub Actions, creates both editions, and downloads the second edition’s bundle. It replays the bundle with the packed CLI outside Studio and verifies that the lock bytes, package hashes, and selected base digest match. It also checks the running images with networking disabled. Hello returns HTTP 200, and the locked replay of Hello Base returns HTTP 404. The workflow retains the bundle, receipts, and result.
+That workflow starts the same Compose services in GitHub Actions, registers the base and uploads the package for the second edition, and downloads that edition’s bundle. It replays the bundle with the packed CLI outside Studio and verifies that the lock bytes, package hashes, and selected base digest match. It also checks the running images with networking disabled. Hello returns HTTP 200, and the locked replay of Hello Base returns HTTP 404. The workflow retains the bundle, receipts, and result.
 
 ## Workbench origins
 
-Studio adapts the job progress and polling model, the theme, and the Hello feature from [Nuplane Image Builder at `db86fadd`](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2), copyright Valence Works, under the MIT license. Recipes are assembled and verified through Rivetline.
+Studio adapts the job progress and polling model, the theme controls, and the Hello feature from [Nuplane Image Builder at `db86fadd`](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2), copyright Valence Works, under the MIT license. Recipes are assembled and verified through Rivetline.
