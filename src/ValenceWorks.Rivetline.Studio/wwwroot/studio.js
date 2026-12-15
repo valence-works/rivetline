@@ -98,8 +98,8 @@ function panel(title, ...children) {
   return node('section', { class: 'panel' }, node('h2', {}, title), children);
 }
 
-function definitions(rows) {
-  return node('dl', {}, rows.flatMap(([term, value]) => [node('dt', {}, term), node('dd', {}, value)]));
+function definitions(rows, className = '') {
+  return node('dl', { class: className }, rows.flatMap(([term, value]) => [node('dt', {}, term), node('dd', {}, value)]));
 }
 
 function table(headers, rows, searchLabel, allowArchived = false) {
@@ -293,8 +293,9 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}) 
     if (!selection) return;
     selectionTitle.textContent = selection.size + (selection.size === 1 ? ' package selected' : ' packages selected');
     selectionList.replaceChildren(...Array.from(selection, ([key, item]) =>
-      node('div', { class: 'package-selection' }, node('span', {}, node('strong', {}, item.id), ' ', node('code', {}, item.version)),
-        node('button', { type: 'button', 'aria-label': 'Remove ' + item.id, onclick: () => { selection.delete(key); updateSelection(); } }, 'Remove'))));
+      node('div', { class: 'package-selection' }, node('span', {}, item.id, ' ', node('code', {}, item.version)),
+        node('button', { type: 'button', class: 'text-action', 'aria-label': 'Remove ' + item.id,
+          onclick: () => { selection.delete(key); updateSelection(); } }, 'Remove'))));
     selectedDetails.hidden = !selection.size;
     for (const row of matches.querySelectorAll('tr[data-package]')) {
       const item = page[Number(row.dataset.package)];
@@ -318,7 +319,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}) 
       });
       return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
         node('td', { class: 'catalog-package' }, item.id), node('td', {}, node('code', {}, item.version)),
-        node('td', {}, node('button', { type: 'button', 'aria-label': 'Versions for ' + item.id,
+        node('td', {}, node('button', { type: 'button', class: 'text-action', 'aria-label': 'Versions for ' + item.id,
           onclick: () => showVersions(item.id) }, 'Versions')));
     }));
     updateSelection(false);
@@ -815,7 +816,7 @@ function sourcesPage(id) {
         source.builtIn ? null : button(source.archived ? 'Restore source' : 'Archive source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
-    source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]])) : null,
+    source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
     panel('Packages', browsePackages(source)));
     return;
   }
