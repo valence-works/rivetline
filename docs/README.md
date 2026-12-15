@@ -1,0 +1,25 @@
+# Rivetline documentation
+
+Rivetline is a .NET command-line tool and C# SDK for building a named set of Linux container images from a recipe. It captures the selected inputs in a distribution lock, verifies the exported OCI archives, and writes one receipt when the whole build succeeds.
+
+**Availability.** The examples describe preview source at [commit `929b8230`](https://github.com/valence-works/rivetline/tree/929b8230bd073c343dd4b07ce18ef14e405d0d4e). Build `0.1.0-preview.1` into a local feed using the quickstart. The SDK and tool are unpublished.
+
+## Start here
+
+| Guide | What it covers |
+| --- | --- |
+| [Quickstart](quickstart.md) | Pack the tool locally, build a small image, and replay the generated lock. |
+| [Recipes and locks](recipe-and-lock.md) | Specify targets, Linux platforms, base images, package sources, and locked replay. |
+| [Use the C# SDK](sdk.md) | Embed the builder, retain the lock and receipt, and handle failures and progress. |
+| [Architecture](architecture.md) | Follow the inputs through NuGet, Buildx, OCI verification, and the final receipt. |
+| [CI and troubleshooting](ci-and-troubleshooting.md) | Qualify outputs, diagnose failures, and promote the exact archives that passed. |
+
+The SDK and .NET tool use the same builder. Choose the tool for shell scripts or CI, and use the SDK when a .NET application owns the build job.
+
+## What you can build
+
+- **An application pair.** Name a server and UI image in one recipe. Give each its own base, context, and package inventory, then test the resulting images together. Elsa Core is an example of this pattern.
+- **A pinned release variant.** Add a selected capability to the consumer’s package inventory, prepare a new lock, and qualify the resulting image separately from stock.
+- **An embedded build worker.** Call the SDK from a .NET application, retain the returned lock with the build record, and use the receipt to identify the outputs. The hosted [non-Elsa SDK example](https://github.com/valence-works/rivetline/actions/runs/49617262633) demonstrates this path on native Linux AMD64 and ARM64.
+
+See [CI and troubleshooting](ci-and-troubleshooting.md#qualification-status) for the scope of the Elsa evidence and the producer cutover hold.
