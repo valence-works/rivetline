@@ -54,7 +54,11 @@ For a folder outside the default `.artifacts/local-feeds` mount:
 RIVETLINE_LOCAL_FEEDS=/absolute/path/to/nuget-archives docker compose up -d
 ```
 
-The worker reads the mount without writing to it. Flat folders and hierarchical NuGet feeds work, including a network share already mounted on the Docker host. Choose **Use in a recipe**, search for a package or enter its exact ID, then select the version. Enable **Include prerelease versions** when needed.
+The worker reads the mount without writing to it. Flat folders and hierarchical NuGet feeds work, including a network share already mounted on the Docker host.
+
+Open the source to browse its packages, or choose **Use in a recipe** to select several packages at once. Search by name or use case-insensitive ID patterns such as `Elsa.Activities.*` or `MyPackage.?`. The browser shows up to 20 results at a time. **Select page** adds the visible packages at the versions shown. Use **Versions** to choose a different pin. Your selections carry across pages, searches, and changes to the prerelease filter.
+
+Remote browsing follows the feed's search order and what it makes available. For wildcard searches Studio filters the feed’s results by package ID. Continue to the next page if Studio has more results to check. **Find exact ID** also works when a package is missing from browse results or a feed offers only exact lookup.
 
 For recipes that supply their own inventory, the worker acquires the selected versions on the first build and retains their exact archive bytes for later builds. Include all required archives for these recipes. Credentials live in the worker’s private volume. Workspace files and CI bundles contain no passwords or tokens.
 

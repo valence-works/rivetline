@@ -37,6 +37,24 @@ def verify(origin, cli, proof):
         source = api(origin, "/package-sources", spec)
         assert "credentials" not in source
         prefix = f"/package-sources/{source['id']}"
+        if source["kind"] == "NuGet" and not source["authenticated"]:
+            found = []
+            offset = 0
+            while offset is not None:
+                page = api(origin, prefix + f"/browse?offset={offset}")
+                assert len(page["packages"]) <= 20
+                found.extend(item["id"] for item in page["packages"])
+                assert page["nextOffset"] is None or page["nextOffset"] > offset
+                offset = page["nextOffset"]
+            assert len(found) == len(set(found)) == 49, found
+            assert PACKAGE not in found
+            query = urllib.parse.urlencode({"query": "rivetline.browse.item?5"})
+            matches = api(origin, prefix + "/browse?" + query)
+            assert [item["id"] for item in matches["packages"]] == [f"Rivetline.Browse.Item{i:02}" for i in range(5, 46, 10)]
+            assert matches["nextOffset"] is None
+        if source["authenticated"] or source["kind"] == "Folder":
+            page = api(origin, prefix + "/browse?prerelease=true")
+            assert PACKAGE in {item["id"] for item in page["packages"]}, page
         found = api(origin, prefix + "/search?" + urllib.parse.urlencode({"query": "Hello", "prerelease": "true"}))
         assert PACKAGE in found, found
         versions = api(origin, prefix + "/versions?" + urllib.parse.urlencode({"package": PACKAGE, "prerelease": "true"}))
@@ -67,6 +85,7 @@ def verify(origin, cli, proof):
     assert "fixture-read-token" not in json.dumps(api(origin, "/package-sources"))
     (proof / "result.txt").write_text(
         "Public and authenticated HTTPS v3 feeds and a mounted folder supplied the same exact package bytes.\n"
+        "The catalog paged through all 49 stable package IDs on the public feed, matched a wildcard, and browsed the private feed and mounted folder.\n"
         "The private feed rejected incorrect credentials. The exported private-feed build replayed without feed access.\n"
     )
     print((proof / "result.txt").read_text(), flush=True)

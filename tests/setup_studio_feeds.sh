@@ -30,6 +30,8 @@ package('public', 'Rivetline.Fixture.Unavailable')  # Available only on the wron
 package('public', 'Rivetline.Public.Shared', depends('Rivetline.Public.Leaf'))
 package('public', 'Rivetline.Public.Leaf')
 package('private', 'Rivetline.Fixture.RequiresPrivate', depends('Rivetline.Fixture.Unavailable'))
+for index in range(1, 46):
+    package('public', f'Rivetline.Browse.Item{index:02}')
 PY
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=feed-fixture' \
     -addext 'subjectAltName=DNS:feed-fixture' -keyout "$fixture/key.pem" -out "$fixture/cert.pem"

@@ -40,13 +40,12 @@ const sourceById = id => state.sources.find(source => source.id === (id ?? zero)
 const formatTime = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const shortReference = value => value.split('@')[0];
 const latestBuild = id => state.builds.find(build => build.edition.id === id);
-const browsableSource = source => ['NuGet', 'Folder'].includes(source.kind);
 const sourceType = source => source.builtIn ? 'Built-in sample'
   : source.kind === 'Folder' ? 'Mounted folder'
   : source.kind === 'NuGet' ? 'NuGet v' + source.protocol + (source.authenticated ? ' · Authenticated' : ' · Anonymous')
   : 'Uploaded archives';
 
-async function api(path, body) {
+async function api(path, body, signal) {
   const post = body !== undefined;
   const response = await fetch('/api' + path, post ? {
     method: 'POST',
@@ -55,7 +54,7 @@ async function api(path, body) {
       'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json'
     },
     body: body instanceof Blob ? body : JSON.stringify(body)
-  } : {});
+  } : { signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(error.error || 'Studio could not complete this request.');
@@ -236,77 +235,200 @@ function archiveTask(section, id, name, isArchived) {
   });
 }
 
-function browsePackages(source, addPackage) {
-  const query = node('input', { type: 'search', maxlength: 100, placeholder: 'For example, NuGet.Versioning' });
-  const prerelease = node('input', { type: 'checkbox' });
-  const matches = node('div', { class: 'pills' });
-  const versions = node('select', { disabled: true });
-  const versionField = label('Package version', versions);
+function browsePackages(source, selection = null, onSelectionChange = () => {}) {
+  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Elsa.*' });
+  const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
+    [...(selection?.values() ?? [])].some(item => item.version.includes('-')) });
+  const matches = node('tbody');
   const message = node('p', { class: 'hint', role: 'status' });
   const error = node('p', { class: 'form-error', role: 'alert' });
-  let available = [];
-  let sequence = 0;
-  const add = addPackage ? button('Add to recipe', () => addPackage(available[Number(versions.value)]), 'primary') : null;
-  const versionActions = node('div', { class: 'actions package-version' }, versionField, add);
-  versionActions.hidden = true;
+  const pageLabel = node('span', { class: 'hint', 'aria-live': 'polite' });
+  const versionPanel = node('div', { class: 'catalog-versions stack', hidden: true });
+  const selectionList = node('div', { class: 'stack' });
+  const selectionTitle = node('summary');
+  const selectedDetails = node('details', { class: 'catalog-selection' }, selectionTitle, selectionList);
+  let page = [];
+  let offsets = [0];
+  let pageIndex = 0;
+  let nextOffset = null;
+  let searchSequence = 0;
+  let versionSequence = 0;
+  let searchTimer;
+  let pageRequest;
 
-  function resetResults() {
-    sequence++;
-    message.textContent = '';
-    error.textContent = '';
-    matches.replaceChildren();
-    versionActions.hidden = true;
-    return sequence;
+  const selectPage = selection ? button('Select page', () => {
+    const clear = page.every(item => selection.has(item.id.toLowerCase()));
+    for (const item of page) {
+      const key = item.id.toLowerCase();
+      if (clear) selection.delete(key);
+      else if (!selection.has(key)) selection.set(key, item);
+    }
+    updateSelection();
+  }) : null;
+  const previous = button('Previous page', () => loadPage(pageIndex - 1));
+  const next = button('Next page', () => {
+    offsets[pageIndex + 1] = nextOffset;
+    loadPage(pageIndex + 1);
+  });
+  const retry = button('Retry search', () => loadPage(pageIndex));
+  retry.hidden = true;
+  const headers = [...(selection ? ['Include'] : []), 'Package', 'Version', ''];
+  const root = node('div', { class: 'package-catalog stack' },
+    node('div', { class: 'catalog-tools' }, query,
+      node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
+      button('Find exact ID', () => { searchFromStart(); showVersions(query.value.trim()); })),
+    selection ? selectedDetails : null,
+    versionPanel,
+    message, error, retry,
+    node('div', { class: 'table-panel' },
+      selectPage ? node('div', { class: 'toolbar' }, selectPage) : null,
+      node('div', { class: 'table-scroll', tabindex: 0, 'aria-label': 'Package results' },
+        node('table', {}, node('thead', {}, node('tr', {},
+          headers.map(title => node('th', { scope: 'col' }, title)))), matches)),
+      node('div', { class: 'toolbar catalog-pagination' },
+        node('div', { class: 'actions' }, previous, pageLabel, next)))
+  );
+
+  function updateSelection(notify = true) {
+    if (!selection) return;
+    selectionTitle.textContent = selection.size + (selection.size === 1 ? ' package selected' : ' packages selected');
+    selectionList.replaceChildren(...Array.from(selection, ([key, item]) =>
+      node('div', { class: 'package-selection' }, node('span', {}, node('strong', {}, item.id), ' ', node('code', {}, item.version)),
+        node('button', { type: 'button', 'aria-label': 'Remove ' + item.id, onclick: () => { selection.delete(key); updateSelection(); } }, 'Remove'))));
+    selectedDetails.hidden = !selection.size;
+    for (const row of matches.querySelectorAll('tr[data-package]')) {
+      const item = page[Number(row.dataset.package)];
+      const chosen = selection.get(item.id.toLowerCase());
+      row.querySelector('input').checked = Boolean(chosen);
+      row.querySelector('code').textContent = chosen?.version ?? item.version;
+    }
+    selectPage.disabled = !page.length;
+    selectPage.textContent = page.length && page.every(item => selection.has(item.id.toLowerCase())) ? 'Clear page' : 'Select page';
+    if (notify) onSelectionChange();
   }
 
-  async function lookup(endpoint) {
-    const term = query.value.trim();
-    const current = resetResults();
-    if (!term) {
-      error.textContent = 'Enter a package name or an exact package ID.';
+  function renderRows() {
+    matches.replaceChildren(...page.map((item, index) => {
+      const include = selection ? node('input', { type: 'checkbox', 'aria-label': 'Include ' + item.id }) : null;
+      const key = item.id.toLowerCase();
+      include?.addEventListener('change', () => {
+        if (include.checked) selection.set(key, item);
+        else selection.delete(key);
+        updateSelection();
+      });
+      return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
+        node('td', { class: 'catalog-package' }, item.id), node('td', {}, node('code', {}, item.version)),
+        node('td', {}, node('button', { type: 'button', 'aria-label': 'Versions for ' + item.id,
+          onclick: () => showVersions(item.id) }, 'Versions')));
+    }));
+    updateSelection(false);
+  }
+
+  function closeVersions() {
+    versionSequence++;
+    versionPanel.hidden = true;
+    versionPanel.replaceChildren();
+  }
+
+  async function showVersions(id) {
+    if (!id) {
       query.focus();
       return;
     }
-    message.textContent = 'Checking the package source…';
-    const parameter = endpoint === 'search' ? 'query' : 'package';
-    const args = new URLSearchParams({ [parameter]: term, prerelease: prerelease.checked });
+    const current = ++versionSequence;
+    const dismiss = button('Close versions', closeVersions);
+    const heading = node('h3', {}, 'Versions for ' + id);
+    versionPanel.replaceChildren(node('div', { class: 'pills' }, heading, dismiss), p('Loading versions…', 'hint'));
+    versionPanel.hidden = false;
+    versionPanel.scrollIntoView({ block: 'nearest' });
     try {
-      const results = await api('/package-sources/' + source.id + '/' + endpoint + '?' + args);
-      if (sequence !== current) return;
-      if (endpoint === 'search') {
-        message.textContent = results.length ? 'Select a package to see its versions.' : 'No matching packages.';
-        matches.replaceChildren(...results.map(id => button(id, () => {
-          query.value = id;
-          lookup('versions');
-        })));
-      } else {
-        available = results;
-        versions.replaceChildren(...results.map((item, index) => new Option(item.version, index)));
-        versions.disabled = !results.length;
-        versionActions.hidden = !results.length;
-        message.textContent = results.length ? 'Versions for ' + term
-          : 'No matching versions. Check the package ID or include prerelease versions.';
+      const args = new URLSearchParams({ package: id, prerelease: prerelease.checked });
+      const versions = await api('/package-sources/' + source.id + '/versions?' + args);
+      if (current !== versionSequence || !root.isConnected) return;
+      if (!versions.length) {
+        versionPanel.lastChild.textContent = 'No versions found. Check the package ID or include prerelease versions.';
+        return;
       }
+      const version = node('select', {}, versions.map((item, index) => new Option(item.version, index)));
+      const chosen = selection?.get(id.toLowerCase());
+      const chosenIndex = versions.findIndex(item => item.version === chosen?.version);
+      if (chosenIndex >= 0) version.value = chosenIndex;
+      versionPanel.lastChild.replaceWith(node('div', { class: 'actions package-version' }, label('Package version', version),
+        selection ? button('Use this version', () => {
+          const picked = versions[Number(version.value)];
+          selection.set(picked.id.toLowerCase(), picked);
+          updateSelection();
+          closeVersions();
+        }, 'primary') : null));
+      version.focus({ preventScroll: true });
     } catch (failure) {
-      if (sequence !== current) return;
-      message.textContent = '';
-      error.textContent = failure.message;
+      if (current === versionSequence && root.isConnected) versionPanel.lastChild.textContent = failure.message;
     }
   }
 
+  async function loadPage(index) {
+    const current = ++searchSequence;
+    pageRequest?.abort();
+    pageRequest = new AbortController();
+    pageIndex = index;
+    closeVersions();
+    previous.disabled = next.disabled = true;
+    nextOffset = null;
+    page = [];
+    retry.hidden = true;
+    renderRows();
+    error.textContent = '';
+    message.textContent = 'Loading packages…';
+    pageLabel.textContent = 'Page ' + (index + 1);
+    try {
+      const args = new URLSearchParams({ query: query.value.trim(), prerelease: prerelease.checked, offset: offsets[index] });
+      const result = await api('/package-sources/' + source.id + '/browse?' + args, undefined, pageRequest.signal);
+      if (current !== searchSequence || !root.isConnected) return;
+      page = result.packages;
+      nextOffset = result.nextOffset;
+      renderRows();
+      message.textContent = page.length ? ''
+        : nextOffset !== null ? 'No matches in this part of the feed. Try the next page or refine the search.'
+        : index ? 'No more matching packages.' : 'No matching packages. Try another search or include prerelease versions.';
+    } catch (failure) {
+      if (current !== searchSequence || !root.isConnected) return;
+      error.textContent = failure.message;
+      message.textContent = '';
+      retry.hidden = false;
+    } finally {
+      if (current === searchSequence && root.isConnected) {
+        previous.disabled = index === 0;
+        next.disabled = nextOffset === null;
+      }
+    }
+  }
+
+  function searchFromStart() {
+    clearTimeout(searchTimer);
+    offsets = [0];
+    loadPage(0);
+  }
+
+  query.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchSequence++;
+    pageRequest?.abort();
+    closeVersions();
+    page = [];
+    renderRows();
+    previous.disabled = next.disabled = true;
+    searchTimer = setTimeout(searchFromStart, 250);
+  });
   query.addEventListener('keydown', event => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      lookup('search');
+      searchFromStart();
     }
   });
-  prerelease.addEventListener('change', resetResults);
-  return node('div', { class: 'package-browser stack' },
-    label('Package name or ID', query),
-    node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
-    node('div', { class: 'actions' }, button('Search packages', () => lookup('search')),
-      button('Find exact ID', () => lookup('versions'))),
-    message, matches, versionActions, error);
+  prerelease.addEventListener('change', searchFromStart);
+  updateSelection(false);
+  searchFromStart();
+  return root;
 }
 
 async function recipePage(id, query, token) {
@@ -322,7 +444,6 @@ async function recipePage(id, query, token) {
   source.value = sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? zero;
   const platform = node('select');
   const packageList = node('div', { class: 'packages' });
-  const packageInputs = [];
   const selectedVersions = new Map();
   let review = recipe?.dependencyReviewId ? await api('/dependency-reviews/' + recipe.dependencyReviewId) : null;
   if (pageChange !== token) return;
@@ -355,8 +476,7 @@ async function recipePage(id, query, token) {
 
   function dependencyRequest() {
     return { baseId: base.value, sourceId: source.value, platform: platform.value, targetFramework: framework.value,
-      packages: browsableSource(sourceById(source.value)) ? [...selectedVersions.values()]
-        : packageInputs.filter(item => item.input.checked).map(item => item.version) };
+      packages: [...selectedVersions.values()] };
   }
 
   function requestKey(request) {
@@ -419,59 +539,16 @@ async function recipePage(id, query, token) {
     shells.disabled = mode.value !== 'custom';
   }
 
-  let loadId = 0;
-  async function showPackages(useSavedSelection) {
-    const currentLoad = ++loadId;
-    const selectedSource = source.value;
-    packageInputs.length = 0;
+  function showPackages(useSavedSelection) {
     selectedVersions.clear();
-    packageList.replaceChildren(p('Loading package versions…', 'hint'));
+    const chosenSource = sourceById(source.value);
+    const sample = state.settings.package;
+    const initial = useSavedSelection && recipe?.sourceId === chosenSource.id ? (recipe.packages ?? (chosenSource.builtIn ? [sample] : []))
+      : chosenSource.builtIn ? [sample] : [];
+    for (const { id, version } of initial)
+      selectedVersions.set(id.toLowerCase(), { id, version });
+    packageList.replaceChildren(browsePackages(chosenSource, selectedVersions, updateReview));
     updateReview();
-    const chosenSource = sourceById(selectedSource);
-    if (browsableSource(chosenSource)) {
-      if (useSavedSelection) {
-        for (const packageVersion of recipe?.packages ?? [])
-          selectedVersions.set(packageVersion.id.toLowerCase(), packageVersion);
-      }
-      const selectedList = node('div', { class: 'stack', 'aria-live': 'polite' });
-      function updateSelected() {
-        selectedList.replaceChildren(...(selectedVersions.size ? Array.from(selectedVersions, ([key, item]) =>
-          node('div', { class: 'package-selection' }, node('span', {}, node('strong', {}, item.id), ' ', node('code', {}, item.version)),
-            button('Remove', () => { selectedVersions.delete(key); updateSelected(); }))
-        ) : [p('No packages selected.', 'hint')]));
-        updateReview();
-      }
-      packageList.replaceChildren(browsePackages(chosenSource, version => {
-        if (!version) return;
-        selectedVersions.set(version.id.toLowerCase(), version);
-        updateSelected();
-      }), node('h3', {}, 'Selected packages'), selectedList);
-      updateSelected();
-      return;
-    }
-    try {
-      const versions = await api('/package-sources/' + selectedSource + '/packages');
-      if (currentLoad !== loadId || pageChange !== token) return;
-      const selectedPackages = useSavedSelection ? recipe?.packages : null;
-      const items = versions.map(version => {
-        const input = node('input', {
-          type: 'checkbox',
-          checked: selectedPackages
-            ? selectedPackages.some(item => item.id === version.id && item.version === version.version)
-            : selectedSource === zero
-        });
-        packageInputs.push({ input, version });
-        input.addEventListener('change', updateReview);
-        return node('label', { class: 'check' }, input, node('span', {}, version.id + ' ', node('code', {}, version.version)));
-      });
-      packageList.replaceChildren(...(items.length ? items : [
-        p('Add a package archive to this source before building.', 'hint'),
-        link('Open package source', directions('sources', selectedSource))
-      ]));
-      updateReview();
-    } catch (failure) {
-      if (pageChange === token && currentLoad === loadId) error.textContent = failure.message;
-    }
   }
 
   base.addEventListener('change', () => { showPlatforms(); updateReview(); });
@@ -550,7 +627,7 @@ async function recipePage(id, query, token) {
       ] : []),
     node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
   );
-  await showPackages(true);
+  showPackages(true);
 }
 
 function resolvedPackages(review) {
@@ -725,27 +802,21 @@ function addArchive(source) {
   });
 }
 
-async function sourcesPage(id, token) {
+function sourcesPage(id) {
   if (id) {
     const source = sourceById(id);
     if (!source) throw new Error('This package source could not be found.');
-    const browse = browsableSource(source);
-    const versions = browse ? [] : await api('/package-sources/' + id + '/packages');
-    if (pageChange !== token) return;
-    view.replaceChildren(heading(source.name, 'Choose these exact versions when creating a recipe.',
+    view.replaceChildren(heading(source.name, 'Browse available packages and start a recipe from this source.',
       [
-        !browse && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
+        source.kind === 'Offline' && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
         source.kind === 'NuGet' && source.location.startsWith('https://')
           ? button('Update credentials', () => updateCredentials(source)) : null,
-        !source.archived && (browse || versions.length) ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        !source.archived ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
         source.builtIn ? null : button(source.archived ? 'Restore source' : 'Archive source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
-    browse ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]])) : null,
-    browse ? panel('Find packages', browsePackages(source)) : table(['Package ID', 'Version'], versions.map(item => ({
-      search: item.id + ' ' + item.version,
-      columns: [node('strong', {}, item.id), node('code', {}, item.version)]
-    })), 'Search package versions'));
+    source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]])) : null,
+    panel('Packages', browsePackages(source)));
     return;
   }
   view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
@@ -843,7 +914,7 @@ async function route() {
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
-    else if (section === 'sources') await sourcesPage(id, token);
+    else if (section === 'sources') sourcesPage(id);
     else buildPage(id, token);
   } catch (error) {
     if (pageChange !== token) return;

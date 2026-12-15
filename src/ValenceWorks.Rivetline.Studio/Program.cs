@@ -74,6 +74,8 @@ if (workerMode)
     api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
         workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
+    api.MapGet("/package-sources/{id:guid}/browse", (Guid id, string? query, bool? prerelease, int? offset, Workspace workspace, CancellationToken token) =>
+        workspace.BrowseAsync(id, query, prerelease ?? false, offset ?? 0, token));
     api.MapGet("/package-sources/{id:guid}/search", (Guid id, string query, bool? prerelease, Workspace workspace, CancellationToken token) =>
         workspace.SearchAsync(id, query, prerelease ?? false, token));
     api.MapGet("/package-sources/{id:guid}/versions", (Guid id, string package, bool? prerelease, Workspace workspace, CancellationToken token) =>

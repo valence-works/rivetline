@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import ssl
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from zipfile import ZipFile
 
 
@@ -32,8 +32,8 @@ class Fixture(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
-        prefix, _, resource = path.lstrip("/").partition("/")
+        url = urlsplit(self.path)
+        prefix, _, resource = url.path.lstrip("/").partition("/")
         if prefix == "private" and self.headers.get("Authorization") != EXPECTED:
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="Studio feed fixture"')
@@ -50,13 +50,24 @@ class Fixture(BaseHTTPRequestHandler):
                 {"@id": f"{ROOT}/{prefix}/flat/", "@type": "PackageBaseAddress/3.0.0"},
             ]})
         elif resource == "search":
-            registration = f"{ROOT}/{prefix}/registration/{PACKAGE.lower()}"
-            self.reply({"totalHits": 1, "data": [{
-                "@id": f"{registration}/index.json", "@type": "Package",
-                "id": PACKAGE, "version": VERSION, "description": "Hello demo",
-                "totalDownloads": 1, "registration": f"{registration}/index.json",
-                "versions": [{"version": VERSION, "downloads": 1, "@id": f"{registration}/{VERSION}.json"}],
-            }]})
+            args = parse_qs(url.query)
+            query = args.get("q", [""])[0].lower()
+            skip = int(args.get("skip", [0])[0])
+            take = int(args.get("take", [20])[0])
+            items = [(PACKAGE, VERSION)] if args.get("prerelease") == ["true"] else []
+            for archive in sorted((Path("/fixture/graph") / prefix).glob("*.nupkg")):
+                with ZipFile(archive) as nupkg:
+                    id = next(name[:-7] for name in nupkg.namelist() if name.endswith(".nuspec"))
+                items.append((id, "1.0.0"))
+            matching = [(id, version) for id, version in items if query in id.lower()]
+            results = []
+            for id, version in matching[skip:skip + take]:
+                registration = f"{ROOT}/{prefix}/registration/{id.lower()}"
+                results.append({"@id": f"{registration}/index.json", "@type": "Package",
+                    "id": id, "version": version, "description": "Studio test package",
+                    "totalDownloads": 1, "registration": f"{registration}/index.json",
+                    "versions": [{"version": version, "downloads": 1, "@id": f"{registration}/{version}.json"}]})
+            self.reply({"totalHits": len(matching), "data": results})
         elif resource == f"flat/{PACKAGE.lower()}/index.json":
             self.reply({"versions": [VERSION]})
         elif resource == f"flat/{PACKAGE.lower()}/{VERSION}/{PACKAGE.lower()}.{VERSION}.nupkg":

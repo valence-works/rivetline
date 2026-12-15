@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -12,6 +13,7 @@ using NuGet.Versioning;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record FeedCredentials(string Username, string Secret);
+internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null);
 internal sealed class FeedConnectionException(string message) : ArgumentException(message);
 
 internal sealed class FeedSecrets(string root, IDataProtectionProvider protection)
@@ -89,16 +91,46 @@ internal sealed class RemoteNuGet
             return true;
         }, token);
 
-    internal Task<string[]> SearchAsync(PackageSourceEntry source, FeedCredentials? credentials, string query, bool prerelease, CancellationToken token) =>
-        RunAsync(source, credentials, async (repository, deadline) =>
+    internal async Task<string[]> SearchAsync(PackageSourceEntry source, FeedCredentials? credentials, string query, bool prerelease,
+        CancellationToken token)
+    {
+        var page = await BrowseAsync(source, credentials, query, prerelease, 0, 30, wildcard: false, token);
+        return page.Packages.Select(item => item.Id).ToArray();
+    }
+
+    internal Task<PackagePage> BrowseAsync(PackageSourceEntry source, FeedCredentials? credentials, string query, bool prerelease,
+        int offset, int pageSize, bool wildcard, CancellationToken token) => RunAsync(source, credentials, async (repository, deadline) =>
+    {
+        var search = await repository.GetResourceAsync<PackageSearchResource>(deadline)
+            ?? throw new FeedConnectionException("This feed does not offer a package list. Use Find exact ID to choose a package.");
+        // NuGet servers define their own search syntax. Use a literal term to find candidates and match the glob in Studio.
+        var term = wildcard ? query.Split('*', '?').Select(part => part.Trim('.', '-', '_'))
+            .OrderByDescending(part => part.Length).First() : query;
+        if (source.Protocol == 3)
+            term = Uri.EscapeDataString(term);
+        var filter = new SearchFilter(prerelease);
+        var matches = new List<PackageSelection>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var batchSize = wildcard ? 40 : pageSize + 1;
+        for (var batch = 0; batch < (wildcard ? 8 : 1); batch++)
         {
-            var search = await repository.GetResourceAsync<PackageSearchResource>(deadline);
-            if (search is null)
-                throw new FeedConnectionException("This feed does not advertise search. Enter the exact package ID to list versions.");
-            var searchTerm = source.Protocol == 3 ? Uri.EscapeDataString(query) : query;
-            var results = await search.SearchAsync(searchTerm, new SearchFilter(prerelease), 0, 30, ProtocolLog, deadline);
-            return results.Select(item => item.Identity.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        }, token);
+            var results = (await search.SearchAsync(term, filter, offset, batchSize, ProtocolLog, deadline)).ToArray();
+            foreach (var item in results)
+            {
+                var identity = item.Identity;
+                if ((!wildcard || FileSystemName.MatchesSimpleExpression(query, identity.Id)) && seen.Add(identity.Id))
+                {
+                    if (matches.Count == pageSize)
+                        return new PackagePage(matches, offset);
+                    matches.Add(new PackageSelection(identity.Id, identity.Version.ToNormalizedString()));
+                }
+                offset++;
+            }
+            if (results.Length < batchSize)
+                return new PackagePage(matches);
+        }
+        return new PackagePage(matches, offset);
+    }, token);
 
     internal Task<PackageSelection[]> VersionsAsync(PackageSourceEntry source, FeedCredentials? credentials,
         string package, bool prerelease, CancellationToken token) =>
@@ -184,6 +216,28 @@ internal sealed partial class Workspace
             : Task.FromResult(Packages(id).Where(item => item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
                 && (prerelease || !NuGetVersion.Parse(item.Version).IsPrerelease))
                 .Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).Take(30).ToArray());
+    }
+
+    internal Task<PackagePage> BrowseAsync(Guid id, string? query, bool prerelease, int offset, CancellationToken token)
+    {
+        const int pageSize = 20;
+        var source = GetSource(id);
+        query = query?.Trim() ?? "";
+        if (query.Length > 100 || query.Any(char.IsControl) || offset is < 0 or > int.MaxValue - 320)
+            throw new FeedConnectionException("Use a search of up to 100 characters and a valid page position.");
+        if (query == "*")
+            query = "";
+        var wildcard = query.Contains('*') || query.Contains('?');
+        if (source.Kind == FeedKind.NuGet)
+            return remote.BrowseAsync(source, Credentials(source), query, prerelease, offset, pageSize, wildcard, token);
+
+        var page = Packages(id).Where(item => (prerelease || !NuGetVersion.Parse(item.Version).IsPrerelease) &&
+                (wildcard ? FileSystemName.MatchesSimpleExpression(query, item.Id) : item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)))
+            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(versions => versions.Key, StringComparer.OrdinalIgnoreCase)
+            .Skip(offset).Take(pageSize + 1)
+            .Select(versions => versions.MaxBy(item => NuGetVersion.Parse(item.Version), VersionComparer.VersionRelease)!).ToArray();
+        return Task.FromResult(new PackagePage(page.Take(pageSize).ToArray(), page.Length > pageSize ? offset + pageSize : null));
     }
 
     internal Task<PackageSelection[]> VersionsAsync(Guid id, string package, bool prerelease, CancellationToken token)
