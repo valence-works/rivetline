@@ -1,6 +1,6 @@
 # Rivetline Studio
 
-Manage recipes, pinned base images, offline NuGet feeds, and image builds. Studio and its build worker use the same Rivetline SDK as the CLI.
+Manage recipes, pinned base images, NuGet package sources, and image builds. Studio and its build worker use the same Rivetline SDK as the CLI.
 
 ## Start Studio
 
@@ -31,11 +31,32 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 ## Build from your own inputs
 
 1. In **Base images**, register a CShells-compatible registry image with an `@sha256:` digest and declare its supported Linux platforms. Rivetline verifies the digest and platform during the build. Register a separate entry for a new digest.
-2. In **Package sources**, create an offline source and add the `.nupkg` archives you want recipes to use. Each ID and version keeps its original bytes. Include any dependencies the host does not already provide.
+2. In **Package sources**, connect a NuGet feed or mounted folder, or upload the `.nupkg` archives you want recipes to use. Include any dependencies the host does not already provide.
 3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
 4. Select **Create and build** to save the recipe and watch its progress. Find previous builds from the recipe or the **Builds** view.
 
 Archiving a base image or package source removes it from new recipe selections. Existing recipes retain access to their pinned inputs. Archive a recipe to stop new builds while retaining its build history, or restore it to build again.
+
+## Connect a package source
+
+| What you have | Select in Package sources | How to connect |
+| --- | --- | --- |
+| A public NuGet feed | **Connect NuGet feed** | Enter its service index, such as `https://api.nuget.org/v3/index.json`. Use NuGet v3 by default or select v2 for a legacy service endpoint. |
+| A private NuGet feed | **Connect NuGet feed** | Enter the HTTPS endpoint and the provider’s Basic authentication username and password or read token. Use **Update credentials** when rotating a token. |
+| A folder of `.nupkg` archives | **Connect folder** | Mount the host directory into the worker, then enter a relative folder. Use `.` for the root of the mount. |
+| Individual package archives | **Create upload source** | Add the `.nupkg` files through **Add package archive**. |
+
+Feedz, Azure Artifacts, GitHub Packages, and registry proxies can use their NuGet endpoints and the provider’s supported Basic credentials. Interactive sign-in and provider-specific credential plugins are outside this connection flow. Read the provider’s instructions for choosing a token with package read access. [NuGet guidance for authenticated feeds](https://learn.microsoft.com/en-us/nuget/consume-packages/consuming-packages-authenticated-feeds)
+
+For a folder outside the default `.artifacts/local-feeds` mount:
+
+```bash
+RIVETLINE_LOCAL_FEEDS=/absolute/path/to/nuget-archives docker compose up -d
+```
+
+The worker reads the mount without writing to it. Flat folders and hierarchical NuGet feeds work, including a network share already mounted on the Docker host. Choose **Use in a recipe**, search for a package or enter its exact ID, then select the version. Enable **Include prerelease versions** when needed.
+
+The worker acquires the selected versions on the first build and retains their exact archive bytes for later builds. Use a new version if the package changes. Credentials live in the worker’s private volume. Workspace files and CI bundles contain no passwords or tokens. The CI bundle includes the acquired packages so replay can proceed without the original feed.
 
 ## Replay the second edition in CI
 

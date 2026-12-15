@@ -2,4 +2,9 @@
   <ItemGroup>
     <ProjectReference Include="../ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="NuGet.Protocol" Version="7.9.0" />
+    <!-- Pin NuGet.Packaging's transitive PKCS dependency above the audited 8.0.1 version. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
+  </ItemGroup>
 </Project>

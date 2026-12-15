@@ -17,7 +17,7 @@ internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset Crea
     DistributionBuildFailure? Failure = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
-internal sealed partial class Workspace(IConfiguration config)
+internal sealed partial class Workspace(IConfiguration config, FeedSecrets secrets, RemoteNuGet remote)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -90,19 +90,21 @@ internal sealed partial class Workspace(IConfiguration config)
         }
     }
 
-    internal string Prepare(StudioBuild build)
+    internal async Task<string> PrepareAsync(StudioBuild build, CancellationToken token)
     {
         var edition = build.Edition;
         var input = Input(build.Id);
         var context = Directory.CreateDirectory(Path.Combine(input, "context")).FullName;
         var feed = Directory.CreateDirectory(Path.Combine(input, "feed")).FullName;
         File.Copy(Path.Combine(sample, "Dockerfile"), Path.Combine(context, "Dockerfile"));
-        var packages = (edition.Packages ?? [SamplePackage]).Select(package =>
+        var source = GetSource(edition.SourceId);
+        var packages = new List<object>();
+        foreach (var package in edition.Packages ?? [SamplePackage])
         {
             var archive = Path.Combine(feed, package.FileName);
-            File.Copy(ArchivePath(edition.SourceId, package), archive);
-            return new { package.Id, package.Version, hash = HashPackage(archive) };
-        }).ToArray();
+            File.Copy(await AcquirePackageAsync(source, package, token), archive);
+            packages.Add(new { package.Id, package.Version, hash = HashPackage(archive) });
+        }
         Write(Path.Combine(input, "inventory.json"), new
         {
             schemaVersion = "2.0",
@@ -166,11 +168,12 @@ internal sealed partial class Workspace(IConfiguration config)
                 throw new ArgumentException("Choose an available base image that supports the target platform.");
             if (source.Archived && current?.SourceId != source.Id)
                 throw new ArgumentException("Choose an active package source.");
-            var available = Packages(source.Id);
             var requested = input.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
-            if (requested.Count == 0 || requested.Any(package => !available.Contains(package))
+            if (requested.Count == 0 || requested.Any(package => !IsExactPackage(package))
                 || requested.Select(package => package.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != requested.Count)
-                throw new ArgumentException("Choose at least one available package and one version per package ID.");
+                throw new ArgumentException("Choose at least one package and one exact version per package ID.");
+            if (source.Kind == FeedKind.Offline && requested.Except(Packages(source.Id)).Any())
+                throw new ArgumentException("Choose package versions available in this upload source.");
             var shells = input.ShellsJson?.Trim();
             if (!string.IsNullOrEmpty(shells))
             {

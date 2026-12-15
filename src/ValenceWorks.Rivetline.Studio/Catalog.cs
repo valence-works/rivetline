@@ -9,7 +9,11 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record BaseImageInput(string Name, string Reference, string[] Platforms);
 internal sealed record BaseImageEntry(Guid Id, string Name, string Reference, string[] Platforms, bool Archived = false, bool BuiltIn = false);
-internal sealed record OfflineSource(Guid Id, string Name, bool Archived = false, bool BuiltIn = false);
+internal enum FeedKind { Offline, Folder, NuGet }
+internal sealed record SourceInput(string Name, FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3,
+    FeedCredentials? Credentials = null);
+internal sealed record PackageSourceEntry(Guid Id, string Name, bool Archived = false, bool BuiltIn = false,
+    FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3, bool Authenticated = false);
 internal sealed record ArchiveInput(bool Archived);
 internal sealed record PackageSelection(string Id, string Version)
 {
@@ -19,7 +23,7 @@ internal sealed record PackageSelection(string Id, string Version)
 internal sealed partial class Workspace
 {
     private static readonly BaseImageEntry StockBase = new(Guid.Empty, "Stock CShells Host", BaseImage, Platforms, BuiltIn: true);
-    private static readonly OfflineSource SampleSource = new(Guid.Empty, "Bundled Hello sample", BuiltIn: true);
+    private static readonly PackageSourceEntry SampleSource = new(Guid.Empty, "Bundled Hello sample", BuiltIn: true);
     private static readonly PackageSelection SamplePackage = new(PackageId, PackageVersion);
     private static readonly Regex RepositoryDigest = new(
         @"\A[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}\z", RegexOptions.CultureInvariant);
@@ -28,11 +32,11 @@ internal sealed partial class Workspace
     internal IReadOnlyList<BaseImageEntry> BaseImages() =>
         [StockBase, .. ReadDirectory<BaseImageEntry>(Path.Combine(root, "bases")).OrderBy(entry => entry.Name)];
 
-    internal IReadOnlyList<OfflineSource> PackageSources() =>
-        [SampleSource, .. ReadDirectory<OfflineSource>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name)];
+    internal IReadOnlyList<PackageSourceEntry> PackageSources() =>
+        [SampleSource, .. ReadDirectory<PackageSourceEntry>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name)];
 
     internal BaseImageEntry GetBase(Guid id) => id == Guid.Empty ? StockBase : Read<BaseImageEntry>(BasePath(id));
-    internal OfflineSource GetSource(Guid id) => id == Guid.Empty ? SampleSource : Read<OfflineSource>(SourcePath(id));
+    internal PackageSourceEntry GetSource(Guid id) => id == Guid.Empty ? SampleSource : Read<PackageSourceEntry>(SourcePath(id));
 
     internal BaseImageEntry RegisterBase(BaseImageInput input)
     {
@@ -65,20 +69,41 @@ internal sealed partial class Workspace
         }
     }
 
-    internal OfflineSource CreateSource(string input)
+    internal async Task<PackageSourceEntry> CreateSourceAsync(SourceInput input, CancellationToken token)
     {
-        var name = Label(input, "package source");
+        var source = new PackageSourceEntry(Guid.NewGuid(), Label(input.Name, "package source"),
+            Kind: input.Kind, Location: input.Location?.Trim(), Protocol: input.Protocol, Authenticated: input.Credentials is not null);
+        if (source.Kind == FeedKind.NuGet)
+        {
+            source = source with { Location = ValidateRemote(source.Location, source.Protocol, input.Credentials) };
+            await remote.CheckAsync(source, input.Credentials, token);
+        }
+        else if (source.Kind == FeedKind.Folder && input.Credentials is null)
+            ResolveFolder(source.Location);
+        else if (source.Kind != FeedKind.Offline || source.Location is not null || source.Authenticated)
+            throw new ArgumentException("Choose a supported package source type.");
+
         lock (edits)
         {
-            if (PackageSources().Any(entry => entry.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            if (PackageSources().Any(entry => entry.Name.Equals(source.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A package source with that name already exists.");
-            var source = new OfflineSource(Guid.NewGuid(), name);
-            Write(SourcePath(source.Id), source);
-            return source;
+            if (input.Credentials is { } credentials)
+                secrets.Save(source.Id, credentials);
+            try
+            {
+                Write(SourcePath(source.Id), source);
+            }
+            catch
+            {
+                if (source.Authenticated)
+                    secrets.Remove(source.Id);
+                throw;
+            }
         }
+        return source;
     }
 
-    internal OfflineSource ArchiveSource(Guid id, bool archived)
+    internal PackageSourceEntry ArchiveSource(Guid id, bool archived)
     {
         lock (edits)
         {
@@ -96,18 +121,15 @@ internal sealed partial class Workspace
         var source = GetSource(id);
         if (source.BuiltIn)
             return [SamplePackage];
-        var directory = FeedDirectory(id);
-        return Directory.Exists(directory)
-            ? Directory.EnumerateFiles(directory, "*.nupkg").Select(ReadPackage)
-                .OrderBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Version).ToArray()
-            : [];
+        return LocalArchives(source).Select(item => item.Package).Distinct()
+            .OrderBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Version).ToArray();
     }
 
     internal async Task<PackageSelection> AddPackageAsync(Guid id, Stream upload, CancellationToken token)
     {
         var source = GetSource(id);
-        if (source.BuiltIn || source.Archived)
-            throw new ArgumentException("Choose an active offline package source to add archives.");
+        if (source.BuiltIn || source.Archived || source.Kind != FeedKind.Offline)
+            throw new ArgumentException("Choose an active upload source to add archives.");
         var directory = Directory.CreateDirectory(FeedDirectory(id)).FullName;
         var temporary = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
         try
@@ -162,6 +184,11 @@ internal sealed partial class Workspace
         return new PackageSelection(id, exact.ToNormalizedString());
     }
 
+    private static bool IsExactPackage(PackageSelection? package) =>
+        package is not null && package.Id is { } id && PackageIdentity.IsMatch(id)
+        && package.Version is { Length: <= 100 } version && NuGetVersion.TryParse(version, out var exact)
+        && !exact.HasMetadata && exact.ToNormalizedString() == version;
+
     private static string Label(string? value, string subject)
     {
         var name = value?.Trim();
@@ -175,9 +202,6 @@ internal sealed partial class Workspace
         using var stream = File.OpenRead(path);
         return "sha512:" + Convert.ToBase64String(SHA512.HashData(stream));
     }
-
-    private string ArchivePath(Guid source, PackageSelection package) =>
-        Path.Combine(source == Guid.Empty ? sample : FeedDirectory(source), package.FileName);
 
     private string BasePath(Guid id) => Path.Combine(root, "bases", $"{id:N}.json");
     private string SourcePath(Guid id) => Path.Combine(root, "sources", $"{id:N}.json");

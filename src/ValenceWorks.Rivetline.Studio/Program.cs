@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
 
@@ -10,6 +11,11 @@ builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.C
 
 if (workerMode)
 {
+    var secretRoot = Path.GetFullPath(builder.Configuration["RIVETLINE_FEED_SECRETS"] ?? "/credentials");
+    builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio")
+        .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(secretRoot, "keys")));
+    builder.Services.AddSingleton(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton<RemoteNuGet>();
     builder.Services.AddSingleton<IDistributionBuilder, DistributionBuilder>();
     builder.Services.AddSingleton<Workspace>();
     builder.Services.AddSingleton<BuildQueue>();
@@ -54,9 +60,16 @@ if (workerMode)
     api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));
     api.MapPost("/bases/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBase(id, input.Archived));
     api.MapGet("/package-sources", (Workspace workspace) => workspace.PackageSources());
-    api.MapPost("/package-sources", (EditionName input, Workspace workspace) => workspace.CreateSource(input.Name));
+    api.MapPost("/package-sources", (SourceInput input, Workspace workspace, CancellationToken token) =>
+        workspace.CreateSourceAsync(input, token));
     api.MapPost("/package-sources/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveSource(id, input.Archived));
+    api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
+        workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
+    api.MapGet("/package-sources/{id:guid}/search", (Guid id, string query, bool? prerelease, Workspace workspace, CancellationToken token) =>
+        workspace.SearchAsync(id, query, prerelease ?? false, token));
+    api.MapGet("/package-sources/{id:guid}/versions", (Guid id, string package, bool? prerelease, Workspace workspace, CancellationToken token) =>
+        workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());
@@ -97,7 +110,8 @@ else
             return;
         }
 
-        using var target = new HttpRequestMessage(new HttpMethod(request.Method), request.Path.ToUriComponent());
+        using var target = new HttpRequestMessage(new HttpMethod(request.Method),
+            new Uri(request.Path.ToUriComponent() + request.QueryString.ToUriComponent(), UriKind.Relative));
         if (HttpMethods.IsPost(request.Method) && request.ContentType is { } contentType)
         {
             target.Content = new StreamContent(request.Body);

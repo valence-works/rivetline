@@ -1,0 +1,15 @@
+services:
+  worker:
+    environment:
+      SSL_CERT_FILE: /fixture-ca.pem
+    volumes:
+      - "${STUDIO_FEED_FIXTURE_ROOT:?Set the Studio feed fixture directory}/ca-bundle.pem:/fixture-ca.pem:ro"
+      - "${STUDIO_FEED_FIXTURE_ROOT}/folder:/feeds:ro"
+    depends_on:
+      - feed-fixture
+  feed-fixture:
+    image: docker.io/library/python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+    command: ["python", "/fixture.py"]
+    volumes:
+      - "./tests/studio_feed_fixture.py:/fixture.py:ro"
+      - "${STUDIO_FEED_FIXTURE_ROOT}:/fixture:ro"

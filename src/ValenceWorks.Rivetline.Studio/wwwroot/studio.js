@@ -40,6 +40,11 @@ const sourceById = id => state.sources.find(source => source.id === (id ?? zero)
 const formatTime = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const shortReference = value => value.split('@')[0];
 const latestBuild = id => state.builds.find(build => build.edition.id === id);
+const browsableSource = source => ['NuGet', 'Folder'].includes(source.kind);
+const sourceType = source => source.builtIn ? 'Built-in sample'
+  : source.kind === 'Folder' ? 'Mounted folder'
+  : source.kind === 'NuGet' ? 'NuGet v' + source.protocol + (source.authenticated ? ' · Authenticated' : ' · Anonymous')
+  : 'Uploaded archives';
 
 async function api(path, body) {
   const post = body !== undefined;
@@ -134,6 +139,11 @@ function task(title, contents, action, callback) {
 }
 
 element('close-dialog').addEventListener('click', () => element('task-dialog').close());
+element('task-dialog').addEventListener('close', () => {
+  if (element('task-dialog').open) return;
+  element('dialog-body').replaceChildren();
+  submitTask = null;
+});
 element('task-form').addEventListener('submit', async event => {
   event.preventDefault();
   const submit = element('dialog-submit');
@@ -226,6 +236,79 @@ function archiveTask(section, id, name, isArchived) {
   });
 }
 
+function browsePackages(source, addPackage) {
+  const query = node('input', { type: 'search', maxlength: 100, placeholder: 'For example, NuGet.Versioning' });
+  const prerelease = node('input', { type: 'checkbox' });
+  const matches = node('div', { class: 'pills' });
+  const versions = node('select', { disabled: true });
+  const versionField = label('Package version', versions);
+  const message = node('p', { class: 'hint', role: 'status' });
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  let available = [];
+  let sequence = 0;
+  const add = addPackage ? button('Add to recipe', () => addPackage(available[Number(versions.value)]), 'primary') : null;
+  const versionActions = node('div', { class: 'actions package-version' }, versionField, add);
+  versionActions.hidden = true;
+
+  function resetResults() {
+    sequence++;
+    message.textContent = '';
+    error.textContent = '';
+    matches.replaceChildren();
+    versionActions.hidden = true;
+    return sequence;
+  }
+
+  async function lookup(endpoint) {
+    const term = query.value.trim();
+    const current = resetResults();
+    if (!term) {
+      error.textContent = 'Enter a package name or an exact package ID.';
+      query.focus();
+      return;
+    }
+    message.textContent = 'Checking the package source…';
+    const parameter = endpoint === 'search' ? 'query' : 'package';
+    const args = new URLSearchParams({ [parameter]: term, prerelease: prerelease.checked });
+    try {
+      const results = await api('/package-sources/' + source.id + '/' + endpoint + '?' + args);
+      if (sequence !== current) return;
+      if (endpoint === 'search') {
+        message.textContent = results.length ? 'Select a package to see its versions.' : 'No matching packages.';
+        matches.replaceChildren(...results.map(id => button(id, () => {
+          query.value = id;
+          lookup('versions');
+        })));
+      } else {
+        available = results;
+        versions.replaceChildren(...results.map((item, index) => new Option(item.version, index)));
+        versions.disabled = !results.length;
+        versionActions.hidden = !results.length;
+        message.textContent = results.length ? 'Versions for ' + term
+          : 'No matching versions. Check the package ID or include prerelease versions.';
+      }
+    } catch (failure) {
+      if (sequence !== current) return;
+      message.textContent = '';
+      error.textContent = failure.message;
+    }
+  }
+
+  query.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      lookup('search');
+    }
+  });
+  prerelease.addEventListener('change', resetResults);
+  return node('div', { class: 'package-browser stack' },
+    label('Package name or ID', query),
+    node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
+    node('div', { class: 'actions' }, button('Search packages', () => lookup('search')),
+      button('Find exact ID', () => lookup('versions'))),
+    message, matches, versionActions, error);
+}
+
 async function recipePage(id, query, token) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
@@ -233,12 +316,14 @@ async function recipePage(id, query, token) {
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
   const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (archived)' : ''), entry.id)));
-  const source = node('select', {}, sources.map(entry => new Option(entry.name + (entry.archived ? ' (archived)' : ''), entry.id)));
+  const source = node('select', { 'aria-label': 'Package source' },
+    sources.map(entry => new Option(entry.name + (entry.archived ? ' (archived)' : ''), entry.id)));
   base.value = bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? zero;
   source.value = sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? zero;
   const platform = node('select');
   const packageList = node('div', { class: 'packages' });
   const packageInputs = [];
+  const selectedVersions = new Map();
   const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
   const mode = node('select', {}, new Option('Hello preset', 'hello'), new Option('Custom shell settings', 'custom'));
   mode.value = recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
@@ -270,8 +355,32 @@ async function recipePage(id, query, token) {
     const currentLoad = ++loadId;
     const selectedSource = source.value;
     packageInputs.length = 0;
+    selectedVersions.clear();
     packageList.replaceChildren(p('Loading package versions…', 'hint'));
     save.disabled = submit.disabled = true;
+    const chosenSource = sourceById(selectedSource);
+    if (browsableSource(chosenSource)) {
+      if (useSavedSelection) {
+        for (const packageVersion of recipe?.packages ?? [])
+          selectedVersions.set(packageVersion.id.toLowerCase(), packageVersion);
+      }
+      const selectedList = node('div', { class: 'stack', 'aria-live': 'polite' });
+      function updateSelected() {
+        selectedList.replaceChildren(...(selectedVersions.size ? Array.from(selectedVersions, ([key, item]) =>
+          node('div', { class: 'package-selection' }, node('span', {}, node('strong', {}, item.id), ' ', node('code', {}, item.version)),
+            button('Remove', () => { selectedVersions.delete(key); updateSelected(); }))
+        ) : [p('No packages selected.', 'hint')]));
+        save.disabled = !selectedVersions.size;
+        submit.disabled = !selectedVersions.size || Boolean(recipe?.archived);
+      }
+      packageList.replaceChildren(browsePackages(chosenSource, version => {
+        if (!version) return;
+        selectedVersions.set(version.id.toLowerCase(), version);
+        updateSelected();
+      }), node('h3', {}, 'Selected packages'), selectedList);
+      updateSelected();
+      return;
+    }
     try {
       const versions = await api('/package-sources/' + selectedSource + '/packages');
       if (currentLoad !== loadId || pageChange !== token) return;
@@ -310,7 +419,7 @@ async function recipePage(id, query, token) {
   const form = node('form', {},
     panel('Choose what to build', node('div', { class: 'fields' },
       label('Recipe name', name), label('Target platform', platform),
-      label('Pinned base image', base), label('Offline package source', source))),
+      label('Pinned base image', base), label('Package source', source))),
     panel('Select packages to bake', p('Select one version per package. Include any dependencies the host does not already provide.', 'hint'),
       node('div', { class: 'stack' }, packageList)),
     panel('Configure startup', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
@@ -328,7 +437,8 @@ async function recipePage(id, query, token) {
         helloEnabled: hello.checked,
         baseId: base.value,
         sourceId: source.value,
-        packages: packageInputs.filter(item => item.input.checked).map(item => item.version),
+        packages: browsableSource(sourceById(source.value)) ? [...selectedVersions.values()]
+          : packageInputs.filter(item => item.input.checked).map(item => item.version),
         shellsJson: mode.value === 'custom' ? shells.value : null
       });
       if (event.submitter === submit) await startBuild(saved);
@@ -413,12 +523,66 @@ function basesPage(id) {
 
 function createSource() {
   const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Product features' });
-  task('Create an offline package source', [
+  task('Create an upload source', [
     p('Group exact NuGet archives you want to make available to recipes.', 'hint'),
     label('Package source name', name)
   ], 'Create source', async () => {
     const source = await api('/package-sources', { name: name.value });
     await navigate(directions('sources', source.id));
+  });
+}
+
+function credentialFields() {
+  const username = node('input', { maxlength: 255, autocomplete: 'off', required: true });
+  const secret = node('input', { type: 'password', autocomplete: 'new-password', required: true });
+  return {
+    fields: node('div', { class: 'stack' }, label('Feed username', username),
+      label('Password or read token', secret, 'Use the feed provider’s NuGet download credentials.')),
+    value: () => ({ username: username.value, secret: secret.value })
+  };
+}
+
+function connectFeed() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, NuGet.org' });
+  const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
+  const protocol = node('select', {}, new Option('NuGet v3', '3'), new Option('NuGet v2 (legacy)', '2'));
+  const requiresAuth = node('input', { type: 'checkbox' });
+  const credentials = credentialFields();
+  function updateAuth() {
+    credentials.fields.hidden = !requiresAuth.checked;
+    for (const input of credentials.fields.querySelectorAll('input')) input.disabled = !requiresAuth.checked;
+  }
+  requiresAuth.addEventListener('change', updateAuth);
+  updateAuth();
+  task('Connect a NuGet feed', [
+    label('Package source name', name), label('Feed URL', url), label('Protocol', protocol),
+    node('label', { class: 'check' }, requiresAuth, 'This feed requires sign-in'), credentials.fields
+  ], 'Connect feed', async () => {
+    const source = await api('/package-sources', { name: name.value, kind: 'NuGet', location: url.value,
+      protocol: Number(protocol.value), credentials: requiresAuth.checked ? credentials.value() : null });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function connectFolder() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Local team packages' });
+  const path = node('input', { required: true, maxlength: 512, value: '.', spellcheck: false });
+  task('Connect a mounted folder', [
+    p('Studio reads from the folder mounted by RIVETLINE_LOCAL_FEEDS in Docker Compose.', 'hint'),
+    label('Package source name', name),
+    label('Folder within the mount', path, 'Use . for the root or a subfolder such as team/packages.')
+  ], 'Connect folder', async () => {
+    const source = await api('/package-sources', { name: name.value, kind: 'Folder', location: path.value });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function updateCredentials(source) {
+  const credentials = credentialFields();
+  task('Update feed credentials', [credentials.fields], 'Save credentials', async () => {
+    await api('/package-sources/' + source.id + '/credentials', credentials.value());
+    await route();
+    notice('Feed credentials updated.');
   });
 }
 
@@ -440,26 +604,31 @@ async function sourcesPage(id, token) {
   if (id) {
     const source = sourceById(id);
     if (!source) throw new Error('This package source could not be found.');
-    const versions = await api('/package-sources/' + id + '/packages');
+    const browse = browsableSource(source);
+    const versions = browse ? [] : await api('/package-sources/' + id + '/packages');
     if (pageChange !== token) return;
     view.replaceChildren(heading(source.name, 'Choose these exact versions when creating a recipe.',
       [
-        !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
-        !source.archived && versions.length ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        !browse && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
+        source.kind === 'NuGet' && source.location.startsWith('https://')
+          ? button('Update credentials', () => updateCredentials(source)) : null,
+        !source.archived && (browse || versions.length) ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
         source.builtIn ? null : button(source.archived ? 'Restore source' : 'Archive source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
-    table(['Package ID', 'Version'], versions.map(item => ({
+    browse ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]])) : null,
+    browse ? panel('Find packages', browsePackages(source)) : table(['Package ID', 'Version'], versions.map(item => ({
       search: item.id + ' ' + item.version,
       columns: [node('strong', {}, item.id), node('code', {}, item.version)]
     })), 'Search package versions'));
     return;
   }
-  view.replaceChildren(heading('Package sources', 'Keep reusable offline feeds of the NuGet archives your images need.',
-    [button('Create package source', createSource, 'primary')]),
+  view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
+    [button('Create upload source', createSource), button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
   table(['Package source', 'Type', 'Status'], state.sources.map(item => ({
     archived: item.archived, search: item.name,
-    columns: [link(item.name, directions('sources', item.id)), item.builtIn ? 'Built-in sample' : 'Offline NuGet feed', archived(item)]
+    columns: [[link(item.name, directions('sources', item.id)), item.location ? node('small', {}, item.location) : null],
+      sourceType(item), archived(item)]
   })), 'Search package sources', true));
 }
 

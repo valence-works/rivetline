@@ -131,6 +131,11 @@ td strong { font-weight: 680; }
 .check { display: flex; align-items: start; gap: .45rem; font-size: .86rem; font-weight: 570; line-height: 1.38; overflow-wrap: anywhere; }
 input[type=checkbox] { margin: .14rem 0 0; accent-color: var(--accent); }
 .packages { display: grid; gap: .5rem; padding: .75rem; border: 1px solid var(--line); border-radius: 5px; }
+.package-browser > .actions, .package-browser > .stack { margin-top: 0; }
+.package-browser .pills:empty, .package-browser .hint:empty { display: none; }
+.package-version { align-items: end; }
+.package-selection { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 5px; overflow-wrap: anywhere; }
+input[type=password] { font-family: inherit; }
 dl { display: grid; gap: .35rem; }
 dt { color: var(--muted); font-size: .77rem; font-weight: 650; }
 dd { font-size: .89rem; overflow-wrap: anywhere; }

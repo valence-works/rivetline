@@ -12,6 +12,10 @@ on:
       - src/**
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
+      - tests/test_studio_feeds.py
+      - tests/studio_feed_fixture.py
+      - tests/studio-feeds.yaml
+      - tests/setup_studio_feeds.sh
   push:
     branches: [main]
     paths:
@@ -24,6 +28,10 @@ on:
       - src/**
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
+      - tests/test_studio_feeds.py
+      - tests/studio_feed_fixture.py
+      - tests/studio-feeds.yaml
+      - tests/setup_studio_feeds.sh
   workflow_dispatch:
 
 permissions:
@@ -48,8 +56,13 @@ jobs:
         with:
           dotnet-version: 10.0.404
 
-      - name: Start Studio and its worker
-        run: docker compose up --build -d
+      - name: Start Studio and its package feed fixture
+        run: |
+          set -euo pipefail
+          echo "STUDIO_FEED_FIXTURE_ROOT=$RUNNER_TEMP/studio-feeds" >> "$GITHUB_ENV"
+          export STUDIO_FEED_FIXTURE_ROOT="$RUNNER_TEMP/studio-feeds"
+          bash tests/setup_studio_feeds.sh "$STUDIO_FEED_FIXTURE_ROOT"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml up --build -d
 
       - name: Install the packed CLI from this checkout
         run: |
@@ -72,12 +85,15 @@ jobs:
             --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
           python3 tests/test_studio.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
             "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-evidence"
+          python3 tests/test_studio_feeds.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-feed-evidence"
 
       - name: Stop Compose
         if: always()
         run: |
-          docker compose logs --no-color > "$RUNNER_TEMP/studio-compose.log"
-          docker compose down
+          export STUDIO_FEED_FIXTURE_ROOT="$RUNNER_TEMP/studio-feeds"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml logs --no-color > "$RUNNER_TEMP/studio-compose.log"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml down --volumes
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
@@ -88,5 +104,7 @@ jobs:
             ${{ runner.temp }}/studio-evidence/*-receipt.json
             ${{ runner.temp }}/studio-evidence/replay/build-receipt.json
             ${{ runner.temp }}/studio-evidence/result.txt
+            ${{ runner.temp }}/studio-feed-evidence/result.txt
+            ${{ runner.temp }}/studio-feed-evidence/replay/build-receipt.json
             ${{ runner.temp }}/studio-compose.log
           if-no-files-found: warn

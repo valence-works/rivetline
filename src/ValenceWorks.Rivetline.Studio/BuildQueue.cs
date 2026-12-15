@@ -37,8 +37,10 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
         {
             workspace.Save(running);
             var progress = new BuildProgress(update => workspace.Save(running with { Phase = update.Phase, Target = update.Target }));
+            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.PackageResolution, null));
+            var recipe = await workspace.PrepareAsync(running, token);
             var result = await builder.BuildAsync(new DistributionBuildRequest(
-                workspace.Prepare(running), workspace.Output(job.Id), Progress: progress), token);
+                recipe, workspace.Output(job.Id), Progress: progress), token);
             workspace.Save(running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Receipt = result.Receipt });
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -48,6 +50,16 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
         catch (DistributionBuildException error)
         {
             workspace.Save(running with { Status = BuildStatus.Failed, Phase = error.Failure.Phase, Failure = error.Failure });
+        }
+        catch (FeedConnectionException error)
+        {
+            workspace.Save(running with
+            {
+                Status = BuildStatus.Failed,
+                Phase = DistributionBuildPhase.PackageResolution,
+                Failure = new DistributionBuildFailure(DistributionBuildPhase.PackageResolution, null,
+                    DistributionFailureCategory.Resolution, error.Message)
+            });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
