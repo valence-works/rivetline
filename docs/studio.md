@@ -70,12 +70,12 @@ Trust rules apply to future resolutions across the workspace. An approved recipe
 
 ## Replay a Studio build in CI
 
-Extract the entire bundle. On a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
+Extract the entire bundle. From the extracted directory on a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
 
 ```bash
-rivetline build --recipe editions/hello-base/recipe.json \
-  --lock editions/hello-base/distribution.lock.json --locked \
-  --output artifacts/hello-base
+rivetline build --recipe recipe.json \
+  --lock distribution.lock.json --locked \
+  --output replay
 ```
 
 Use the platform shown in the Studio build and receipt. A reviewed build bundle can replay with no registry or NuGet access once Rivetline and the BuildKit image are available on the runner. Bundles from the bundled Hello example and other recipes using a preassembled inventory may still need registry access to fetch their pinned base. To install the unpublished preview tool from source, use the local packaging and installation steps in the [Studio workflow](../.github/workflows/studio.yml).

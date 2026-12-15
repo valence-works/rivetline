@@ -25,6 +25,7 @@ WORKDIR /app
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 COPY --from=registry /regctl /usr/local/bin/regctl
+COPY src/ValenceWorks.Rivetline.Studio/licenses/regctl.txt /usr/share/licenses/regctl/LICENSE
 COPY --from=build /studio/ .
 COPY --from=sample /sample/ /sample/
 COPY src/ValenceWorks.Rivetline.Studio/worker.sh /worker.sh
