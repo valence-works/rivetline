@@ -17,6 +17,7 @@ on:
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
+      - tests/test_studio_backup.py
       - tests/studio_feed_fixture.py
       - tests/studio-feeds.yaml
       - tests/setup_studio_feeds.sh
@@ -37,6 +38,7 @@ on:
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
+      - tests/test_studio_backup.py
       - tests/studio_feed_fixture.py
       - tests/studio-feeds.yaml
       - tests/setup_studio_feeds.sh
@@ -110,6 +112,13 @@ jobs:
           python3 tests/test_studio_resolution.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
             "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-resolution-evidence" "$fixture"
 
+      - name: Restore a workspace backup into a fresh worker
+        run: |
+          set -euo pipefail
+          worker="$(docker compose -f compose.yaml -f tests/studio-feeds.yaml ps -q worker)"
+          python3 tests/test_studio_backup.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$worker" "$RUNNER_TEMP/studio-backup-evidence"
+
       - name: Stop Compose
         if: always()
         run: |
@@ -133,5 +142,6 @@ jobs:
             ${{ runner.temp }}/studio-resolution-evidence/replay/build-receipt.json
             ${{ runner.temp }}/studio-startup-evidence/result.txt
             ${{ runner.temp }}/studio-startup-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-backup-evidence/result.txt
             ${{ runner.temp }}/studio-compose.log
           if-no-files-found: warn

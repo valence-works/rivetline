@@ -85,6 +85,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal void Recover()
     {
+        RecoverWorkspaceImports();
         foreach (var build in AllBuilds().Where(build => build.Status is BuildStatus.Queued or BuildStatus.Running))
         {
             var receipt = Path.Combine(Output(build.Id), "build-receipt.json");

@@ -102,6 +102,14 @@ Use the platform shown in the Studio build and receipt. A reviewed build bundle 
 
 The workflow builds two Hello editions and runs the images with networking disabled. It also resolves a private root and two public dependencies, then stops the feeds. It replays the downloaded bundle with the packed CLI and network-disabled BuildKit, checks the original lock bytes, package hashes and base digest, and rejects a tampered archive.
 
+## Back up or move a workspace
+
+Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It includes archived entries so you can restore them later.
+
+In the destination Studio, open **Backups**, choose the ZIP and select **Import backup**. Studio verifies the package archives before applying the import. Identical items are reused. Conflicting items get an **(imported)** copy with its references intact. The destination keeps an existing trusted source policy if it differs from the backup. A new workspace adopts the saved rules.
+
+Backups can contain private package files and recipe text. Store them where those inputs are normally kept. Studio’s saved feed credentials, external mounted folders, build history and OCI artifacts stay with the original instance. Reconnect any private feeds with **Update credentials** and restore folder mounts as needed. Backups are limited to 2 GiB and recipes using bundled inputs need compatible built-in versions on the destination.
+
 ## Workbench origins
 
 Studio adapts the job progress and polling model, the theme controls, and the Hello feature from [Nuplane Image Builder at `db86fadd`](https://github.com/valence-works/nuplane-image-builder/tree/db86fadd92aea38d9d0711acade0e4205cb73fc2), copyright Valence Works, under the MIT license. Recipes are assembled and verified through Rivetline.

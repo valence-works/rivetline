@@ -49,6 +49,7 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
     }
 
     internal void Remove(Guid id) => File.Delete(SecretPath(id));
+    internal bool Exists(Guid id) => File.Exists(SecretPath(id));
     private IDataProtector Protector(Guid id) => protection.CreateProtector("NuGet feed credential v1", id.ToString("N"));
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }
@@ -270,18 +271,26 @@ internal sealed partial class Workspace
 
     private string ResolveFolder(string? location)
     {
-        if (string.IsNullOrWhiteSpace(location) || location.Length > 512 || Path.IsPathRooted(location)
-            || location.Contains('\\') || location.Any(char.IsControl))
-            throw new FeedConnectionException("Enter a folder relative to the mounted feeds directory. Use . for its root.");
-        var path = Path.GetFullPath(location, mountedFeeds);
-        var relative = Path.GetRelativePath(mountedFeeds, path);
-        if (relative == ".." || relative.StartsWith("../", StringComparison.Ordinal) || !Directory.Exists(path))
+        var path = ValidateFolderLocation(location);
+        if (!Directory.Exists(path))
             throw new FeedConnectionException("That folder is unavailable under the worker's mounted feeds directory.");
         for (var directory = new DirectoryInfo(path); directory.FullName != mountedFeeds; directory = directory.Parent!)
         {
             if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 throw new FeedConnectionException("Choose a mounted folder without symbolic links in its path.");
         }
+        return path;
+    }
+
+    private string ValidateFolderLocation(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location) || location.Length > 512 || Path.IsPathRooted(location)
+            || location.Contains('\\') || location.Any(char.IsControl))
+            throw new FeedConnectionException("Enter a folder relative to the mounted feeds directory. Use . for its root.");
+        var path = Path.GetFullPath(location, mountedFeeds);
+        var relative = Path.GetRelativePath(mountedFeeds, path);
+        if (relative == ".." || relative.StartsWith("../", StringComparison.Ordinal))
+            throw new FeedConnectionException("That folder is unavailable under the worker's mounted feeds directory.");
         return path;
     }
 
@@ -351,7 +360,13 @@ internal sealed partial class Workspace
                 throw new FeedConnectionException($"The source returned an invalid package archive for {package.Id} {package.Version}.");
             }
             // Acquired packages become immutable inputs, just like uploaded archives.
-            File.Move(temporary, cache);
+            lock (edits)
+            {
+                if (!File.Exists(cache))
+                    File.Move(temporary, cache);
+                else if (HashPackage(cache) != HashPackage(temporary))
+                    throw new FeedConnectionException($"The cached bytes for {package.Id} {package.Version} differ from this download.");
+            }
             return cache;
         }
         finally

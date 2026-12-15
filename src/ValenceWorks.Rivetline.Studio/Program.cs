@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Features;
 using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
 
@@ -24,12 +25,13 @@ if (workerMode)
 else
 {
     var workerUrl = builder.Configuration["RIVETLINE_WORKER_URL"] ?? "http://worker:8080";
-    foreach (var (name, timeout) in new[] { ("worker", 30), ("dependency-review", 120) })
+    foreach (var (name, timeout) in new[] { ("worker", TimeSpan.FromSeconds(30)),
+                 ("dependency-review", TimeSpan.FromSeconds(120)), ("workspace-backup", Timeout.InfiniteTimeSpan) })
     {
         builder.Services.AddHttpClient(name, client =>
         {
             client.BaseAddress = new Uri(workerUrl, UriKind.Absolute);
-            client.Timeout = TimeSpan.FromSeconds(timeout);
+            client.Timeout = timeout;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
     }
 }
@@ -59,6 +61,16 @@ if (workerMode)
 
     var api = app.MapGroup("/api");
     api.MapGet("/settings", (Workspace workspace) => workspace.Settings);
+    api.MapGet("/workspace-backup", (HttpContext context, Workspace workspace, CancellationToken token) =>
+    {
+        ConfigureBackupTransfer(context);
+        return Results.File(workspace.ExportWorkspace(token), "application/zip", $"rivetline-workspace-{DateTime.UtcNow:yyyy-MM-dd}.zip");
+    });
+    api.MapPost("/workspace-backup", (HttpContext context, Workspace workspace, CancellationToken token) =>
+    {
+        ConfigureBackupTransfer(context);
+        return workspace.ImportWorkspaceAsync(context.Request.Body, token);
+    });
     api.MapGet("/dependency-source-rules", (Workspace workspace) => workspace.SourceRules());
     api.MapPost("/dependency-source-rules", (SourceRule[] rules, Workspace workspace) => workspace.SaveSourceRules(rules));
     api.MapPost("/dependency-reviews", (DependencyRequest request, Workspace workspace, CancellationToken token) =>
@@ -120,6 +132,9 @@ else
             return;
         }
 
+        var workspaceBackup = request.Path == "/api/workspace-backup";
+        if (workspaceBackup)
+            ConfigureBackupTransfer(context);
         using var target = new HttpRequestMessage(new HttpMethod(request.Method),
             new Uri(request.Path.ToUriComponent() + request.QueryString.ToUriComponent(), UriKind.Relative));
         if (HttpMethods.IsPost(request.Method) && request.ContentType is { } contentType)
@@ -132,7 +147,7 @@ else
 
         try
         {
-            var clientName = request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
+            var clientName = workspaceBackup ? "workspace-backup" : request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;
@@ -154,3 +169,10 @@ else
 }
 
 app.Run();
+
+static void ConfigureBackupTransfer(HttpContext context)
+{
+    if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        limit.MaxRequestBodySize = Workspace.MaxBackupBytes;
+    context.Response.Headers.CacheControl = "no-store";
+}

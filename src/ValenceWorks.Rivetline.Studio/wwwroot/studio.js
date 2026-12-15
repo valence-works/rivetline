@@ -1,7 +1,7 @@
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { recipes: 'Recipes', bases: 'Base images', sources: 'Package sources', builds: 'Builds' };
+const sections = { recipes: 'Recipes', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
   PackageResolution: 'Verifying baked packages',
@@ -1023,6 +1023,65 @@ function buildSignature(id, builds) {
     .map(build => [build.id, build.status, build.phase, build.target].join('/')).join('|');
 }
 
+function backupsPage() {
+  const file = node('input', { type: 'file', accept: '.zip,application/zip', required: true });
+  const submit = node('button', { type: 'submit', class: 'primary', disabled: true }, 'Import backup');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const result = node('div', { class: 'backup-summary stack', 'aria-live': 'polite', hidden: true });
+  const form = node('form', { class: 'stack' }, label('Workspace backup ZIP', file),
+    node('div', { class: 'actions' }, submit), error);
+
+  file.addEventListener('change', () => {
+    submit.disabled = !file.files.length;
+    error.textContent = '';
+    result.hidden = true;
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const backup = file.files[0];
+    if (!backup || submit.disabled) return;
+    if (backup.size > 2 * 1024 ** 3) {
+      error.textContent = 'Choose a workspace backup up to 2 GiB.';
+      return;
+    }
+    submit.disabled = file.disabled = true;
+    submit.textContent = 'Importing…';
+    error.textContent = '';
+    result.hidden = true;
+    try {
+      const imported = await api('/workspace-backup', backup);
+      file.value = '';
+      const counts = [
+        [imported.recipes, 'recipe'],
+        [imported.sources, 'package source'],
+        [imported.bases, 'base image'],
+        [imported.archives, 'package archive']
+      ].filter(([count]) => count).map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`);
+      const messages = [node('h3', {}, 'Import complete'),
+        p(counts.length ? `Added ${new Intl.ListFormat('en').format(counts)}.` : 'This backup added no new items.')];
+      if (imported.copies) messages.push(p('Studio marked copies of conflicting items as imported.', 'hint'));
+      if (imported.keptSourceRules) messages.push(p('This workspace kept its existing trusted dependency source rules.', 'hint'));
+      if (imported.credentialsRequired) messages.push(p('Update credentials for the imported private package sources.', 'hint'));
+      messages.push(node('div', { class: 'actions' },
+        link('Open recipes', directions('recipes')), link('Open package sources', directions('sources'))));
+      result.replaceChildren(...messages);
+      result.hidden = false;
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      file.disabled = false;
+      submit.disabled = !file.files.length;
+      submit.textContent = 'Import backup';
+    }
+  });
+
+  view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
+    panel('Export this workspace', p('The ZIP contains recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+      p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
+      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
+    panel('Import a workspace backup', p('Studio keeps your existing items and adds a copy when it finds a conflict. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
+}
+
 async function route() {
   clearTimeout(refreshTimer);
   const token = ++pageChange;
@@ -1048,6 +1107,7 @@ async function route() {
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
     else if (section === 'sources') sourcesPage(id);
+    else if (section === 'backups') backupsPage();
     else buildPage(id, token);
   } catch (error) {
     if (pageChange !== token) return;
