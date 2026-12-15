@@ -2,6 +2,8 @@
 
 Rivetline builds a distribution of named OCI images from one recipe and one package lock. The SDK and .NET tool use the same builder.
 
+[Start Rivetline Studio with Docker Compose](docs/studio.md) to build the Hello sample, duplicate an edition, and export a locked CI bundle.
+
 ```sh
 dotnet tool run rivetline -- build \
   --recipe elsa-core.recipe.json \

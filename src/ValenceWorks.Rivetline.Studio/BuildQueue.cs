@@ -1,0 +1,65 @@
+using System.Threading.Channels;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+// Based on the Nuplane Image Builder workbench's job and progress model.
+internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder builder, ILogger<BuildQueue> logger) : BackgroundService
+{
+    private readonly Channel<StudioBuild> jobs = Channel.CreateUnbounded<StudioBuild>(new UnboundedChannelOptions { SingleReader = true });
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        workspace.Recover();
+        return base.StartAsync(cancellationToken);
+    }
+
+    internal StudioBuild Enqueue(Guid edition)
+    {
+        var build = new StudioBuild(Guid.NewGuid(), workspace.GetEdition(edition), DateTimeOffset.UtcNow, BuildStatus.Queued);
+        workspace.Save(build);
+        jobs.Writer.TryWrite(build);
+        return build;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await foreach (var build in jobs.Reader.ReadAllAsync(stoppingToken))
+            await AssembleAsync(build, stoppingToken);
+    }
+
+    private async Task AssembleAsync(StudioBuild job, CancellationToken token)
+    {
+        var running = job with { Status = BuildStatus.Running, Phase = DistributionBuildPhase.Inputs };
+        try
+        {
+            workspace.Save(running);
+            var progress = new BuildProgress(update => workspace.Save(running with { Phase = update.Phase, Target = update.Target }));
+            var result = await builder.BuildAsync(new DistributionBuildRequest(
+                workspace.Prepare(running), workspace.Output(job.Id), Progress: progress), token);
+            workspace.Save(running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Receipt = result.Receipt });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            workspace.Save(running with { Status = BuildStatus.Interrupted });
+        }
+        catch (DistributionBuildException error)
+        {
+            workspace.Save(running with { Status = BuildStatus.Failed, Phase = error.Failure.Phase, Failure = error.Failure });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError(error, "Unable to prepare or store build {BuildId}", job.Id);
+            workspace.Save(running with
+            {
+                Status = BuildStatus.Failed,
+                Failure = new DistributionBuildFailure(DistributionBuildPhase.Inputs, null,
+                    DistributionFailureCategory.Output, "Check that the sample archive and workspace are available to the worker.")
+            });
+        }
+    }
+
+    private sealed class BuildProgress(Action<DistributionBuildProgress> write) : IProgress<DistributionBuildProgress>
+    {
+        public void Report(DistributionBuildProgress value) => write(value);
+    }
+}

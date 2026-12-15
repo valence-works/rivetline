@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Rivetline Studio</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame bar">
+      <a class="brand" href="/">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        Rivetline <span>Studio</span>
+      </a>
+      <div class="tools">
+        <a href="https://github.com/valence-works/rivetline">Source</a>
+        <button id="theme-switch" class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode"><span aria-hidden="true">◐</span></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="frame workspace">
+    <aside class="sidebar" aria-labelledby="edition-list-title">
+      <h2 id="edition-list-title">Editions</h2>
+      <nav id="edition-list" aria-label="Editions"></nav>
+      <p class="muted" id="no-editions">Your recipes will appear here.</p>
+    </aside>
+
+    <main>
+      <p class="notice" role="status" id="notice"></p>
+      <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+        <div class="welcome-copy">
+          <h1 id="welcome-title">Build your first image.</h1>
+          <p>Start with the stock CShells host and bake in a Hello feature. Then duplicate the recipe to create a second edition.</p>
+          <button type="button" class="primary" id="build-hello" disabled>Build Hello</button>
+        </div>
+        <img src="/harbor.jpg" alt="" width="1180" height="664" fetchpriority="high">
+      </section>
+
+      <div id="edition-view" hidden>
+        <div class="title-row">
+          <div>
+            <p class="eyebrow">Edition</p>
+            <h1 id="edition-title"></h1>
+          </div>
+          <button type="button" id="duplicate">Duplicate edition</button>
+        </div>
+
+        <div class="recipe-grid">
+          <section class="panel" aria-labelledby="recipe-title">
+            <h2 id="recipe-title">Recipe</h2>
+            <form id="recipe-form">
+              <label for="edition-name">Edition name</label>
+              <input id="edition-name" name="name" maxlength="60" required>
+              <label for="platform">Target platform</label>
+              <select id="platform" name="platform"></select>
+              <label class="feature" for="hello-enabled">
+                <input id="hello-enabled" name="helloEnabled" type="checkbox">
+                <span>Enable the Hello feature<span class="muted">Adds the <code>/demo/hello</code> endpoint to the default shell.</span></span>
+              </label>
+              <div class="actions">
+                <button type="submit" class="primary" id="build-edition">Build edition</button>
+                <button type="submit" id="save-edition">Save recipe</button>
+              </div>
+            </form>
+          </section>
+          <section class="panel inputs" aria-labelledby="inputs-title">
+            <h2 id="inputs-title">Build inputs</h2>
+            <dl>
+              <dt>Base image</dt>
+              <dd>Stock CShells Host <span class="version" id="base-version"></span></dd>
+              <dd><code id="base-image"></code></dd>
+              <dt>Package source</dt>
+              <dd id="package-source"></dd>
+              <dt>Baked package</dt>
+              <dd id="sample-package"></dd>
+            </dl>
+          </section>
+        </div>
+
+        <section class="panel builds" aria-labelledby="builds-title">
+          <div class="title-row">
+            <h2 id="builds-title">Builds</h2>
+            <label id="build-history-label" hidden>Build history <select id="build-history"></select></label>
+          </div>
+          <p id="no-builds" class="muted">Build this edition to generate its distribution lock and OCI image.</p>
+          <div id="build-detail" hidden>
+            <div class="build-state">
+              <span id="build-status" class="status"></span>
+              <span id="build-phase"></span>
+            </div>
+            <p class="failure" id="build-error" role="status"></p>
+            <div id="build-result" hidden>
+              <dl class="image-details">
+                <div><dt>Platform</dt><dd id="image-platform"></dd></div>
+                <div><dt>Archive</dt><dd id="image-archive"></dd></div>
+                <div class="digest"><dt>Image manifest digest</dt><dd><code id="image-digest"></code></dd></div>
+              </dl>
+              <div class="actions downloads">
+                <a class="button primary" id="download-bundle">Download CI bundle</a>
+                <a class="button" id="download-image">OCI archive</a>
+                <a class="button" id="download-lock">Lock</a>
+                <a class="button" id="download-receipt">Receipt</a>
+              </div>
+              <details class="replay">
+                <summary>Replay this build in CI</summary>
+                <p>Extract the CI bundle and run on <span id="replay-platform"></span> with Rivetline installed.</p>
+                <pre><code>rivetline build --recipe recipe.json \
+  --lock distribution.lock.json --locked --output replay</code></pre>
+              </details>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="duplicate-dialog" aria-labelledby="duplicate-title">
+    <form id="duplicate-form">
+      <h2 id="duplicate-title">Duplicate edition</h2>
+      <label for="duplicate-name">New edition name</label>
+      <input id="duplicate-name" name="name" maxlength="60" required>
+      <p class="failure" id="duplicate-error" role="status"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Create edition</button>
+        <button type="button" id="close-duplicate">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

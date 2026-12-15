@@ -56,29 +56,7 @@ jq -e --arg platform "$platform" --arg base "$base" '
     and .targets[0].basePlatformDigest != ($base | split("@")[1]) and (.toolchain.buildKitVersions | length > 0)
 ' "$receipt" >/dev/null
 
-# Add the Docker import manifest alongside the original OCI graph for classic image stores.
-python3 - "$receipt" "$archive" "$proof/loadable.tar" <<'PY'
-import hashlib, io, json, shutil, sys, tarfile
-receipt, original, loadable = sys.argv[1:]
-with open(receipt) as stream:
-    target, = json.load(stream)["targets"]
-with open(original, "rb") as stream:
-    sha256 = hashlib.sha256()
-    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-        sha256.update(chunk)
-    assert "sha256:" + sha256.hexdigest() == target["archiveSha256"]
-def path(digest):
-    return "blobs/sha256/" + digest.split(":")[1]
-with tarfile.open(original, "r") as source:
-    manifest = json.load(source.extractfile(path(target["imageManifestDigest"])))
-shutil.copyfile(original, loadable)
-with tarfile.open(loadable, "a") as archive:
-    data = json.dumps([{"Config": path(target["configDigest"]), "RepoTags": ["rivetline-example:proof"],
-                        "Layers": [path(layer["digest"]) for layer in manifest["layers"]]}]).encode()
-    entry = tarfile.TarInfo("manifest.json")
-    entry.size = len(data)
-    archive.addfile(entry, io.BytesIO(data))
-PY
+python3 "$repo/tests/prepare_docker_archive.py" "$receipt" "$archive" "$proof/loadable.tar" rivetline-example:proof
 
 name="rivetline-clean-${RANDOM}-$$"
 docker pull --platform "$platform" "$docker_daemon"

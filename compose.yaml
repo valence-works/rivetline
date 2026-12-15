@@ -1,0 +1,22 @@
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: src/ValenceWorks.Rivetline.Studio/Dockerfile
+      target: studio
+    environment:
+      RIVETLINE_WORKER_URL: http://worker:8080
+    ports:
+      - "127.0.0.1:${RIVETLINE_STUDIO_PORT:-5187}:8080"
+    depends_on:
+      - worker
+  worker:
+    build:
+      context: .
+      dockerfile: src/ValenceWorks.Rivetline.Studio/Dockerfile
+      target: worker
+    environment:
+      BUILDX_BUILDER: "${RIVETLINE_BUILDER:-rivetline-studio}"
+    volumes:
+      - "${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
+      - "${RIVETLINE_WORKSPACE:-./.artifacts/studio-workspace}:/workspace"
