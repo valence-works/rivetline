@@ -31,9 +31,9 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 ## Build from your own inputs
 
 1. In **Base images**, register a CShells-compatible registry image with an `@sha256:` digest and declare its supported Linux platforms. Rivetline verifies the digest and platform during the build. Register a separate entry for a new digest.
-2. In **Package sources**, connect a NuGet feed or mounted folder, or upload the `.nupkg` archives you want recipes to use. Include any dependencies the host does not already provide.
+2. In **Package sources**, connect a NuGet feed or mounted folder, or upload the `.nupkg` archives you want recipes to use.
 3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
-4. Select **Create and build** to save the recipe and watch its progress. Find previous builds from the recipe or the **Builds** view.
+4. Choose **Review dependencies** for a NuGet restore or **Create and build** for an inventory you already assembled. Find previous builds from the recipe or the **Builds** view.
 
 Archiving a base image or package source removes it from new recipe selections. Existing recipes retain access to their pinned inputs. Archive a recipe to stop new builds while retaining its build history, or restore it to build again.
 
@@ -56,11 +56,21 @@ RIVETLINE_LOCAL_FEEDS=/absolute/path/to/nuget-archives docker compose up -d
 
 The worker reads the mount without writing to it. Flat folders and hierarchical NuGet feeds work, including a network share already mounted on the Docker host. Choose **Use in a recipe**, search for a package or enter its exact ID, then select the version. Enable **Include prerelease versions** when needed.
 
-The worker acquires the selected versions on the first build and retains their exact archive bytes for later builds. Use a new version if the package changes. Credentials live in the worker’s private volume. Workspace files and CI bundles contain no passwords or tokens. The CI bundle includes the acquired packages so replay can proceed without the original feed.
+For recipes that supply their own inventory, the worker acquires the selected versions on the first build and retains their exact archive bytes for later builds. Include all required archives for these recipes. Credentials live in the worker’s private volume. Workspace files and CI bundles contain no passwords or tokens.
 
-## Replay the second edition in CI
+## Review a private package and its public dependencies
 
-Extract the bundle into a checkout. It contains `recipe.json`, `distribution.lock.json`, the Dockerfile and shell settings, the exact sample package archive, and its SHA-512 inventory. On a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
+1. Connect the private feed and NuGet.org in **Package sources**. Open **Set trusted dependency sources**. Give the private feed a pattern such as `Contoso.*` and NuGet.org the default pattern `*`. Use exact IDs for exceptions. A source may have multiple rules. A package that matches a private rule must be available from that feed. [NuGet Package Source Mapping](https://learn.microsoft.com/en-us/nuget/consume-packages/package-source-mapping)
+2. Open the private feed and select **Use in a recipe**. Find the private package and choose an exact version. **Resolve dependencies with NuGet** is on by default for a new recipe started from a NuGet feed. Choose the target framework of your base host, such as `net10.0` for the supplied stock host.
+3. Select **Review dependencies**. Check the names, versions, sources, and the packages that brought in each dependency. A missing dependency or conflicting version stops resolution. Fix the source rule or choose a compatible root version, then review again.
+4. Select **Approve resolution**, then **Build reviewed packages**. The build uses the archives you approved. The review shows the full graph that Studio will bake. Selecting a package leaves its CShells feature activation up to your startup settings.
+5. From the verified build, select **Download lock** or **Download CI bundle**. The bundle includes the recipe, pinned base image as an OCI layout, exact direct and transitive archives, hashes, and the reviewed source provenance. The recipe and bundle contain no feed URLs or credentials.
+
+Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
+
+## Replay a Studio build in CI
+
+Extract the entire bundle. On a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
 
 ```bash
 rivetline build --recipe editions/hello-base/recipe.json \
@@ -68,9 +78,9 @@ rivetline build --recipe editions/hello-base/recipe.json \
   --output artifacts/hello-base
 ```
 
-Use the platform shown in the Studio build and receipt. Commit the entire extracted bundle so the relative paths resolve in CI. To install the unpublished preview tool from source, use the local packaging and installation steps in the [Studio workflow](../.github/workflows/studio.yml).
+Use the platform shown in the Studio build and receipt. A reviewed build bundle can replay with no registry or NuGet access once Rivetline and the BuildKit image are available on the runner. Bundles from the bundled Hello example and other recipes using a preassembled inventory may still need registry access to fetch their pinned base. To install the unpublished preview tool from source, use the local packaging and installation steps in the [Studio workflow](../.github/workflows/studio.yml).
 
-That workflow starts the same Compose services in GitHub Actions, registers the base and uploads the package for the second edition, and downloads that edition’s bundle. It replays the bundle with the packed CLI outside Studio and verifies that the lock bytes, package hashes, and selected base digest match. It also checks the running images with networking disabled. Hello returns HTTP 200, and the locked replay of Hello Base returns HTTP 404. The workflow retains the bundle, receipts, and result.
+The workflow builds two Hello editions and runs the images with networking disabled. It also resolves a private root and two public dependencies, then stops the feeds. It replays the downloaded bundle with the packed CLI and network-disabled BuildKit, checks the original lock bytes, package hashes and base digest, and rejects a tampered archive.
 
 ## Workbench origins
 

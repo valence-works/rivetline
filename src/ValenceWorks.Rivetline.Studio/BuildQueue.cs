@@ -38,7 +38,7 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
             workspace.Save(running);
             var progress = new BuildProgress(update => workspace.Save(running with { Phase = update.Phase, Target = update.Target }));
             progress.Report(new DistributionBuildProgress(DistributionBuildPhase.PackageResolution, null));
-            var recipe = await workspace.PrepareAsync(running, token);
+            var recipe = await workspace.PrepareAsync(running, progress, token);
             var result = await builder.BuildAsync(new DistributionBuildRequest(
                 recipe, workspace.Output(job.Id), Progress: progress), token);
             workspace.Save(running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Receipt = result.Receipt });

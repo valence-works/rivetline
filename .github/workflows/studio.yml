@@ -13,6 +13,7 @@ on:
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
       - tests/test_studio_feeds.py
+      - tests/test_studio_resolution.py
       - tests/studio_feed_fixture.py
       - tests/studio-feeds.yaml
       - tests/setup_studio_feeds.sh
@@ -29,6 +30,7 @@ on:
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
       - tests/test_studio_feeds.py
+      - tests/test_studio_resolution.py
       - tests/studio_feed_fixture.py
       - tests/studio-feeds.yaml
       - tests/setup_studio_feeds.sh
@@ -39,7 +41,7 @@ permissions:
 
 jobs:
   editions:
-    name: Build two editions and replay the exported lock
+    name: Build Studio editions and replay the exported locks
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -88,6 +90,18 @@ jobs:
           python3 tests/test_studio_feeds.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
             "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-feed-evidence"
 
+      - name: Replay a reviewed private and public dependency graph offline
+        env:
+          BUILDX_BUILDER: rivetline-studio-offline
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt network=none \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          fixture="$(docker compose -f compose.yaml -f tests/studio-feeds.yaml ps -q feed-fixture)"
+          python3 tests/test_studio_resolution.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-resolution-evidence" "$fixture"
+
       - name: Stop Compose
         if: always()
         run: |
@@ -106,5 +120,8 @@ jobs:
             ${{ runner.temp }}/studio-evidence/result.txt
             ${{ runner.temp }}/studio-feed-evidence/result.txt
             ${{ runner.temp }}/studio-feed-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-resolution-evidence/result.txt
+            ${{ runner.temp }}/studio-resolution-evidence/downloaded.lock.json
+            ${{ runner.temp }}/studio-resolution-evidence/replay/build-receipt.json
             ${{ runner.temp }}/studio-compose.log
           if-no-files-found: warn

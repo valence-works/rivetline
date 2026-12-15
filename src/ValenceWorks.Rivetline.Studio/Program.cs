@@ -24,11 +24,14 @@ if (workerMode)
 else
 {
     var workerUrl = builder.Configuration["RIVETLINE_WORKER_URL"] ?? "http://worker:8080";
-    builder.Services.AddHttpClient("worker", client =>
+    foreach (var (name, timeout) in new[] { ("worker", 30), ("dependency-review", 120) })
     {
-        client.BaseAddress = new Uri(workerUrl, UriKind.Absolute);
-        client.Timeout = TimeSpan.FromSeconds(30);
-    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        builder.Services.AddHttpClient(name, client =>
+        {
+            client.BaseAddress = new Uri(workerUrl, UriKind.Absolute);
+            client.Timeout = TimeSpan.FromSeconds(timeout);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    }
 }
 
 var app = builder.Build();
@@ -56,6 +59,11 @@ if (workerMode)
 
     var api = app.MapGroup("/api");
     api.MapGet("/settings", (Workspace workspace) => workspace.Settings);
+    api.MapGet("/dependency-source-rules", (Workspace workspace) => workspace.SourceRules());
+    api.MapPost("/dependency-source-rules", (SourceRule[] rules, Workspace workspace) => workspace.SaveSourceRules(rules));
+    api.MapPost("/dependency-reviews", (DependencyRequest request, Workspace workspace, CancellationToken token) =>
+        workspace.ReviewDependenciesAsync(request, token));
+    api.MapGet("/dependency-reviews/{id:guid}", (Guid id, Workspace workspace) => workspace.GetDependencyReview(id));
     api.MapGet("/bases", (Workspace workspace) => workspace.BaseImages());
     api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));
     api.MapPost("/bases/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBase(id, input.Archived));
@@ -122,7 +130,8 @@ else
 
         try
         {
-            using var response = await clients.CreateClient("worker").SendAsync(
+            var clientName = request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
+            using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;
             foreach (var header in response.Content.Headers)
@@ -133,6 +142,11 @@ else
         {
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             await context.Response.WriteAsJsonAsync(new { error = "The build worker is unavailable. Check the Compose worker service." });
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && !context.Response.HasStarted)
+        {
+            context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
+            await context.Response.WriteAsJsonAsync(new { error = "The worker did not respond in time. Try again." });
         }
     });
 }

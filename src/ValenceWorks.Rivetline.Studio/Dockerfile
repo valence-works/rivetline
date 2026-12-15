@@ -18,11 +18,13 @@ RUN dotnet restore examples/StudioHello --locked-mode \
     && cp examples/StudioHello/Dockerfile /sample/Dockerfile
 
 FROM docker.io/library/docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker
+FROM ghcr.io/regclient/regctl:v0.12.0@sha256:bca3e56b307cc7eaae19b9d804a32254f00a042aaa9eabca9b786ac137494100 AS registry
 
 FROM sdk AS worker
 WORKDIR /app
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=registry /regctl /usr/local/bin/regctl
 COPY --from=build /studio/ .
 COPY --from=sample /sample/ /sample/
 COPY src/ValenceWorks.Rivetline.Studio/worker.sh /worker.sh

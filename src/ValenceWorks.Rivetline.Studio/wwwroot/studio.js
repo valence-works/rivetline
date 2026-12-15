@@ -324,6 +324,15 @@ async function recipePage(id, query, token) {
   const packageList = node('div', { class: 'packages' });
   const packageInputs = [];
   const selectedVersions = new Map();
+  let review = recipe?.dependencyReviewId ? await api('/dependency-reviews/' + recipe.dependencyReviewId) : null;
+  if (pageChange !== token) return;
+  let approved = review;
+  let resolving = false;
+  const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !recipe && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
+  const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
+    pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
+  const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
+  const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
   const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
   const mode = node('select', {}, new Option('Hello preset', 'hello'), new Option('Custom shell settings', 'custom'));
   mode.value = recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
@@ -344,6 +353,66 @@ async function recipePage(id, query, token) {
     if (available.includes(previous)) platform.value = previous;
   }
 
+  function dependencyRequest() {
+    return { baseId: base.value, sourceId: source.value, platform: platform.value, targetFramework: framework.value,
+      packages: browsableSource(sourceById(source.value)) ? [...selectedVersions.values()]
+        : packageInputs.filter(item => item.input.checked).map(item => item.version) };
+  }
+
+  function requestKey(request) {
+    const packages = request.packages.map(item => item.id.toLowerCase() + '@' + item.version.toLowerCase()).sort();
+    return JSON.stringify([request.baseId, request.sourceId, request.platform, request.targetFramework, packages]);
+  }
+
+  function updateReview() {
+    const request = dependencyRequest();
+    const matches = saved => saved && requestKey(saved.request) === requestKey(request);
+    const ready = resolve.checked && matches(approved);
+    const needsReview = resolve.checked && !ready;
+    const canBuild = request.packages.length > 0 && !resolving;
+    framework.disabled = !resolve.checked;
+    frameworkField.hidden = !resolve.checked;
+    save.disabled = !canBuild || needsReview;
+    submit.disabled = !canBuild || Boolean(recipe?.archived);
+    submit.value = needsReview ? 'review' : 'build';
+    submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
+      : ready ? 'Build reviewed packages' : recipe ? 'Save and build' : 'Create and build';
+    if (!resolve.checked) {
+      dependencyReview.replaceChildren();
+    } else if (resolving) {
+      dependencyReview.replaceChildren(p('NuGet is resolving the selected packages against your trusted sources.', 'hint'));
+    } else if (ready) {
+      const count = approved.packages.length;
+      dependencyReview.replaceChildren(p(count + (count === 1 ? ' package approved.' : ' packages approved.')),
+        node('details', {}, node('summary', {}, 'See approved packages'), resolvedPackages(approved)),
+        button('Resolve again', () => resolveDependencies(request)));
+    } else if (matches(review)) {
+      dependencyReview.replaceChildren(panel('Review resolved packages',
+        p('Check the exact versions and their sources. The build will bake these archives.', 'hint'),
+        resolvedPackages(review), button('Approve resolution', () => { approved = review; updateReview(); }, 'primary')));
+      submit.disabled = true;
+    } else {
+      dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
+    }
+  }
+
+  async function resolveDependencies(request) {
+    if (resolving || !form.reportValidity()) return;
+    error.textContent = '';
+    resolving = true;
+    updateReview();
+    try {
+      review = await api('/dependency-reviews', request);
+      approved = null;
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      resolving = false;
+      updateReview();
+      dependencyReview.querySelector('button')?.focus();
+    }
+  }
+
   function showShells() {
     helloField.hidden = mode.value === 'custom';
     customField.hidden = mode.value !== 'custom';
@@ -357,7 +426,7 @@ async function recipePage(id, query, token) {
     packageInputs.length = 0;
     selectedVersions.clear();
     packageList.replaceChildren(p('Loading package versions…', 'hint'));
-    save.disabled = submit.disabled = true;
+    updateReview();
     const chosenSource = sourceById(selectedSource);
     if (browsableSource(chosenSource)) {
       if (useSavedSelection) {
@@ -370,8 +439,7 @@ async function recipePage(id, query, token) {
           node('div', { class: 'package-selection' }, node('span', {}, node('strong', {}, item.id), ' ', node('code', {}, item.version)),
             button('Remove', () => { selectedVersions.delete(key); updateSelected(); }))
         ) : [p('No packages selected.', 'hint')]));
-        save.disabled = !selectedVersions.size;
-        submit.disabled = !selectedVersions.size || Boolean(recipe?.archived);
+        updateReview();
       }
       packageList.replaceChildren(browsePackages(chosenSource, version => {
         if (!version) return;
@@ -393,22 +461,26 @@ async function recipePage(id, query, token) {
             : selectedSource === zero
         });
         packageInputs.push({ input, version });
+        input.addEventListener('change', updateReview);
         return node('label', { class: 'check' }, input, node('span', {}, version.id + ' ', node('code', {}, version.version)));
       });
       packageList.replaceChildren(...(items.length ? items : [
         p('Add a package archive to this source before building.', 'hint'),
         link('Open package source', directions('sources', selectedSource))
       ]));
-      save.disabled = !items.length;
-      submit.disabled = !items.length || Boolean(recipe?.archived);
+      updateReview();
     } catch (failure) {
       if (pageChange === token && currentLoad === loadId) error.textContent = failure.message;
     }
   }
 
-  base.addEventListener('change', showPlatforms);
+  base.addEventListener('change', () => { showPlatforms(); updateReview(); });
+  platform.addEventListener('change', updateReview);
+  resolve.addEventListener('change', updateReview);
+  framework.addEventListener('input', updateReview);
   source.addEventListener('change', () => {
     if (source.value !== zero) mode.value = 'custom';
+    if (!resolve.disabled) resolve.checked = sourceById(source.value).kind === 'NuGet';
     showShells();
     showPackages(false);
   });
@@ -420,14 +492,22 @@ async function recipePage(id, query, token) {
     panel('Choose what to build', node('div', { class: 'fields' },
       label('Recipe name', name), label('Target platform', platform),
       label('Pinned base image', base), label('Package source', source))),
-    panel('Select packages to bake', p('Select one version per package. Include any dependencies the host does not already provide.', 'hint'),
-      node('div', { class: 'stack' }, packageList)),
+    panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
+      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
+      button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
     panel('Configure startup', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
     error,
     node('div', { class: 'actions action-foot' }, submit, save)
   );
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (resolving) return;
+    const request = dependencyRequest();
+    if (event.submitter?.value === 'review') {
+      await resolveDependencies(request);
+      return;
+    }
+    if (resolve.checked && (!approved || requestKey(approved.request) !== requestKey(request))) return;
     error.textContent = '';
     save.disabled = submit.disabled = true;
     try {
@@ -437,8 +517,8 @@ async function recipePage(id, query, token) {
         helloEnabled: hello.checked,
         baseId: base.value,
         sourceId: source.value,
-        packages: browsableSource(sourceById(source.value)) ? [...selectedVersions.values()]
-          : packageInputs.filter(item => item.input.checked).map(item => item.version),
+        packages: request.packages,
+        dependencyReviewId: resolve.checked ? approved.id : null,
         shellsJson: mode.value === 'custom' ? shells.value : null
       });
       if (event.submitter === submit) await startBuild(saved);
@@ -449,8 +529,7 @@ async function recipePage(id, query, token) {
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
-      submit.disabled = Boolean(recipe?.archived);
-      save.disabled = false;
+      updateReview();
     }
   });
 
@@ -472,6 +551,25 @@ async function recipePage(id, query, token) {
     node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
   );
   await showPackages(true);
+}
+
+function resolvedPackages(review) {
+  const dependents = new Map();
+  for (const parent of review.packages) {
+    for (const [id, range] of Object.entries(parent.dependencies)) {
+      const key = id.toLowerCase();
+      if (!dependents.has(key)) dependents.set(key, []);
+      dependents.get(key).push(parent.id + ' ' + range);
+    }
+  }
+  const result = table(['Package', 'Version', 'Required by', 'Source'], review.packages.map(item => {
+    const parents = dependents.get(item.id.toLowerCase()) ?? [];
+    const reason = item.direct ? 'Selected in recipe' : parents.join(', ') || 'NuGet dependency';
+    return { search: [item.id, item.version, item.sourceName, reason].join(' '),
+      columns: [item.id, node('code', {}, item.version), reason, item.sourceName] };
+  }), 'Filter resolved packages');
+  result.querySelector('input').addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+  return result;
 }
 
 function registerBase() {
@@ -519,6 +617,33 @@ function basesPage(id) {
     columns: [[link(item.name, directions('bases', item.id)), node('small', {}, shortReference(item.reference))],
       item.platforms.join(', '), archived(item)]
   })), 'Search base images', true));
+}
+
+async function dependencyRules() {
+  const rules = await api('/dependency-source-rules');
+  const entries = node('div', { class: 'stack' });
+  const rows = new Set();
+  function add(rule) {
+    const pattern = node('input', { value: rule?.pattern ?? '', placeholder: 'Contoso.*', required: true, spellcheck: false });
+    const source = node('select', { required: true }, new Option('Choose a source', ''),
+      state.sources.filter(item => !item.archived || item.id === rule?.sourceId)
+        .map(item => new Option(item.name + (item.archived ? ' (archived)' : ''), item.id)));
+    source.value = rule?.sourceId ?? '';
+    const row = { pattern, source };
+    rows.add(row);
+    const fields = node('div', { class: 'pills rule-row' }, label('Package ID or prefix', pattern), label('Trusted source', source),
+      button('Remove rule', () => { rows.delete(row); fields.remove(); }));
+    entries.append(fields);
+    return pattern;
+  }
+  for (const rule of rules) add(rule);
+  task('Set trusted dependency sources', [
+    p('Route internal packages to their private feed with a pattern like Contoso.*. Use * for your default feed. Rules apply to new resolutions across this workspace.', 'hint'),
+    entries, button('Add source rule', () => add().focus())
+  ], 'Save source rules', async () => {
+    await api('/dependency-source-rules', [...rows].map(row => ({ sourceId: row.source.value, pattern: row.pattern.value })));
+    notice('Trusted dependency sources saved.');
+  });
 }
 
 function createSource() {
@@ -624,7 +749,8 @@ async function sourcesPage(id, token) {
     return;
   }
   view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
-    [button('Create upload source', createSource), button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
+    [button('Set trusted dependency sources', () => dependencyRules().catch(showError)), button('Create upload source', createSource),
+      button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
   table(['Package source', 'Type', 'Status'], state.sources.map(item => ({
     archived: item.archived, search: item.name,
     columns: [[link(item.name, directions('sources', item.id)), item.location ? node('small', {}, item.location) : null],

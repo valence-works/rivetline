@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import ssl
 from urllib.parse import urlsplit
+from zipfile import ZipFile
 
 
 PACKAGE = "Nuplane.ImageBuilder.Examples.Hello"
@@ -60,6 +61,22 @@ class Fixture(BaseHTTPRequestHandler):
             self.reply({"versions": [VERSION]})
         elif resource == f"flat/{PACKAGE.lower()}/{VERSION}/{PACKAGE.lower()}.{VERSION}.nupkg":
             self.reply(ARCHIVE.read_bytes(), "application/octet-stream")
+        elif resource.startswith("flat/"):
+            _, package, *rest = resource.split("/")
+            graph = Path("/fixture/graph") / prefix
+            names = {path.name.rsplit(".1.0.0.nupkg", 1)[0]: path for path in graph.glob("*.nupkg")}
+            archive = names.get(package)
+            if archive is None:
+                self.send_error(404)
+            elif rest == ["index.json"]:
+                self.reply({"versions": ["1.0.0"]})
+            elif rest == ["1.0.0", archive.name]:
+                self.reply(archive.read_bytes(), "application/octet-stream")
+            elif rest == ["1.0.0", package + ".nuspec"]:
+                with ZipFile(archive) as nupkg:
+                    self.reply(nupkg.read(next(name for name in nupkg.namelist() if name.endswith('.nuspec'))), "application/xml")
+            else:
+                self.send_error(404)
         else:
             self.send_error(404)
 

@@ -6,11 +6,12 @@ using System.Text.Json.Serialization;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
-    Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null);
+    Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null,
+    Guid? DependencyReviewId = null);
 internal sealed record EditionName(string Name);
 internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
-    string? ShellsJson = null, bool Archived = false);
+    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
@@ -52,7 +53,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     {
         var original = GetEdition(id);
         return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
-            original.BaseId, original.SourceId, original.Packages, original.ShellsJson));
+            original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId));
     }
 
     internal Edition GetEdition(Guid id) => Read<Edition>(EditionPath(id));
@@ -90,20 +91,39 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         }
     }
 
-    internal async Task<string> PrepareAsync(StudioBuild build, CancellationToken token)
+    internal async Task<string> PrepareAsync(StudioBuild build, IProgress<DistributionBuildProgress> progress, CancellationToken token)
     {
         var edition = build.Edition;
         var input = Input(build.Id);
         var context = Directory.CreateDirectory(Path.Combine(input, "context")).FullName;
         var feed = Directory.CreateDirectory(Path.Combine(input, "feed")).FullName;
         File.Copy(Path.Combine(sample, "Dockerfile"), Path.Combine(context, "Dockerfile"));
-        var source = GetSource(edition.SourceId);
+        var image = GetBase(edition.BaseId);
+        string? baseLayout = null;
         var packages = new List<object>();
-        foreach (var package in edition.Packages ?? [SamplePackage])
+        if (edition.DependencyReviewId is { } reviewId)
         {
-            var archive = Path.Combine(feed, package.FileName);
-            File.Copy(await AcquirePackageAsync(source, package, token), archive);
-            packages.Add(new { package.Id, package.Version, hash = HashPackage(archive) });
+            var review = GetDependencyReview(reviewId);
+            foreach (var package in review.Packages)
+            {
+                token.ThrowIfCancellationRequested();
+                File.Copy(Path.Combine(ReviewDirectory(reviewId), "feed", package.FileName), Path.Combine(feed, package.FileName));
+                packages.Add(new { package.Id, package.Version, hash = package.Sha512 });
+            }
+            Write(Path.Combine(context, "dependency-resolution.json"), review);
+            baseLayout = "base";
+            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, TargetName(edition.Name)));
+            await CaptureBaseAsync(image.Reference, input, token);
+        }
+        else
+        {
+            var source = GetSource(edition.SourceId);
+            foreach (var package in edition.Packages ?? [SamplePackage])
+            {
+                var archive = Path.Combine(feed, package.FileName);
+                File.Copy(await AcquirePackageAsync(source, package, token), archive);
+                packages.Add(new { package.Id, package.Version, hash = HashPackage(archive) });
+            }
         }
         Write(Path.Combine(input, "inventory.json"), new
         {
@@ -120,12 +140,27 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             {
                 new
                 {
-                    name = TargetName(edition.Name), platform = edition.Platform, baseImage = GetBase(edition.BaseId).Reference, context = "context",
+                    name = TargetName(edition.Name), platform = edition.Platform, baseImage = image.Reference, context = "context", baseLayout,
                     packageInventory = "inventory.json", packageFeed = "feed", allowPrerelease = true
                 }
             }
         });
         return recipe;
+    }
+
+    private static async Task CaptureBaseAsync(string reference, string input, CancellationToken token)
+    {
+        try
+        {
+            // Preserve a multi-platform index and its original digest for strict replay.
+            await Command.RunAsync("regctl", ["image", "copy", reference, "ocidir://base:pinned"], input, token);
+        }
+        catch (CommandFailure failure)
+        {
+            throw new DistributionBuildException(new DistributionBuildFailure(DistributionBuildPhase.BaseResolution, null,
+                DistributionFailureCategory.Integrity, "Could not copy the pinned base image for offline replay. Check registry access and platform availability.",
+                failure.ExitCode));
+        }
     }
 
     internal string Output(Guid id) => Path.Combine(BuildDirectory(id), "output");
@@ -169,9 +204,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             if (source.Archived && current?.SourceId != source.Id)
                 throw new ArgumentException("Choose an active package source.");
             var requested = input.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
-            if (requested.Count == 0 || requested.Any(package => !IsExactPackage(package))
-                || requested.Select(package => package.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != requested.Count)
-                throw new ArgumentException("Choose at least one package and one exact version per package ID.");
+            ValidatePackageSelection(requested);
             if (source.Kind == FeedKind.Offline && requested.Except(Packages(source.Id)).Any())
                 throw new ArgumentException("Choose package versions available in this upload source.");
             var shells = input.ShellsJson?.Trim();
@@ -182,7 +215,9 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                     throw new ArgumentException("Shell settings must be a JSON object.");
             }
             var saved = new Edition(id, name, input.Platform, input.HelloEnabled, image.Id, source.Id, requested,
-                string.IsNullOrEmpty(shells) ? null : shells, current?.Archived ?? false);
+                string.IsNullOrEmpty(shells) ? null : shells, current?.Archived ?? false, input.DependencyReviewId ?? current?.DependencyReviewId);
+            if (saved.DependencyReviewId is { } reviewId && !ReviewMatches(GetDependencyReview(reviewId), image.Id, source.Id, input.Platform, requested))
+                throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
             Write(EditionPath(id), saved);
             return saved;
         }
@@ -211,7 +246,11 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             {
                 var input = Input(id);
                 foreach (var file in Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories))
-                    zip.CreateEntryFromFile(file, Path.GetRelativePath(input, file));
+                {
+                    var relative = Path.GetRelativePath(input, file);
+                    zip.CreateEntryFromFile(file, relative, relative.StartsWith("base/", StringComparison.Ordinal)
+                        ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
+                }
                 zip.CreateEntryFromFile(Path.Combine(Output(id), "distribution.lock.json"), "distribution.lock.json");
             }
             try

@@ -135,6 +135,7 @@ input[type=checkbox] { margin: .14rem 0 0; accent-color: var(--accent); }
 .package-browser .pills:empty, .package-browser .hint:empty { display: none; }
 .package-version { align-items: end; }
 .package-selection { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 5px; overflow-wrap: anywhere; }
+.dependency-review, .dependency-review > *, .dependency-review .table-panel { min-width: 0; }
 input[type=password] { font-family: inherit; }
 dl { display: grid; gap: .35rem; }
 dt { color: var(--muted); font-size: .77rem; font-weight: 650; }
@@ -146,6 +147,8 @@ pre { margin: .7rem 0 0; overflow: auto; padding: .65rem; border-radius: 5px; ba
 dialog { width: min(34rem, calc(100% - 1.5rem)); max-height: 85dvh; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 9px; padding: 1.25rem; }
 dialog::backdrop { background: #17293687; }
 .dialog-actions { justify-content: flex-end; margin-top: 1rem; }
+.rule-row { align-items: flex-end; }
+.rule-row .field { flex: 1 1 10rem; min-width: 0; }
 @media (max-width: 920px) {
   body { grid-template-columns: 180px minmax(0, 1fr); }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
