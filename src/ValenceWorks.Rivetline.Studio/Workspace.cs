@@ -7,11 +7,11 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
     Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null,
-    Guid? DependencyReviewId = null);
+    Guid? DependencyReviewId = null, StartupInput? Startup = null);
 internal sealed record EditionName(string Name);
 internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
-    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null);
+    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
@@ -53,7 +53,10 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     {
         var original = GetEdition(id);
         return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
-            original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId));
+            original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId,
+            original.Startup is { } startup ? new StartupInput(true, startup.Feeds.Select(feed =>
+                new StartupFeedInput(feed.Id, feed.CredentialVariable, feed.Connected ? null : feed.Name,
+                    feed.Connected ? null : feed.ServiceIndex)).ToArray(), startup.Packages) : null));
     }
 
     internal Edition GetEdition(Guid id) => Read<Edition>(EditionPath(id));
@@ -111,9 +114,6 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                 packages.Add(new { package.Id, package.Version, hash = package.Sha512 });
             }
             Write(Path.Combine(context, "dependency-resolution.json"), review);
-            baseLayout = "base";
-            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, TargetName(edition.Name)));
-            await CaptureBaseAsync(image.Reference, input, token);
         }
         else
         {
@@ -131,6 +131,14 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             packages
         });
         File.WriteAllText(Path.Combine(context, "shells.json"), edition.ShellsJson ?? HelloShells(edition.HelloEnabled));
+        if (edition.Startup is { } startup)
+            StageStartup(context, startup);
+        if (edition.DependencyReviewId is not null || edition.Startup is not null)
+        {
+            baseLayout = "base";
+            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, TargetName(edition.Name)));
+            await CaptureBaseAsync(image.Reference, input, token);
+        }
         var recipe = Path.Combine(input, "recipe.json");
         Write(recipe, new
         {
@@ -216,8 +224,13 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             }
             var saved = new Edition(id, name, input.Platform, input.HelloEnabled, image.Id, source.Id, requested,
                 string.IsNullOrEmpty(shells) ? null : shells, current?.Archived ?? false, input.DependencyReviewId ?? current?.DependencyReviewId);
-            if (saved.DependencyReviewId is { } reviewId && !ReviewMatches(GetDependencyReview(reviewId), image.Id, source.Id, input.Platform, requested))
+            var review = saved.DependencyReviewId is { } reviewId ? GetDependencyReview(reviewId) : null;
+            if (review is not null && !ReviewMatches(review, image.Id, source.Id, input.Platform, requested))
                 throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
+            var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup);
+            if (startup is not null)
+                ValidateStartup(image, startup, review?.Packages.Select(package => package.Id) ?? requested.Select(package => package.Id));
+            saved = saved with { Startup = startup };
             Write(EditionPath(id), saved);
             return saved;
         }

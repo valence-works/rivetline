@@ -72,6 +72,22 @@ For recipes that supply their own inventory, the worker acquires the selected ve
 
 Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
 
+## Allow additional packages at startup
+
+**Baked packages only** is the default. The stock host starts from the local package archives and strict lock embedded in the image. No NuGet feed is needed at startup.
+
+For a recipe using the stock CShells Host, choose **Allow additional packages at startup** under **Startup packages**. Pick a connected HTTPS NuGet v3 feed and select **Allow feed** to reuse its connection details. For a private feed Studio should never contact, choose **Add deployment feed** and enter its service index. Choose or name the exact package IDs and versions to request. Enable any features they supply under **Configure shell features**.
+
+For a private feed, enter an environment variable name such as `RIVETLINE_FEED_PRIVATE`. Supply its value through the deployment’s secret configuration. Nuplane accepts `username:password` or a bare read token. Studio stores the name of the variable in the image configuration. The build, OCI image, and replay bundle receive no credential values. [Nuplane feed credentials](https://github.com/valence-works/nuplane/blob/0.0.15/docs/wiki/Usage-Guide.md#feed-credentials)
+
+For example, after exposing the secret as `RIVETLINE_FEED_PRIVATE` in the deployment environment:
+
+```bash
+docker run --rm -p 8080:8080 --env RIVETLINE_FEED_PRIVATE your-image:tag
+```
+
+Nuplane resolves the requested packages against the chosen feeds with the baked lock enforced. It records the combined graph in `/app/.nuplane/startup.lock.json`, then loads it under strict locking. Startup fails if it cannot restore the additional graph or preserve the baked pins. Additional packages and their dependencies are downloaded at deployment and are excluded from the image’s distribution lock. CI can still replay the image build offline from the exported bundle.
+
 ## Replay a Studio build in CI
 
 Extract the entire bundle. From the extracted directory on a runner with Rivetline, Docker, and an OCI-capable Buildx builder:

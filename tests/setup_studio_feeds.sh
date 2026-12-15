@@ -33,6 +33,10 @@ package('private', 'Rivetline.Fixture.RequiresPrivate', depends('Rivetline.Fixtu
 for index in range(1, 46):
     package('public', f'Rivetline.Browse.Item{index:02}')
 PY
+dotnet restore tests/StudioStartupFeature --locked-mode
+dotnet pack tests/StudioStartupFeature -c Release --no-restore -o "$fixture/graph/private"
+mv "$fixture/graph/private/Rivetline.Studio.StartupFeature.1.0.0.nupkg" \
+   "$fixture/graph/private/rivetline.studio.startupfeature.1.0.0.nupkg"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=feed-fixture' \
     -addext 'subjectAltName=DNS:feed-fixture' -keyout "$fixture/key.pem" -out "$fixture/cert.pem"
 if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then

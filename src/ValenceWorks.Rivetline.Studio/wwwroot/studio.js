@@ -432,6 +432,125 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}) 
   return root;
 }
 
+function startupPackages(recipe) {
+  const sources = state.sources.filter(source => !source.archived && source.kind === 'NuGet'
+    && source.protocol === 3 && source.location.startsWith('https://'));
+  const feeds = new Map((recipe?.startup?.feeds ?? []).map(feed => [feed.id, {
+    source: feed.connected ? sourceById(feed.id) : { id: feed.id, name: feed.name, location: feed.serviceIndex },
+    connected: feed.connected,
+    variable: feed.credentialVariable ?? '',
+    packages: new Map(recipe.startup.packages.filter(item => item.sourceId === feed.id)
+      .map(item => [item.id.toLowerCase(), item]))
+  }]));
+  const mode = node('select', {}, new Option('Baked packages only', 'baked'),
+    new Option('Allow additional packages at startup', 'additional'));
+  mode.value = recipe?.startup ? 'additional' : 'baked';
+  const baseHint = p('Startup downloads are available with the stock CShells Host.', 'hint');
+  const sourceChoice = node('select', { 'aria-label': 'Runtime feed' });
+  const list = node('div', { class: 'stack' });
+  const add = button('Allow feed', () => {
+    const source = sources.find(item => item.id === sourceChoice.value);
+    if (!source) return;
+    feeds.set(source.id, {
+      source,
+      connected: true,
+      variable: source.authenticated ? 'RIVETLINE_FEED_' + source.id.slice(0, 8).toUpperCase() : '',
+      packages: new Map()
+    });
+    renderFeeds();
+  });
+  const controls = node('fieldset', { class: 'startup-feeds stack' },
+    p('Choose which feeds Nuplane may contact and which packages it should request when the app starts. Supply private feed credentials when deploying the container.', 'hint'),
+    node('div', { class: 'actions package-version' }, label('Runtime feed', sourceChoice), add,
+      button('Add deployment feed', addDeploymentFeed)), list);
+
+  function addDeploymentFeed() {
+    const name = node('input', { required: true, maxlength: 60 });
+    const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://packages.example.com/v3/index.json' });
+    task('Add a deployment feed', [label('Feed name', name), label('NuGet v3 service index', url)], 'Add feed', async () => {
+      const location = new URL(url.value);
+      if (location.protocol !== 'https:' || location.username || location.password || location.search || location.hash)
+        throw new Error('Enter an HTTPS URL without embedded credentials, query parameters, or a fragment.');
+      const id = crypto.randomUUID();
+      feeds.set(id, { source: { id, name: name.value, location: location.href }, connected: false, variable: '', packages: new Map() });
+      renderFeeds();
+    });
+  }
+
+  function namePackage(feed) {
+    const id = node('input', { required: true, maxlength: 100, spellcheck: false, placeholder: 'Contoso.Plugin' });
+    const version = node('input', { required: true, maxlength: 100, spellcheck: false, placeholder: '1.2.3' });
+    task('Name a startup package', [label('Package ID', id), label('Exact version', version)], 'Use package', async () => {
+      const key = id.value.trim();
+      feed.packages.set(key.toLowerCase(), { id: key, version: version.value.trim() });
+      renderFeeds();
+    });
+  }
+
+  function choosePackages(feed) {
+    const selection = new Map(feed.packages);
+    task('Choose startup packages', [browsePackages(feed.source, selection)], 'Use selected packages', async () => {
+      feed.packages = selection;
+      renderFeeds();
+    });
+  }
+
+  function renderFeeds() {
+    const available = sources.filter(source => !feeds.has(source.id));
+    sourceChoice.replaceChildren(new Option(available.length ? 'Choose a connected feed' : 'No additional feeds available', ''),
+      ...available.map(source => new Option(source.name, source.id)));
+    add.disabled = true;
+    sourceChoice.disabled = !available.length;
+    list.replaceChildren(...Array.from(feeds.values(), feed => {
+      const variable = node('input', { value: feed.variable, maxlength: 64, spellcheck: false, autocomplete: 'off',
+        placeholder: 'RIVETLINE_FEED_TEAM', pattern: 'RIVETLINE_FEED_[A-Z0-9_]{1,48}', required: feed.source.authenticated });
+      variable.addEventListener('input', () => { feed.variable = variable.value; });
+      const names = Array.from(feed.packages, ([key, item]) => node('div', { class: 'package-selection' },
+        node('span', {}, item.id, ' ', node('code', {}, item.version)),
+        node('button', { type: 'button', class: 'text-action', 'aria-label': 'Remove startup package ' + item.id,
+          onclick: () => { feed.packages.delete(key); renderFeeds(); } }, 'Remove')));
+      return node('section', { class: 'panel' }, node('h3', {}, feed.source.name),
+        label('Deployment credential variable', variable,
+          feed.source.authenticated ? 'Supply the value as a deployment secret.' : 'Leave empty if the feed is public.'),
+        names.length ? node('div', { class: 'stack' }, names) : p('No direct startup packages selected for this feed.', 'hint'),
+        node('div', { class: 'actions action-foot' }, feed.connected ? button('Choose packages', () => choosePackages(feed)) : null,
+          button('Name a package', () => namePackage(feed)),
+          button('Remove feed', () => { feeds.delete(feed.source.id); renderFeeds(); })));
+    }));
+  }
+
+  function showMode() {
+    controls.hidden = mode.value === 'baked';
+    controls.disabled = controls.hidden;
+  }
+
+  sourceChoice.addEventListener('change', () => { add.disabled = !sourceChoice.value; });
+  mode.addEventListener('change', showMode);
+  renderFeeds();
+  showMode();
+
+  return {
+    panel: panel('Startup packages', label('Nuplane startup mode', mode), baseHint, controls),
+    setBase(image) {
+      const supported = image.reference === state.settings.baseImage;
+      mode.options[1].disabled = !supported;
+      baseHint.hidden = supported;
+      if (!supported) mode.value = 'baked';
+      showMode();
+    },
+    input() {
+      if (mode.value === 'baked') return { enabled: false };
+      return {
+        enabled: true,
+        feeds: Array.from(feeds.values(), feed => ({ sourceId: feed.source.id, credentialVariable: feed.variable,
+          ...(!feed.connected ? { name: feed.source.name, serviceIndex: feed.source.location } : {}) })),
+        packages: Array.from(feeds.values()).flatMap(feed => Array.from(feed.packages.values(),
+          ({ id, version }) => ({ sourceId: feed.source.id, id, version })))
+      };
+    }
+  };
+}
+
 async function recipePage(id, query, token) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
@@ -448,6 +567,7 @@ async function recipePage(id, query, token) {
   const selectedVersions = new Map();
   let review = recipe?.dependencyReviewId ? await api('/dependency-reviews/' + recipe.dependencyReviewId) : null;
   if (pageChange !== token) return;
+  const startup = startupPackages(recipe);
   let approved = review;
   let resolving = false;
   const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !recipe && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
@@ -470,7 +590,9 @@ async function recipePage(id, query, token) {
 
   function showPlatforms() {
     const previous = platform.value || recipe?.platform || state.settings.defaultPlatform;
-    const available = baseById(base.value).platforms;
+    const image = baseById(base.value);
+    const available = image.platforms;
+    startup.setBase(image);
     platform.replaceChildren(...available.map(value => new Option(value)));
     if (available.includes(previous)) platform.value = previous;
   }
@@ -573,7 +695,8 @@ async function recipePage(id, query, token) {
     panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
       node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
       button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
-    panel('Configure startup', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
+    startup.panel,
+    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
     error,
     node('div', { class: 'actions action-foot' }, submit, save)
   );
@@ -597,6 +720,7 @@ async function recipePage(id, query, token) {
         sourceId: source.value,
         packages: request.packages,
         dependencyReviewId: resolve.checked ? approved.id : null,
+        startup: startup.input(),
         shellsJson: mode.value === 'custom' ? shells.value : null
       });
       if (event.submitter === submit) await startBuild(saved);
@@ -863,6 +987,14 @@ function buildPage(id, token) {
       node('div', { class: 'actions action-foot' },
         link('Download lock', '/api/builds/' + id + '/downloads/lock', 'button'),
         link('Download receipt', '/api/builds/' + id + '/downloads/receipt', 'button'))) : null,
+    build.edition.startup ? panel('Startup packages',
+      p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
+      definitions(build.edition.startup.feeds.map(feed => {
+        const packages = build.edition.startup.packages.filter(item => item.sourceId === feed.id)
+          .map(item => item.id + ' ' + item.version).join(', ');
+        return [feed.name, [packages || 'Dependencies only',
+          feed.credentialVariable ? node('code', {}, ' ' + feed.credentialVariable) : null]];
+      }))) : null,
     image ? panel('Replay in CI',
       p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
       node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null

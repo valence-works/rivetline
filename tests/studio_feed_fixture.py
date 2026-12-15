@@ -14,6 +14,7 @@ PACKAGE = "Nuplane.ImageBuilder.Examples.Hello"
 VERSION = "0.1.0-preview.2"
 ROOT = "https://feed-fixture:8443"
 EXPECTED = "Basic " + base64.b64encode(b"studio-fixture:fixture-read-token").decode()
+DEPLOYMENT = "Basic " + base64.b64encode(b"deploy-fixture:deploy-read-token").decode()
 ARCHIVE = Path("/fixture/folder/team") / f"{PACKAGE}.{VERSION}.nupkg"
 
 
@@ -34,7 +35,7 @@ class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         prefix, _, resource = url.path.lstrip("/").partition("/")
-        if prefix == "private" and self.headers.get("Authorization") != EXPECTED:
+        if prefix == "private" and self.headers.get("Authorization") not in (EXPECTED, DEPLOYMENT):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="Studio feed fixture"')
             self.send_header("Content-Length", "0")

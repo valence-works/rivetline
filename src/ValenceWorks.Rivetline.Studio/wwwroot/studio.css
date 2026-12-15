@@ -173,6 +173,9 @@ dialog::backdrop { background: #17293687; }
 .dialog-actions { justify-content: flex-end; margin-top: 1rem; }
 .rule-row { align-items: flex-end; }
 .rule-row .field { flex: 1 1 10rem; min-width: 0; }
+.startup-feeds { min-width: 0; margin-inline: 0; border: 0; padding: 0; }
+.startup-feeds .panel { margin-bottom: 0; }
+.startup-feeds h3 + .field { margin-top: .6rem; }
 @media (max-width: 920px) {
   body { grid-template-columns: 180px minmax(0, 1fr); }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
