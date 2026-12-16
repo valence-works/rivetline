@@ -130,7 +130,7 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .entity:hover { text-decoration-color: currentColor; }
 .table-empty { padding: 1.5rem .85rem; color: var(--muted); text-align: center; }
 .trash-items table { min-width: 0; overflow-wrap: anywhere; }
-.trash-items td:last-child { width: 1%; }
+.trash-items td:last-child { width: 1%; white-space: nowrap; overflow-wrap: normal; }
 @media (max-width: 480px) {
   .trash-items th, .trash-items td { padding-inline: .5rem; }
 }
