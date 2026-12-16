@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml;
 
 namespace ValenceWorks.Rivetline.Studio;
 
@@ -111,21 +112,75 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal static TrashBatchResult MoveToTrash(TrashBatchInput input, Action<Guid> archive)
     {
-        var moved = new List<Guid>();
-        var notMoved = new List<Guid>();
-        foreach (var id in TrashIds(input))
+        var (moved, notMoved) = ApplyTrashBatch(TrashIds(input), id =>
         {
+            archive(id);
+            return true;
+        });
+        return new TrashBatchResult(moved, notMoved);
+    }
+
+    internal async Task<RestoreTrashResult> RestoreTrashAsync(RestoreTrashInput input, CancellationToken token,
+        Func<Guid[], CancellationToken, Task<HashSet<Guid>>>? restoreHostedBuilds = null)
+    {
+        if (input.Items is not { Length: > 0 } || input.Items.Any(item => item is null))
+            throw new ArgumentException("Select at least one item to restore from Trash.");
+
+        var items = input.Items.Distinct().ToArray();
+        HashSet<Guid>? hostedRestored = null;
+        if (restoreHostedBuilds is not null)
+        {
+            var ids = items.Where(item => item.Kind == TrashItemKind.Build).Select(item => item.Id).ToArray();
+            hostedRestored = ids.Length == 0 ? [] : await restoreHostedBuilds(ids, token);
+        }
+
+        var (restored, notRestored) = ApplyTrashBatch(items, item =>
+        {
+            switch (item.Kind)
+            {
+                case TrashItemKind.Recipe:
+                    ArchiveEdition(item.Id, false);
+                    break;
+                case TrashItemKind.BaseImage:
+                    ArchiveBase(item.Id, false);
+                    break;
+                case TrashItemKind.PackageSource when item.Id != Guid.Empty:
+                    ArchiveSource(item.Id, false);
+                    break;
+                case TrashItemKind.Build:
+                    if (hostedRestored is not null)
+                        return hostedRestored.Contains(item.Id);
+                    ArchiveBuild(item.Id, false);
+                    break;
+                case TrashItemKind.PackageVersion when item.Package is not null:
+                    ArchivePackage(item.Id, new PackageArchiveInput(item.Package, false));
+                    break;
+                default:
+                    return false;
+            }
+            return true;
+        });
+        return new RestoreTrashResult(restored, notRestored);
+    }
+
+    private static (List<T> Succeeded, List<T> Failed) ApplyTrashBatch<T>(IEnumerable<T> items, Func<T, bool> apply)
+    {
+        var succeeded = new List<T>();
+        var failed = new List<T>();
+        foreach (var item in items)
+        {
+            bool applied;
             try
             {
-                archive(id);
-                moved.Add(id);
+                applied = apply(item);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException or XmlException)
             {
-                notMoved.Add(id);
+                applied = false;
             }
+            (applied ? succeeded : failed).Add(item);
         }
-        return new TrashBatchResult(moved, notMoved);
+        return (succeeded, failed);
     }
 
     internal void Recover()

@@ -18,6 +18,10 @@ internal sealed record PackageSourceEntry(Guid Id, string Name, bool Archived = 
 internal sealed record ArchiveInput(bool Archived);
 internal sealed record TrashBatchInput(Guid[] Ids);
 internal sealed record TrashBatchResult(IReadOnlyList<Guid> Moved, IReadOnlyList<Guid> NotMoved);
+internal enum TrashItemKind { Unspecified, Recipe, BaseImage, PackageSource, Build, PackageVersion }
+internal sealed record TrashItem(TrashItemKind Kind, Guid Id, PackageSelection? Package = null);
+internal sealed record RestoreTrashInput(TrashItem[] Items);
+internal sealed record RestoreTrashResult(IReadOnlyList<TrashItem> Restored, IReadOnlyList<TrashItem> NotRestored);
 internal sealed record PackageArchiveInput(PackageSelection Package, bool Archived);
 internal sealed record PackageSelection(string Id, string Version)
 {

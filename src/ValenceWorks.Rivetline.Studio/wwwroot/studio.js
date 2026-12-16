@@ -105,6 +105,7 @@ function definitions(rows, className = '') {
 
 function table(headers, rows, searchLabel, section) {
   const saved = section ? listState : { query: '', selected: new Set() };
+  const restoringTrash = section === 'trash';
   const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel, value: saved.query });
   const body = node('tbody');
   const entries = new Set(rows.map(row => row.id));
@@ -119,10 +120,27 @@ function table(headers, rows, searchLabel, section) {
     updateSelection();
     search.focus();
   });
-  const trash = button('Move to Trash', () => bulkTrashTask(section, rows.filter(row => saved.selected.has(row.id)), saved));
-  const actions = node('div', { class: 'actions selection-actions' }, count, clear, trash);
+  const action = button(restoringTrash ? 'Restore selected' : 'Move to Trash', async () => {
+    const chosen = rows.filter(row => saved.selected.has(row.id));
+    if (!restoringTrash) {
+      bulkTrashTask(section, chosen, saved);
+      return;
+    }
+    restoring = true;
+    updateSelection();
+    try {
+      await restoreSelected(chosen, saved);
+    } catch (error) {
+      if (listState === saved) showError(error);
+    } finally {
+      restoring = false;
+      updateSelection();
+    }
+  });
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action);
   const boxes = new Map();
   let visible = [];
+  let restoring = false;
 
   function updateSelection() {
     if (!section) return;
@@ -132,7 +150,9 @@ function table(headers, rows, searchLabel, section) {
     selectShown.checked = shown > 0 && shown === visible.length;
     selectShown.indeterminate = shown > 0 && shown < visible.length;
     count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
-    clear.hidden = trash.disabled = saved.selected.size === 0;
+    clear.hidden = saved.selected.size === 0;
+    action.disabled = clear.hidden || restoring;
+    if (restoringTrash) action.textContent = restoring ? 'Restoring…' : 'Restore selected';
   }
 
   selectShown?.addEventListener('change', () => {
@@ -307,6 +327,23 @@ function bulkTrashTask(section, rows, saved) {
   confirmTrash();
 }
 
+function trashItemKey(item) {
+  return JSON.stringify([item.kind, item.id, item.package?.id, item.package?.version]);
+}
+
+async function restoreSelected(rows, saved) {
+  const result = await api('/trash/restore', { items: rows.map(row => row.item) });
+  const restored = new Set(result.restored.map(trashItemKey));
+  const skipped = rows.filter(row => !restored.has(row.id));
+  for (const id of restored) saved.selected.delete(id);
+  if (listState !== saved) return;
+  await route();
+  if (listState !== saved) return;
+  const message = 'Restored ' + restored.size + (restored.size === 1 ? ' item.' : ' items.');
+  notice(skipped.length ? message + ' Could not restore ' + skipped.map(row => row.name).join(', ') + '.' : message, Boolean(skipped.length));
+  view.querySelector('input[type="search"]')?.focus();
+}
+
 function archiveTask(section, id, name, isArchived, packageVersion) {
   const [type, endpoint, effect] = trashTypes[section];
   const action = isArchived ? 'Restore' : 'Move to Trash';
@@ -324,9 +361,12 @@ function archiveTask(section, id, name, isArchived, packageVersion) {
 
 function trashPage() {
   const rows = [];
+  const kinds = { recipes: 'Recipe', bases: 'BaseImage', sources: 'PackageSource', builds: 'Build', packages: 'PackageVersion' };
   function add(section, id, name, detail, packageVersion) {
     const type = trashTypes[section][0];
+    const item = { kind: kinds[section], id, package: packageVersion };
     rows.push({
+      id: trashItemKey(item), item, name: name + (detail ? ' · ' + detail : ''),
       search: [name, type, detail].join(' '),
       columns: [
         [packageVersion ? name : link(name, directions(section, id)), detail ? node('small', {}, detail) : null],
@@ -345,7 +385,7 @@ function trashPage() {
   }
   for (const build of state.builds.filter(item => item.archived))
     add('builds', build.id, build.edition.name, formatTime(build.createdAt));
-  const contents = rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash')
+  const contents = rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash', 'trash')
     : node('section', { class: 'empty' }, node('h2', {}, 'Trash is empty'));
   contents.classList.add('trash-items');
   view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.'), contents);

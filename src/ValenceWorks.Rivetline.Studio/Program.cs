@@ -119,6 +119,8 @@ if (workerMode)
     api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
     api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
         Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));
+    api.MapPost("/trash/restore", (RestoreTrashInput input, Workspace workspace, CancellationToken token) =>
+        workspace.RestoreTrashAsync(input, token));
     api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
         workspace.Download(id, kind) is { } download
             ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)
