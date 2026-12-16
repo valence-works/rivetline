@@ -1,21 +1,80 @@
+using Azure.Core;
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
+using Azure.Security.KeyVault.Secrets;
+using Azure.Storage.Blobs;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
 using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
+using ValenceWorks.Rivetline.Studio.Cloud;
+
+if (args is ["run-cloud-build", .. var taskArguments])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+    Environment.ExitCode = await CloudBuildTask.RunAsync(taskArguments, deadline.Token);
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
+var cloudMode = builder.Configuration.GetValue("Cloud:Enabled", false);
 var workerMode = builder.Configuration.GetValue("RIVETLINE_STUDIO_WORKER", false);
 builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024 * 1024);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-if (workerMode)
+if (cloudMode)
+{
+    if (workerMode)
+        throw new InvalidOperationException("Run the hosted web application and the build worker as separate services.");
+    builder.AddCloudAccounts();
+    var protection = builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio.Cloud");
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddSingleton<RemoteNuGet>();
+    builder.Services.AddSingleton<CloudWorkspaceAccess>();
+    builder.Services.AddSingleton<CloudWorkspaceLock>();
+    if (!builder.Environment.IsDevelopment())
+    {
+        var appIdentity = builder.Configuration["Cloud:ManagedIdentityClientId"];
+        var credential = new ManagedIdentityCredential(appIdentity is { Length: > 0 }
+            ? ManagedIdentityId.FromUserAssignedClientId(appIdentity)
+            : ManagedIdentityId.SystemAssigned);
+        var blobs = new BlobServiceClient(new Uri(CloudAuthentication.Required(builder.Configuration, "Cloud:StorageEndpoint")), credential);
+        builder.Services.AddSingleton(blobs);
+        protection.PersistKeysToAzureBlobStorage(blobs.GetBlobContainerClient("workspaces").GetBlobClient("auth/session-keys.xml"))
+            .ProtectKeysWithAzureKeyVault(new Uri(CloudAuthentication.Required(builder.Configuration, "Cloud:KeyVaultKey")), credential);
+        builder.Services.AddSingleton(new SecretClient(new Uri(CloudAuthentication.Required(builder.Configuration,
+            "Cloud:KeyVault")), credential));
+        builder.Services.AddSingleton<CloudWorkspaceFiles>();
+        builder.Services.AddSingleton<TokenCredential>(credential);
+        builder.Services.AddSingleton(new ServiceBusClient(
+            CloudAuthentication.Required(builder.Configuration, "Cloud:ServiceBus"), credential));
+        builder.Services.AddSingleton<CloudBuildJobs>();
+        builder.Services.AddHttpClient<AzureBatchBuildRunner>().ConfigurePrimaryHttpMessageHandler(
+            () => new HttpClientHandler { AllowAutoRedirect = false });
+        builder.Services.AddHostedService<CloudBuildDispatcher>();
+    }
+    else
+    {
+        var keyRoot = Path.GetFullPath(CloudAuthentication.Required(builder.Configuration, "Cloud:KeyRing"));
+        protection.PersistKeysToFileSystem(new DirectoryInfo(keyRoot));
+    }
+    builder.Services.AddScoped(services =>
+    {
+        var context = services.GetRequiredService<IHttpContextAccessor>().HttpContext;
+        if (context?.Items[CloudWorkspaceAccess.WorkspaceKey] is not Guid workspaceId)
+            throw new InvalidOperationException("A verified workspace membership is required.");
+        return services.GetRequiredService<CloudWorkspaceAccess>().Open(workspaceId,
+            context.Items[CloudWorkspaceAccess.CatalogKey] as string);
+    });
+}
+else if (workerMode)
 {
     var secretRoot = Path.GetFullPath(builder.Configuration["RIVETLINE_FEED_SECRETS"] ?? "/credentials");
     builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio")
         .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(secretRoot, "keys")));
-    builder.Services.AddSingleton(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton<IFeedSecrets>(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
     builder.Services.AddSingleton<RemoteNuGet>();
     builder.Services.AddSingleton<IDistributionBuilder, DistributionBuilder>();
     builder.Services.AddSingleton<Workspace>();
@@ -39,7 +98,66 @@ else
 var app = builder.Build();
 app.MapGet("/health", () => Results.Ok());
 
-if (workerMode)
+if (cloudMode)
+{
+    app.UseRouting();
+    app.UseAuthentication();
+    app.UseRateLimiter();
+    app.UseAuthorization();
+    app.Use(async (context, next) =>
+    {
+        var request = context.Request;
+        context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Referrer-Policy"] = "same-origin";
+        if (request.Path.StartsWithSegments("/api") || request.Path.StartsWithSegments("/cloud"))
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (HttpMethods.IsPost(request.Method) && request.Headers["X-Rivetline-Studio"] != "1")
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+        }
+
+        if (request.Path.StartsWithSegments("/api/w", out var path))
+        {
+            var account = CloudAuthentication.AccountId(context.User);
+            if (account is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            var segment = path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            var accounts = context.RequestServices.GetRequiredService<CloudAccounts>();
+            var workspace = Guid.TryParseExact(segment, "D", out var id)
+                ? await accounts.FindAsync(account.Value, id, context.RequestAborted)
+                : null;
+            if (workspace is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            context.Items[CloudWorkspaceAccess.WorkspaceKey] = workspace.Id;
+            var workspaceLock = context.RequestServices.GetRequiredService<CloudWorkspaceLock>();
+            await workspaceLock.RunAsync(workspace.Id, async () =>
+            {
+                if (context.RequestServices.GetService<CloudWorkspaceFiles>() is { } files)
+                    await files.RunAsync(workspace.Id, context, () => next(context));
+                else
+                    await next(context);
+            }, context.RequestAborted);
+            return;
+        }
+        await next(context);
+    });
+
+    app.MapCloudAccounts();
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
+
+if (workerMode || cloudMode)
 {
     app.Use(async (context, next) =>
     {
@@ -59,7 +177,7 @@ if (workerMode)
         }
     });
 
-    var api = app.MapGroup("/api");
+    var api = app.MapGroup(cloudMode ? "/api/w/{workspaceId:guid}" : "/api");
     api.MapGet("/settings", (Workspace workspace) => workspace.Settings);
     api.MapGet("/workspace-backup", (HttpContext context, Workspace workspace, CancellationToken token) =>
     {
@@ -99,14 +217,37 @@ if (workerMode)
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
     api.MapPost("/editions/{id:guid}/duplicate", (Guid id, EditionName input, Workspace workspace) => workspace.Duplicate(id, input.Name));
     api.MapPost("/editions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveEdition(id, input.Archived));
-    api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
-    api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
-    api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
-    api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
-    api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
-        workspace.Download(id, kind) is { } download
-            ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)
-            : Results.NotFound());
+    if (cloudMode && !app.Environment.IsDevelopment())
+    {
+        var builds = api.MapGroup("");
+        builds.MapGet("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
+            Results.Ok(await jobs.ListAsync(workspaceId, id, token)));
+        builds.MapGet("/builds", async (Guid workspaceId, CloudBuildJobs jobs, CancellationToken token) =>
+            Results.Ok(await jobs.ListAsync(workspaceId, null, token)));
+        builds.MapGet("/builds/{id:guid}", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
+            await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token) is { } build ? Results.Ok(build) : Results.NotFound());
+        builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
+            Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token)));
+        builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
+            jobs.DownloadAsync(new CloudBuildMessage(workspaceId, id), kind, token));
+    }
+    else
+    {
+        api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
+        if (cloudMode)
+            api.MapPost("/editions/{id:guid}/builds", () => Results.Json(new
+            {
+                error = "Hosted image builds are unavailable."
+            }, statusCode: StatusCodes.Status503ServiceUnavailable));
+        else
+            api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
+        api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
+        api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
+        api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
+            workspace.Download(id, kind) is { } download
+                ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)
+                : Results.NotFound());
+    }
 }
 else
 {

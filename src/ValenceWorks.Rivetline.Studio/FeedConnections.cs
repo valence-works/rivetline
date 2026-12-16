@@ -16,9 +16,17 @@ internal sealed record FeedCredentials(string Username, string Secret);
 internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null);
 internal sealed class FeedConnectionException(string message) : ArgumentException(message);
 
-internal sealed class FeedSecrets(string root, IDataProtectionProvider protection)
+internal interface IFeedSecrets
 {
-    internal FeedCredentials Read(Guid id)
+    FeedCredentials Read(Guid id);
+    void Save(Guid id, FeedCredentials credentials);
+    void Remove(Guid id);
+    bool Exists(Guid id);
+}
+
+internal sealed class FeedSecrets(string root, IDataProtectionProvider protection) : IFeedSecrets
+{
+    public FeedCredentials Read(Guid id)
     {
         try
         {
@@ -30,7 +38,7 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
         }
     }
 
-    internal void Save(Guid id, FeedCredentials credentials)
+    public void Save(Guid id, FeedCredentials credentials)
     {
         var path = SecretPath(id);
         Directory.CreateDirectory(root);
@@ -48,8 +56,8 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
         }
     }
 
-    internal void Remove(Guid id) => File.Delete(SecretPath(id));
-    internal bool Exists(Guid id) => File.Exists(SecretPath(id));
+    public void Remove(Guid id) => File.Delete(SecretPath(id));
+    public bool Exists(Guid id) => File.Exists(SecretPath(id));
     private IDataProtector Protector(Guid id) => protection.CreateProtector("NuGet feed credential v1", id.ToString("N"));
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }
@@ -195,7 +203,7 @@ internal sealed partial class Workspace
         var source = GetSource(id);
         if (source.Kind != FeedKind.NuGet)
             throw new FeedConnectionException("Credentials apply to a remote NuGet feed.");
-        ValidateRemote(source.Location, source.Protocol, credentials);
+        CheckHostedFeed(ValidateRemote(source.Location, source.Protocol, credentials));
         await remote.CheckAsync(source, credentials, token);
         lock (edits)
         {
@@ -254,7 +262,12 @@ internal sealed partial class Workspace
                 .OrderByDescending(item => NuGetVersion.Parse(item.Version), VersionComparer.VersionRelease).ToArray());
     }
 
-    private FeedCredentials? Credentials(PackageSourceEntry source) => source.Authenticated ? secrets.Read(source.Id) : null;
+    private FeedCredentials? Credentials(PackageSourceEntry source)
+    {
+        if (source.Kind == FeedKind.NuGet)
+            CheckHostedFeed(source.Location!);
+        return source.Authenticated ? secrets.Read(source.Id) : null;
+    }
 
     private static string ValidateRemote(string? location, int protocol, FeedCredentials? credentials)
     {
