@@ -104,6 +104,8 @@ button:disabled { cursor: default; opacity: .5; }
 .text-action:hover { text-decoration: underline; }
 .primary { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 600; }
 .primary:hover { color: var(--accent-ink); background: var(--accent-hover); }
+.primary.danger { color: var(--error); background: var(--error-bg); border-color: var(--error); }
+.primary.danger:hover { text-decoration: underline; }
 .theme-switch { width: 35px; min-height: 35px; padding: 0; font-size: 1rem; }
 .table-panel, .panel, .empty { background: var(--paper); border: 1px solid var(--line); border-radius: 9px; }
 .panel, .empty { padding: 1.15rem; }
@@ -127,6 +129,11 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .entity { color: var(--accent-text); text-decoration: underline; text-decoration-color: var(--control-line); text-underline-offset: .18em; overflow-wrap: anywhere; }
 .entity:hover { text-decoration-color: currentColor; }
 .table-empty { padding: 1.5rem .85rem; color: var(--muted); text-align: center; }
+.trash-items table { min-width: 0; overflow-wrap: anywhere; }
+.trash-items td:last-child { width: 1%; }
+@media (max-width: 480px) {
+  .trash-items th, .trash-items td { padding-inline: .5rem; }
+}
 .muted { color: var(--muted); }
 .notice { padding: .6rem .75rem; margin-bottom: .85rem; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-size: .86rem; }
 .notice:empty, .form-error:empty { display: none; }

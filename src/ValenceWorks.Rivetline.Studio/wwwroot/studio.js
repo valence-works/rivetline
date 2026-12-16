@@ -131,6 +131,7 @@ function task(title, contents, action, callback) {
   element('dialog-body').replaceChildren(node('div', { class: 'stack' }, contents));
   element('dialog-error').textContent = '';
   element('dialog-submit').textContent = action;
+  element('dialog-submit').classList.remove('danger');
   submitTask = callback;
   element('task-dialog').showModal();
 }
@@ -240,7 +241,10 @@ function archiveTask(section, id, name, isArchived, packageVersion) {
     await navigate(isArchived || section === 'packages' ? location.hash : directions(section));
     notice(isArchived ? 'Restored ' + name + '.' : 'Moved ' + name + ' to Trash.');
   });
-  if (!isArchived) element('close-dialog').focus();
+  if (!isArchived) {
+    element('dialog-submit').classList.add('danger');
+    element('close-dialog').focus();
+  }
 }
 
 function trashPage() {
@@ -266,9 +270,10 @@ function trashPage() {
   }
   for (const build of state.builds.filter(item => item.archived))
     add('builds', build.id, build.edition.name, formatTime(build.createdAt));
-  view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.'),
-    rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash')
-      : node('section', { class: 'empty' }, node('h2', {}, 'Trash is empty')));
+  const contents = rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash')
+    : node('section', { class: 'empty' }, node('h2', {}, 'Trash is empty'));
+  contents.classList.add('trash-items');
+  view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.'), contents);
 }
 
 function browsePackages(source, selection = null, onSelectionChange = () => {}) {
@@ -991,7 +996,7 @@ function sourcesPage(id) {
   if (id) {
     const source = sourceById(id);
     if (!source) throw new Error('This package source could not be found.');
-    view.replaceChildren(heading(source.name, source.archived ? 'This package source is in Trash.' : 'Browse available packages and start a recipe from this source.',
+    view.replaceChildren(...[heading(source.name, source.archived ? 'This package source is in Trash.' : 'Browse available packages and start a recipe from this source.',
       [
         source.kind === 'Offline' && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
         !source.archived && source.kind === 'NuGet' && source.location.startsWith('https://')
@@ -1001,7 +1006,7 @@ function sourcesPage(id) {
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
     source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
-    source.archived ? null : panel('Packages', browsePackages(source)));
+    source.archived ? null : panel('Packages', browsePackages(source))].filter(Boolean));
     return;
   }
   view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
@@ -1037,7 +1042,7 @@ function buildPage(id, token) {
   ] : [];
   actions.push(button(build.archived ? 'Restore build' : 'Delete build',
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
-  view.replaceChildren(heading(build.edition.name + ' build',
+  view.replaceChildren(...[heading(build.edition.name + ' build',
     (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
     panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null,
       build.target ? node('code', {}, build.target) : null),
@@ -1061,7 +1066,7 @@ function buildPage(id, token) {
     image && !build.archived ? panel('Replay in CI',
       p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
       node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
-  );
+  ].filter(Boolean));
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
 }
 
