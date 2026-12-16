@@ -39,7 +39,9 @@ Use the checkboxes in **Recipes**, **Base images**, **Package sources**, or **Bu
 
 To delete an uploaded package version, open the upload source, choose **Versions** beside its package, then select the version and choose **Delete version**. Remote feeds and mounted folders are managed at their source. Studio can move their connection to Trash.
 
-Existing recipes retain the inputs they already reference, including approved package graphs. Fresh dependency resolution skips deleted package versions. If a trusted source is in Trash, restore it or update the source rules before resolving again. Deleting a recipe keeps its build history. A build in Trash can finish and keeps its artifacts, which become downloadable again on restore. To bring back an item, open **Trash** and choose **Restore**.
+Existing recipes retain the inputs they already reference, including approved package graphs. Fresh dependency resolution skips deleted package versions. If a trusted source is in Trash, restore it or update the source rules before resolving again. Deleting a recipe keeps its build history. A build in Trash can finish and keeps its artifacts, which become downloadable again on restore.
+
+In **Trash**, select any combination of items and choose **Restore selected**. The header checkbox selects matching rows and changing the search keeps your selections. Use **Restore** on a row to bring back just that item. If the source of a deleted package version is also in Trash, select both to make the version available for new recipes.
 
 ## Connect a package source
 

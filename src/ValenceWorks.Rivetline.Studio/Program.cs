@@ -244,6 +244,8 @@ if (workerMode || cloudMode)
                 ? Results.Ok(build) : Results.NotFound());
         builds.MapPost("/builds/trash", (Guid workspaceId, TrashBatchInput input, CloudBuildJobs jobs, CancellationToken token) =>
             jobs.MoveToTrashAsync(workspaceId, input, token));
+        api.MapPost("/trash/restore", (Guid workspaceId, RestoreTrashInput input, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
+            workspace.RestoreTrashAsync(input, token, (ids, requestToken) => jobs.SetArchivedAsync(workspaceId, ids, false, requestToken)));
         builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
             Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token)));
         builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
@@ -264,6 +266,8 @@ if (workerMode || cloudMode)
         api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
         api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
             Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));
+        api.MapPost("/trash/restore", (RestoreTrashInput input, Workspace workspace, CancellationToken token) =>
+            workspace.RestoreTrashAsync(input, token));
         api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
             workspace.Download(id, kind) is { } download
                 ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)

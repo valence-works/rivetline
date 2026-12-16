@@ -110,17 +110,24 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
     internal async Task<TrashBatchResult> MoveToTrashAsync(Guid workspace, TrashBatchInput input, CancellationToken token)
     {
         var ids = Workspace.TrashIds(input);
+        var moved = await SetArchivedAsync(workspace, ids, true, token);
+        return new TrashBatchResult(ids.Where(moved.Contains).ToArray(), ids.Except(moved).ToArray());
+    }
+
+    internal async Task<HashSet<Guid>> SetArchivedAsync(Guid workspace, Guid[] ids, bool archived, CancellationToken token)
+    {
         await using var command = data.CreateCommand("""
-            UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', 'true'::jsonb)
+            UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', to_jsonb($3::boolean))
                 WHERE workspace_id = $1 AND id = ANY($2) RETURNING id
             """);
         command.Parameters.AddWithValue(workspace);
         command.Parameters.AddWithValue(ids);
+        command.Parameters.AddWithValue(archived);
         await using var reader = await command.ExecuteReaderAsync(token);
-        var moved = new HashSet<Guid>();
+        var updated = new HashSet<Guid>();
         while (await reader.ReadAsync(token))
-            moved.Add(reader.GetGuid(0));
-        return new TrashBatchResult(ids.Where(moved.Contains).ToArray(), ids.Except(moved).ToArray());
+            updated.Add(reader.GetGuid(0));
+        return updated;
     }
 
     internal async Task<IReadOnlyList<CloudBuildMessage>> DueAsync(CancellationToken token)
