@@ -14,6 +14,7 @@ internal sealed partial class Workspace
         var archiveCount = 0;
         var archiveGroups = backup.Archives.ToLookup(item => (item.Kind, item.OwnerId));
         var sources = PackageSources().ToDictionary(item => item.Id);
+        sources.Add(Guid.Empty, GetSource(Guid.Empty));
         var bases = BaseImages().ToDictionary(item => item.Id);
         var recipes = Editions().ToDictionary(item => item.Id);
         var reviews = ExistingReviews();

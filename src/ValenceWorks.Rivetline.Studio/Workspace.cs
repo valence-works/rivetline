@@ -39,6 +39,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
         defaultPlatform = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
+        sampleSource = GetSource(Guid.Empty),
         package = new { id = PackageId, version = PackageVersion, source = "Bundled Hello sample" }
     };
 
@@ -102,6 +103,29 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             Write(BuildPath(id), build);
             return build;
         }
+    }
+
+    internal static Guid[] TrashIds(TrashBatchInput input) => input.Ids is { Length: > 0 }
+        ? input.Ids.Distinct().ToArray()
+        : throw new ArgumentException("Select at least one item to move to Trash.");
+
+    internal static TrashBatchResult MoveToTrash(TrashBatchInput input, Action<Guid> archive)
+    {
+        var moved = new List<Guid>();
+        var notMoved = new List<Guid>();
+        foreach (var id in TrashIds(input))
+        {
+            try
+            {
+                archive(id);
+                moved.Add(id);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                notMoved.Add(id);
+            }
+        }
+        return new TrashBatchResult(moved, notMoved);
     }
 
     internal void Recover()

@@ -23,7 +23,7 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 
 ## Start with the Hello sample
 
-1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The build page shows package verification, image assembly, and OCI verification.
+1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
 2. Select **Open recipe**, then **Create variant**. Name the variant **Hello Base**, clear **Enable the Hello endpoint in the default shell**, and select **Save and build**.
 3. Both images contain the same baked NuGet archive. Hello enables the feature in CShells and serves `/demo/hello`. Hello Base runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
 4. On the verified **Hello Base** build, choose **Download CI bundle**. Individual downloads are available for the OCI archive, lock, and receipt.
@@ -35,7 +35,9 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
 4. Choose **Review dependencies** for a NuGet restore or **Create and build** for an inventory you already assembled. Find previous builds from the recipe or the **Builds** view.
 
-Open a recipe, base image, package source, or build and choose **Delete** to move it to **Trash**. To delete an uploaded package version, open the upload source, choose **Versions** beside its package, then select the version and choose **Delete version**. Remote feeds and mounted folders are managed at their source. Studio can move their connection to Trash.
+Use the checkboxes in **Recipes**, **Base images**, **Package sources**, or **Builds** and choose **Move to Trash** to delete several items at once. The header checkbox selects matching rows. Changing the search keeps your selections, and the confirmation lists every selected item. You can also choose **Delete** from an item's details.
+
+To delete an uploaded package version, open the upload source, choose **Versions** beside its package, then select the version and choose **Delete version**. Remote feeds and mounted folders are managed at their source. Studio can move their connection to Trash.
 
 Existing recipes retain the inputs they already reference, including approved package graphs. Fresh dependency resolution skips deleted package versions. If a trusted source is in Trash, restore it or update the source rules before resolving again. Deleting a recipe keeps its build history. A build in Trash can finish and keeps its artifacts, which become downloadable again on restore. To bring back an item, open **Trash** and choose **Restore**.
 

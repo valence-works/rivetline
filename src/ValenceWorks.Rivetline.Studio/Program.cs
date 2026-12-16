@@ -79,10 +79,19 @@ if (workerMode)
     api.MapGet("/bases", (Workspace workspace) => workspace.BaseImages());
     api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));
     api.MapPost("/bases/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBase(id, input.Archived));
+    api.MapPost("/bases/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id => workspace.ArchiveBase(id, true)));
     api.MapGet("/package-sources", (Workspace workspace) => workspace.PackageSources());
     api.MapPost("/package-sources", (SourceInput input, Workspace workspace, CancellationToken token) =>
         workspace.CreateSourceAsync(input, token));
     api.MapPost("/package-sources/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveSource(id, input.Archived));
+    api.MapPost("/package-sources/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id =>
+        {
+            if (id == Guid.Empty)
+                throw new FileNotFoundException();
+            workspace.ArchiveSource(id, true);
+        }));
     api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
         workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
@@ -101,11 +110,15 @@ if (workerMode)
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
     api.MapPost("/editions/{id:guid}/duplicate", (Guid id, EditionName input, Workspace workspace) => workspace.Duplicate(id, input.Name));
     api.MapPost("/editions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveEdition(id, input.Archived));
+    api.MapPost("/editions/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id => workspace.ArchiveEdition(id, true)));
     api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
     api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
     api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
     api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
+    api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));
     api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
         workspace.Download(id, kind) is { } download
             ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)

@@ -16,6 +16,8 @@ internal sealed record PackageSourceEntry(Guid Id, string Name, bool Archived = 
     FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3, bool Authenticated = false,
     IReadOnlyList<PackageSelection>? DeletedPackages = null);
 internal sealed record ArchiveInput(bool Archived);
+internal sealed record TrashBatchInput(Guid[] Ids);
+internal sealed record TrashBatchResult(IReadOnlyList<Guid> Moved, IReadOnlyList<Guid> NotMoved);
 internal sealed record PackageArchiveInput(PackageSelection Package, bool Archived);
 internal sealed record PackageSelection(string Id, string Version)
 {
@@ -35,7 +37,7 @@ internal sealed partial class Workspace
         [GetBase(Guid.Empty), .. ReadDirectory<BaseImageEntry>(Path.Combine(root, "bases")).OrderBy(entry => entry.Name)];
 
     internal IReadOnlyList<PackageSourceEntry> PackageSources() =>
-        [GetSource(Guid.Empty), .. ReadDirectory<PackageSourceEntry>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name)];
+        ReadDirectory<PackageSourceEntry>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name).ToArray();
 
     private string StockBaseVisibility => Path.Combine(root, "stock-base-archived.json");
     private string SampleSourceVisibility => Path.Combine(root, "sample-source-archived.json");

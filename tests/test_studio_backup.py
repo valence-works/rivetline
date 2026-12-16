@@ -61,7 +61,7 @@ def verify(origin, worker, proof):
         target = f"http://127.0.0.1:{port}"
         wait_for_studio(target)
         empty = snapshot(target)
-        assert not empty["editions"] and len(empty["bases"]) == len(empty["package-sources"]) == 1
+        assert not empty["editions"] and len(empty["bases"]) == 1 and not empty["package-sources"]
 
         reject(target, "/workspace-backup", b"This is not a zip.", "Choose a valid Rivetline workspace backup")
         corrupt = modify(data, lambda name, content: content + b"bad" if name == tampered else content)

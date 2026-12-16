@@ -156,6 +156,7 @@ def verify(origin, cli, proof):
     proof.mkdir()
     settings = wait_for_studio(origin)
     assert api(origin, "/editions") == [], "Start this test against a fresh Compose workspace."
+    assert api(origin, "/package-sources") == [], "The Hello package is private to the sample workflow."
     hello = api(origin, "/editions", {"name": "Hello", "platform": settings["defaultPlatform"], "helloEnabled": True})
     original = build(origin, hello)
     sample_bundle = proof / "hello.zip"
@@ -186,9 +187,14 @@ def verify(origin, cli, proof):
     assert package in api(origin, source_path + "/packages")
     api(origin, archive_path, deleted)
 
-    assert api(origin, f"/bases/{image['id']}/archive", {"archived": True})["archived"]
-    assert api(origin, source_path + "/archive", {"archived": True})["archived"]
-    assert api(origin, f"/bases/{STOCK}/archive", {"archived": True})["archived"]
+    base_ids = [image["id"], STOCK]
+    assert api(origin, "/bases/trash", {"ids": base_ids}) == {"moved": base_ids, "notMoved": []}
+    another_source = api(origin, "/package-sources", {"name": "Second upload source"})
+    source_ids = [source["id"], another_source["id"]]
+    assert api(origin, "/package-sources/trash", {"ids": source_ids + [STOCK, source["id"]]}) == {
+        "moved": source_ids, "notMoved": [STOCK]
+    }
+    assert {item["id"] for item in api(origin, "/package-sources") if item["archived"]} == set(source_ids)
     assert api(origin, f"/package-sources/{STOCK}/archive", {"archived": True})["archived"]
     expect_error(origin, "/editions", {"name": "Stock unavailable", "platform": settings["defaultPlatform"]}, "available base image")
     assert not api(origin, f"/bases/{STOCK}/archive", {"archived": False})["archived"]
@@ -196,15 +202,20 @@ def verify(origin, cli, proof):
 
     job = api(origin, f"/editions/{base['id']}/builds", {})
     build_path = f"/builds/{job['id']}"
-    api(origin, build_path + "/archive", {"archived": True})
+    build_ids = [job["id"], original["id"]]
+    assert api(origin, "/builds/trash", {"ids": build_ids}) == {"moved": build_ids, "notMoved": []}
     edition = wait_for_build(origin, job)
     assert edition["archived"], "Progress updates must preserve Trash state."
     expect_error(origin, build_path + "/downloads/receipt", None, "HTTP 404")
     restored = api(origin, build_path + "/archive", {"archived": False})
     assert not restored["archived"] and restored["receipt"] == edition["receipt"]
-    assert api(origin, f"/editions/{base['id']}/archive", {"archived": True})["archived"]
+    assert not api(origin, f"/builds/{original['id']}/archive", {"archived": False})["archived"]
+    recipe_ids = [base["id"], hello["id"]]
+    assert api(origin, "/editions/trash", {"ids": recipe_ids}) == {"moved": recipe_ids, "notMoved": []}
+    assert all(item["archived"] for item in api(origin, "/editions"))
     expect_error(origin, f"/editions/{base['id']}/builds", {}, "Restore this recipe")
     assert not api(origin, f"/editions/{base['id']}/archive", {"archived": False})["archived"]
+    assert not api(origin, f"/editions/{hello['id']}/archive", {"archived": False})["archived"]
     assert {item["name"]: item["helloEnabled"] for item in api(origin, "/editions")} == {"Hello": True, "Hello Base": False}
     assert original["receipt"]["targets"][0]["packages"] == edition["receipt"]["targets"][0]["packages"]
     assert original["receipt"]["lockSha256"] != edition["receipt"]["lockSha256"]
@@ -244,6 +255,7 @@ def verify(origin, cli, proof):
         "Hello returned HTTP 200. The second edition's exported lock replayed unchanged outside Studio.\n"
         "Hello Base retained its inputs after deletion. Fresh dependency resolution skipped deleted versions.\n"
         "A build in Trash completed and was restored with its original receipt and artifacts.\n"
+        "Bulk Trash worked for recipes, base images, sources, and builds. The source catalog starts empty.\n"
         "Hello Base returned HTTP 404. Both images ran with Docker networking disabled.\n"
     )
     print((proof / "result.txt").read_text(), flush=True)

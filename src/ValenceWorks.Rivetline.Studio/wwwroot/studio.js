@@ -15,6 +15,7 @@ const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] 
 let pageChange = 0;
 let refreshTimer;
 let submitTask;
+let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
   const part = document.createElement(tag);
@@ -36,7 +37,7 @@ const status = text => node('span', { class: 'status ' + text.toLowerCase() }, t
 const isVisible = entry => !entry.archived;
 const directions = (section, id) => '#/' + section + (id ? '/' + id : '');
 const baseById = id => state.bases.find(base => base.id === (id ?? zero));
-const sourceById = id => state.sources.find(source => source.id === (id ?? zero));
+const sourceById = id => id === zero ? state.settings.sampleSource : state.sources.find(source => source.id === id);
 const formatTime = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const shortReference = value => value.split('@')[0];
 const latestBuild = id => state.builds.find(build => !build.archived && build.edition.id === id);
@@ -102,24 +103,78 @@ function definitions(rows, className = '') {
   return node('dl', { class: className }, rows.flatMap(([term, value]) => [node('dt', {}, term), node('dd', {}, value)]));
 }
 
-function table(headers, rows, searchLabel) {
-  const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel });
+function table(headers, rows, searchLabel, section) {
+  const saved = section ? listState : { query: '', selected: new Set() };
+  const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel, value: saved.query });
   const body = node('tbody');
+  const entries = new Set(rows.map(row => row.id));
+  for (const id of saved.selected) {
+    if (!entries.has(id)) saved.selected.delete(id);
+  }
+  const selectShown = section ? node('input', { type: 'checkbox', 'aria-label': 'Select all matching items' }) : null;
+  const count = node('span', { class: 'hint', role: 'status' });
+  const clear = button('Clear selection', () => {
+    saved.selected.clear();
+    for (const checkbox of boxes.values()) checkbox.checked = false;
+    updateSelection();
+    search.focus();
+  });
+  const trash = button('Move to Trash', () => bulkTrashTask(section, rows.filter(row => saved.selected.has(row.id)), saved));
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, trash);
+  const boxes = new Map();
+  let visible = [];
+
+  function updateSelection() {
+    if (!section) return;
+    const shown = visible.filter(row => saved.selected.has(row.id)).length;
+    const hidden = saved.selected.size - shown;
+    selectShown.disabled = visible.length === 0;
+    selectShown.checked = shown > 0 && shown === visible.length;
+    selectShown.indeterminate = shown > 0 && shown < visible.length;
+    count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
+    clear.hidden = trash.disabled = saved.selected.size === 0;
+  }
+
+  selectShown?.addEventListener('change', () => {
+    for (const [id, checkbox] of boxes) {
+      checkbox.checked = selectShown.checked;
+      if (checkbox.checked) saved.selected.add(id);
+      else saved.selected.delete(id);
+    }
+    updateSelection();
+  });
 
   function update() {
-    const query = search.value.toLowerCase().trim();
-    const visible = rows.filter(row => row.search.toLowerCase().includes(query));
+    saved.query = search.value;
+    const query = saved.query.toLowerCase().trim();
+    visible = rows.filter(row => row.search.toLowerCase().includes(query));
+    boxes.clear();
     body.replaceChildren(...(visible.length
-      ? visible.map(row => node('tr', {}, row.columns.map(value => node('td', {}, value))))
-      : [node('tr', {}, node('td', { colspan: headers.length, class: 'table-empty' }, 'No items match this view.'))]));
+      ? visible.map(row => {
+        const cells = row.columns.map(value => node('td', {}, value));
+        if (section) {
+          const checkbox = node('input', { type: 'checkbox', 'aria-label': 'Select ' + row.name, checked: saved.selected.has(row.id) });
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) saved.selected.add(row.id);
+            else saved.selected.delete(row.id);
+            updateSelection();
+          });
+          boxes.set(row.id, checkbox);
+          cells.unshift(node('td', { class: 'selection-cell' }, checkbox));
+        }
+        return node('tr', {}, cells);
+      })
+      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No items match this view.'))]));
+    updateSelection();
   }
 
   search.addEventListener('input', update);
   update();
   return node('section', { class: 'table-panel' },
-    node('div', { class: 'toolbar' }, search),
-    node('div', { class: 'table-scroll' }, node('table', {},
-      node('thead', {}, node('tr', {}, headers.map(title => node('th', { scope: 'col' }, title)))), body
+    node('div', { class: 'toolbar' }, search, section ? actions : null),
+    node('div', { class: 'table-scroll' }, node('table', { class: section ? 'selectable-table' : '' },
+      node('thead', {}, node('tr', {}, section ? node('th', { scope: 'col', class: 'selection-cell' }, selectShown) : null,
+        headers.map(title => node('th', { scope: 'col' }, title)))), body
     ))
   );
 }
@@ -192,6 +247,7 @@ function recipesPage() {
     const base = baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
+      id: recipe.id, name: recipe.name,
       search: [recipe.name, base?.name, recipe.platform].join(' '),
       columns: [
         link(recipe.name, directions('recipes', recipe.id)),
@@ -202,7 +258,7 @@ function recipesPage() {
     };
   });
   view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
-    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes')
+    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
       : node('section', { class: 'empty' }, node('h2', {}, 'No active recipes'),
         state.recipes.length ? link('Find deleted recipes in Trash', directions('trash')) : null));
 }
@@ -219,12 +275,37 @@ function duplicate(recipe) {
 }
 
 const trashTypes = {
-  recipes: ['recipe', '/editions', 'Build history stays available. Restore the recipe to edit it or start a new build.'],
-  bases: ['base image', '/bases', 'Recipes already using this base keep access to it. Restore it to select it in new recipes.'],
-  sources: ['package source', '/package-sources', 'Existing recipes retain their saved inputs. If this source is trusted for dependency resolution, restore it or update the source rules before resolving again.'],
-  builds: ['build', '/builds', 'The build and its artifacts stay in storage. If it is running, it will finish. Restore it to download its artifacts.'],
+  recipes: ['recipe', '/editions', 'Build history stays available. Restore deleted recipes to edit them or start a new build.'],
+  bases: ['base image', '/bases', 'Existing recipes keep access to their pinned base images. Restore deleted base images to use them in new recipes.'],
+  sources: ['package source', '/package-sources', 'Existing recipes retain their saved inputs. Restore any trusted sources or update the source rules before resolving dependencies again.'],
+  builds: ['build', '/builds', 'Running builds can finish. Restore deleted builds to download their artifacts.'],
   packages: ['package version', '/package-sources', 'Existing recipes that use this version keep its archive. Fresh dependency resolution and package selection skip it.']
 };
+
+function confirmTrash() {
+  element('dialog-submit').classList.add('danger');
+  element('close-dialog').focus();
+}
+
+function bulkTrashTask(section, rows, saved) {
+  const [type, endpoint, effect] = trashTypes[section];
+  const plural = type + 's';
+  const count = rows.length + ' ' + (rows.length === 1 ? type : plural);
+  task('Move ' + count + ' to Trash?', [
+    node('ul', { class: 'trash-confirmation-list' }, rows.map(row => node('li', {}, row.name))),
+    p(effect, 'hint')
+  ], 'Move to Trash', async () => {
+    const result = await api(endpoint + '/trash', { ids: rows.map(row => row.id) });
+    for (const id of result.moved) saved.selected.delete(id);
+    const skipped = rows.filter(row => result.notMoved.includes(row.id));
+    if (listState !== saved) return;
+    await route();
+    const moved = result.moved.length;
+    const message = 'Moved ' + moved + ' ' + (moved === 1 ? type : plural) + ' to Trash.';
+    notice(skipped.length ? message + ' Could not move ' + skipped.map(row => row.name).join(', ') + '.' : message, Boolean(skipped.length));
+  });
+  confirmTrash();
+}
 
 function archiveTask(section, id, name, isArchived, packageVersion) {
   const [type, endpoint, effect] = trashTypes[section];
@@ -238,10 +319,7 @@ function archiveTask(section, id, name, isArchived, packageVersion) {
     await navigate(isArchived || section === 'packages' ? location.hash : directions(section));
     notice(isArchived ? 'Restored ' + name + '.' : 'Moved ' + name + ' to Trash.');
   });
-  if (!isArchived) {
-    element('dialog-submit').classList.add('danger');
-    element('close-dialog').focus();
-  }
+  if (!isArchived) confirmTrash();
 }
 
 function trashPage() {
@@ -608,6 +686,7 @@ async function recipePage(id, query, token) {
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
+  if (recipe?.sourceId === zero) sources.unshift(sourceById(zero));
   if (!bases.length || !sources.length) {
     view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
       [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
@@ -877,10 +956,11 @@ function basesPage(id) {
   view.replaceChildren(heading('Base images', 'Register immutable host images so recipes can select a known base.',
     [button('Register base image', registerBase, 'primary')]),
   table(['Base image', 'Platforms'], state.bases.filter(isVisible).map(item => ({
+    id: item.id, name: item.name,
     search: item.name + ' ' + item.reference + ' ' + item.platforms.join(' '),
     columns: [[link(item.name, directions('bases', item.id)), node('small', {}, shortReference(item.reference))],
       item.platforms.join(', ')]
-  })), 'Search base images'));
+  })), 'Search base images', 'bases'));
 }
 
 async function dependencyRules() {
@@ -889,9 +969,10 @@ async function dependencyRules() {
   const rows = new Set();
   function add(rule) {
     const pattern = node('input', { value: rule?.pattern ?? '', placeholder: 'Contoso.*', required: true, spellcheck: false });
+    const sources = state.sources.filter(item => !item.archived || item.id === rule?.sourceId);
+    if (rule?.sourceId === zero) sources.unshift(sourceById(zero));
     const source = node('select', { required: true }, new Option('Choose a source', ''),
-      state.sources.filter(item => !item.archived || item.id === rule?.sourceId)
-        .map(item => new Option(item.name + (item.archived ? ' (in Trash)' : ''), item.id)));
+      sources.map(item => new Option(item.name + (item.archived ? ' (in Trash)' : ''), item.id)));
     source.value = rule?.sourceId ?? '';
     const row = { pattern, source };
     rows.add(row);
@@ -991,7 +1072,7 @@ function addArchive(source) {
 
 function sourcesPage(id) {
   if (id) {
-    const source = sourceById(id);
+    const source = state.sources.find(entry => entry.id === id);
     if (!source) throw new Error('This package source could not be found.');
     view.replaceChildren(...[heading(source.name, source.archived ? 'This package source is in Trash.' : 'Browse available packages and start a recipe from this source.',
       [
@@ -1010,10 +1091,11 @@ function sourcesPage(id) {
     [button('Set trusted dependency sources', () => dependencyRules().catch(showError)), button('Create upload source', createSource),
       button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
   table(['Package source', 'Type'], state.sources.filter(isVisible).map(item => ({
+    id: item.id, name: item.name,
     search: item.name,
     columns: [[link(item.name, directions('sources', item.id)), item.location ? node('small', {}, item.location) : null],
       sourceType(item)]
-  })), 'Search package sources'));
+  })), 'Search package sources', 'sources'));
 }
 
 function buildPage(id, token) {
@@ -1021,10 +1103,11 @@ function buildPage(id, token) {
     view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
+      id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
       search: [build.edition.name, build.status, build.edition.platform].join(' '),
       columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
         build.edition.platform, status(build.status)]
-    })), 'Search builds'));
+    })), 'Search builds', 'builds'));
     if (state.builds.some(build => !build.archived && activeBuild(build))) scheduleBuildRefresh(token);
     return;
   }
@@ -1073,7 +1156,8 @@ function scheduleBuildRefresh(token, id) {
     try {
       const current = id ? [await api('/builds/' + id)] : await api('/builds');
       if (pageChange !== token) return;
-      if (buildSignature(id, current) !== previous) await route();
+      const editingListSearch = !id && document.activeElement?.matches('input[type="search"]');
+      if (buildSignature(id, current) !== previous && !element('task-dialog').open && !editingListSearch) await route();
       else scheduleBuildRefresh(token, id);
     } catch (error) {
       if (pageChange !== token) return;
@@ -1185,6 +1269,7 @@ async function route() {
 }
 
 window.addEventListener('hashchange', () => {
+  listState = { query: '', selected: new Set() };
   notice();
   route();
 });
