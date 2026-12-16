@@ -86,6 +86,8 @@ if (workerMode)
     api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
         workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
+    api.MapPost("/package-sources/{id:guid}/packages/archive", (Guid id, PackageArchiveInput input, Workspace workspace) =>
+        workspace.ArchivePackage(id, input));
     api.MapGet("/package-sources/{id:guid}/browse", (Guid id, string? query, bool? prerelease, int? offset, Workspace workspace, CancellationToken token) =>
         workspace.BrowseAsync(id, query, prerelease ?? false, offset ?? 0, token));
     api.MapGet("/package-sources/{id:guid}/search", (Guid id, string query, bool? prerelease, Workspace workspace, CancellationToken token) =>
@@ -103,6 +105,7 @@ if (workerMode)
     api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
     api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
+    api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
     api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
         workspace.Download(id, kind) is { } download
             ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)

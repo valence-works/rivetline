@@ -76,6 +76,8 @@ code { font-size: .9em; overflow-wrap: anywhere; }
 .build-icon { border-radius: 50%; border-width: 1.8px; border-right-color: transparent; transform: rotate(-35deg); }
 .backup-icon { height: .69rem; position: relative; }
 .backup-icon::before { content: ''; position: absolute; inset: .13rem -.15rem auto; border-top: 1.4px solid currentColor; }
+.trash-icon { width: .63rem; height: .66rem; margin-inline: .13rem; position: relative; }
+.trash-icon::before { content: ''; position: absolute; inset: -.19rem -.17rem auto; border-top: 1.4px solid currentColor; }
 .backup-summary { margin-top: 1rem; }
 .sidebar-footer { display: flex; align-items: center; gap: .48rem; margin-top: auto; padding: .9rem .55rem .1rem; border-top: 1px solid #394956; color: #becdd6; font-size: .76rem; }
 .connection-dot { width: .48rem; height: .48rem; border-radius: 50%; background: #d7ad61; }

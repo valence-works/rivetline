@@ -14,7 +14,7 @@ internal sealed partial class Workspace
 {
     private static readonly Regex CredentialVariable = new(@"\ARIVETLINE_FEED_[A-Z0-9_]{1,48}\z", RegexOptions.CultureInvariant);
 
-    private StartupProfile? ResolveStartup(StartupInput input)
+    private StartupProfile? ResolveStartup(StartupInput input, StartupProfile? existing)
     {
         if (!input.Enabled)
             return null;
@@ -22,7 +22,7 @@ internal sealed partial class Workspace
             || input.Feeds.Select(feed => feed.SourceId).Distinct().Count() != input.Feeds.Count)
             throw new ArgumentException("Choose at least one runtime feed and add each feed once.");
 
-        var feeds = input.Feeds.Select(ResolveStartupFeed).ToArray();
+        var feeds = input.Feeds.Select(feed => ResolveStartupFeed(feed, existing)).ToArray();
 
         var variables = feeds.Select(feed => feed.CredentialVariable).OfType<string>().ToArray();
         if (feeds.Select(feed => feed.ServiceIndex).Distinct(StringComparer.Ordinal).Count() != feeds.Length ||
@@ -34,11 +34,17 @@ internal sealed partial class Workspace
             !feeds.Any(feed => feed.Id == package.SourceId)))
             throw new ArgumentException("Choose at least one startup package from the selected runtime feeds.");
         ValidatePackageSelection(packages.Select(package => new PackageSelection(package.Id, package.Version)).ToArray());
+        foreach (var feed in feeds.Where(feed => feed.Connected && GetSource(feed.Id).Archived))
+        {
+            if (packages.Any(package => package.SourceId == feed.Id && !existing!.Packages.Any(saved =>
+                saved.SourceId == feed.Id && SamePackage(new PackageSelection(saved.Id, saved.Version), new PackageSelection(package.Id, package.Version)))))
+                throw new ArgumentException("Restore this runtime feed before selecting more startup packages from it.");
+        }
 
         return new StartupProfile(feeds, packages);
     }
 
-    private StartupFeed ResolveStartupFeed(StartupFeedInput feed)
+    private StartupFeed ResolveStartupFeed(StartupFeedInput feed, StartupProfile? existing)
     {
         var variable = feed.CredentialVariable?.Trim();
         if (string.IsNullOrEmpty(variable))
@@ -56,6 +62,9 @@ internal sealed partial class Workspace
         }
 
         var source = GetSource(feed.SourceId);
+        if (source.Archived && existing?.Feeds.FirstOrDefault(saved => saved.Connected && saved.Id == source.Id) is { } retained
+            && retained.CredentialVariable == variable)
+            return retained;
         if (source.Archived || source.Kind != FeedKind.NuGet || source.Protocol != 3 ||
             source.Location is null || !source.Location.StartsWith("https://", StringComparison.Ordinal))
             throw new ArgumentException("Choose active HTTPS NuGet v3 feeds for startup packages.");

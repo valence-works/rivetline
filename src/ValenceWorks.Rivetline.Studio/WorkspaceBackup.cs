@@ -6,7 +6,7 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, PackageSelection Sample,
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
-    DependencyReview[] Reviews, BackupArchive[] Archives);
+    DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
@@ -58,7 +58,8 @@ internal sealed partial class Workspace
                     }
                 }
 
-                var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews, archives.ToArray());
+                var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
+                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived);
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");
@@ -219,6 +220,16 @@ internal sealed partial class Workspace
 
         foreach (var review in reviews.Values)
             ValidateBackupReview(review, sources, bases, archives);
+
+        foreach (var source in backup.Sources)
+        {
+            if (source.DeletedPackages is not { } deleted)
+                continue;
+            if (source.Kind != FeedKind.Offline || deleted.Any(package => !IsExactPackage(package)) ||
+                deleted.Select(package => package.FileName).Distinct().Count() != deleted.Count ||
+                deleted.Any(package => !archives.ContainsKey(new BackupArchive(BackupArchiveKind.Source, source.Id, package, "").EntryPath)))
+                throw new ArgumentException("The backup contains invalid deleted package versions.");
+        }
 
         foreach (var recipe in backup.Recipes)
         {

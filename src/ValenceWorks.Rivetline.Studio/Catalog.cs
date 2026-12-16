@@ -13,8 +13,10 @@ internal enum FeedKind { Offline, Folder, NuGet }
 internal sealed record SourceInput(string Name, FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3,
     FeedCredentials? Credentials = null);
 internal sealed record PackageSourceEntry(Guid Id, string Name, bool Archived = false, bool BuiltIn = false,
-    FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3, bool Authenticated = false);
+    FeedKind Kind = FeedKind.Offline, string? Location = null, int Protocol = 3, bool Authenticated = false,
+    IReadOnlyList<PackageSelection>? DeletedPackages = null);
 internal sealed record ArchiveInput(bool Archived);
+internal sealed record PackageArchiveInput(PackageSelection Package, bool Archived);
 internal sealed record PackageSelection(string Id, string Version)
 {
     internal string FileName => $"{Id}.{Version}.nupkg".ToLowerInvariant();
@@ -30,13 +32,20 @@ internal sealed partial class Workspace
     private static readonly Regex PackageIdentity = new(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\z", RegexOptions.CultureInvariant);
 
     internal IReadOnlyList<BaseImageEntry> BaseImages() =>
-        [StockBase, .. ReadDirectory<BaseImageEntry>(Path.Combine(root, "bases")).OrderBy(entry => entry.Name)];
+        [GetBase(Guid.Empty), .. ReadDirectory<BaseImageEntry>(Path.Combine(root, "bases")).OrderBy(entry => entry.Name)];
 
     internal IReadOnlyList<PackageSourceEntry> PackageSources() =>
-        [SampleSource, .. ReadDirectory<PackageSourceEntry>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name)];
+        [GetSource(Guid.Empty), .. ReadDirectory<PackageSourceEntry>(Path.Combine(root, "sources")).OrderBy(entry => entry.Name)];
 
-    internal BaseImageEntry GetBase(Guid id) => id == Guid.Empty ? StockBase : Read<BaseImageEntry>(BasePath(id));
-    internal PackageSourceEntry GetSource(Guid id) => id == Guid.Empty ? SampleSource : Read<PackageSourceEntry>(SourcePath(id));
+    private string StockBaseVisibility => Path.Combine(root, "stock-base-archived.json");
+    private string SampleSourceVisibility => Path.Combine(root, "sample-source-archived.json");
+
+    internal BaseImageEntry GetBase(Guid id) => id == Guid.Empty
+        ? StockBase with { Archived = File.Exists(StockBaseVisibility) && Read<bool>(StockBaseVisibility) }
+        : Read<BaseImageEntry>(BasePath(id));
+    internal PackageSourceEntry GetSource(Guid id) => id == Guid.Empty
+        ? SampleSource with { Archived = File.Exists(SampleSourceVisibility) && Read<bool>(SampleSourceVisibility) }
+        : Read<PackageSourceEntry>(SourcePath(id));
 
     internal BaseImageEntry RegisterBase(BaseImageInput input)
     {
@@ -60,11 +69,11 @@ internal sealed partial class Workspace
     {
         lock (edits)
         {
-            var entry = GetBase(id);
+            var entry = GetBase(id) with { Archived = archived };
             if (entry.BuiltIn)
-                throw new ArgumentException("The built-in stock host stays available for the Hello example.");
-            entry = entry with { Archived = archived };
-            Write(BasePath(id), entry);
+                Write(StockBaseVisibility, archived);
+            else
+                Write(BasePath(id), entry);
             return entry;
         }
     }
@@ -107,11 +116,11 @@ internal sealed partial class Workspace
     {
         lock (edits)
         {
-            var source = GetSource(id);
+            var source = GetSource(id) with { Archived = archived };
             if (source.BuiltIn)
-                throw new ArgumentException("The bundled sample source stays available for the Hello example.");
-            source = source with { Archived = archived };
-            Write(SourcePath(id), source);
+                Write(SampleSourceVisibility, archived);
+            else
+                Write(SourcePath(id), source);
             return source;
         }
     }
@@ -121,8 +130,33 @@ internal sealed partial class Workspace
         var source = GetSource(id);
         if (source.BuiltIn)
             return [SamplePackage];
-        return LocalArchives(source).Select(item => item.Package).Distinct()
+        return LocalArchives(source).Select(item => item.Package).Where(package => !PackageInTrash(source, package)).Distinct()
             .OrderBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Version).ToArray();
+    }
+
+    private static bool PackageInTrash(PackageSourceEntry source, PackageSelection package) =>
+        source.DeletedPackages?.Any(deleted => SamePackage(deleted, package)) == true;
+
+    internal PackageSourceEntry ArchivePackage(Guid id, PackageArchiveInput input)
+    {
+        if (!IsExactPackage(input.Package))
+            throw new ArgumentException("Choose an exact package ID and version.");
+        lock (edits)
+        {
+            var source = GetSource(id);
+            if (source.BuiltIn || source.Kind != FeedKind.Offline)
+                throw new ArgumentException("Only versions uploaded to Studio can be deleted individually.");
+            var path = Path.Combine(FeedDirectory(id), input.Package.FileName);
+            if (!File.Exists(path))
+                throw new FileNotFoundException();
+            var package = ReadPackage(path);
+            var deleted = (source.DeletedPackages ?? []).Where(item => !SamePackage(item, package)).ToList();
+            if (input.Archived)
+                deleted.Add(package);
+            source = source with { DeletedPackages = deleted.Count == 0 ? null : deleted.ToArray() };
+            Write(SourcePath(id), source);
+            return source;
+        }
     }
 
     internal async Task<PackageSelection> AddPackageAsync(Guid id, Stream upload, CancellationToken token)
@@ -147,8 +181,11 @@ internal sealed partial class Workspace
             }
             lock (edits)
             {
-                if (GetSource(id).Archived)
+                source = GetSource(id);
+                if (source.Archived)
                     throw new ArgumentException("Restore this package source before adding archives.");
+                if (PackageInTrash(source, package))
+                    throw new ArgumentException("This version is in Trash. Restore it to make it available again.");
                 var destination = Path.Combine(directory, package.FileName);
                 if (!File.Exists(destination))
                     File.Move(temporary, destination);

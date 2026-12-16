@@ -38,8 +38,8 @@ internal sealed partial class Workspace
     internal async Task<DependencyReview> ReviewDependenciesAsync(DependencyRequest request, CancellationToken token)
     {
         var image = GetBase(request.BaseId);
-        if (!image.Platforms.Contains(request.Platform))
-            throw new ArgumentException("Choose a base image that supports this target platform.");
+        if (image.Archived || !image.Platforms.Contains(request.Platform))
+            throw new ArgumentException("Choose an active base image that supports this target platform.");
         var primary = GetSource(request.SourceId);
         ValidatePackageSelection(request.Packages);
         if (primary.Archived)
@@ -58,7 +58,7 @@ internal sealed partial class Workspace
 
         var sources = rules.Select(rule => rule.SourceId).Distinct().Select(GetSource).ToArray();
         if (sources.Any(source => source.Archived))
-            throw new ArgumentException("A dependency source was archived. Update the package source rules and try again.");
+            throw new ArgumentException("A trusted dependency source is in Trash. Restore it or update the package source rules.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(110));
@@ -132,15 +132,17 @@ internal sealed partial class Workspace
     {
         if (source.Kind == FeedKind.NuGet)
             return source.Location!;
-        if (!source.BuiltIn && source.Kind == FeedKind.Offline)
+        if (source.Kind == FeedKind.Offline && !source.BuiltIn && source.DeletedPackages is null)
             return Directory.CreateDirectory(FeedDirectory(source.Id)).FullName;
         if (source.BuiltIn)
             return sample;
 
-        // Snapshot approved archives from a mounted feed. NuGet sees only the files that passed the folder checks.
+        // Snapshot checked folder contents or an upload feed with deleted versions excluded.
         var location = Directory.CreateDirectory(Path.Combine(scratch, source.Id.ToString("N"))).FullName;
         foreach (var (package, path) in LocalArchives(source))
         {
+            if (PackageInTrash(source, package))
+                continue;
             var output = Path.Combine(location, package.FileName);
             if (!File.Exists(output))
                 File.Copy(path, output);

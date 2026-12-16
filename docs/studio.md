@@ -35,7 +35,9 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
 4. Choose **Review dependencies** for a NuGet restore or **Create and build** for an inventory you already assembled. Find previous builds from the recipe or the **Builds** view.
 
-Archiving a base image or package source removes it from new recipe selections. Existing recipes retain access to their pinned inputs. Archive a recipe to stop new builds while retaining its build history, or restore it to build again.
+Open a recipe, base image, package source, or build and choose **Delete** to move it to **Trash**. To delete an uploaded package version, open the upload source, choose **Versions** beside its package, then select the version and choose **Delete version**. Remote feeds and mounted folders are managed at their source. Studio can move their connection to Trash.
+
+Existing recipes retain the inputs they already reference, including approved package graphs. Fresh dependency resolution skips deleted package versions. If a trusted source is in Trash, restore it or update the source rules before resolving again. Deleting a recipe keeps its build history. A build in Trash can finish and keeps its artifacts, which become downloadable again on restore. To bring back an item, open **Trash** and choose **Restore**.
 
 ## Connect a package source
 
@@ -104,7 +106,7 @@ The workflow builds two Hello editions and runs the images with networking disab
 
 ## Back up or move a workspace
 
-Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It includes archived entries so you can restore them later.
+Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash.
 
 In the destination Studio, open **Backups**, choose the ZIP and select **Import backup**. Studio verifies the package archives before applying the import. Identical items are reused. Conflicting items get an **(imported)** copy with its references intact. The destination keeps an existing trusted source policy if it differs from the backup. A new workspace adopts the saved rules.
 

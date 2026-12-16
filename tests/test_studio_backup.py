@@ -43,6 +43,7 @@ def verify(origin, worker, proof):
         manifest = json.loads(archive.read("workspace.json"))
         assert manifest["bases"] and manifest["sources"] and manifest["recipes"] and manifest["sourceRules"]
         assert manifest["reviews"] and any(item["kind"] == "Source" for item in manifest["archives"])
+        assert any(source["deletedPackages"] for source in manifest["sources"])
         assert any(recipe["startup"] for recipe in manifest["recipes"])
         assert "fixture-read-token" not in archive.read("workspace.json").decode()
         assert "deploy-read-token" not in archive.read("workspace.json").decode()

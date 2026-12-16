@@ -26,6 +26,11 @@ internal sealed partial class Workspace
         var recipeCount = 0;
         var copies = 0;
 
+        if (backup.StockBaseArchived is { } stockArchived && !File.Exists(StockBaseVisibility))
+            PlanJson(StockBaseVisibility, stockArchived);
+        if (backup.SampleSourceArchived is { } sampleArchived && !File.Exists(SampleSourceVisibility))
+            PlanJson(SampleSourceVisibility, sampleArchived);
+
         foreach (var original in backup.Sources)
         {
             var archives = archiveGroups[(BackupArchiveKind.Source, original.Id)];
