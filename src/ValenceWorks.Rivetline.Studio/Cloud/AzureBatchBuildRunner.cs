@@ -68,6 +68,17 @@ internal sealed class AzureBatchBuildRunner(HttpClient http, TokenCredential ide
             while (await timer.WaitForNextTickAsync(token))
             {
                 using var response = await SendAsync(HttpMethod.Get, $"jobs/{job}/tasks/build", null, token);
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    using var jobResponse = await SendAsync(HttpMethod.Get, $"jobs/{job}", null, token);
+                    jobResponse.EnsureSuccessStatusCode();
+                    using var jobPayload = JsonDocument.Parse(await jobResponse.Content.ReadAsStreamAsync(token));
+                    if (jobPayload.RootElement.TryGetProperty("executionInfo", out var details) &&
+                        details.TryGetProperty("schedulingError", out var schedulingError) &&
+                        schedulingError.TryGetProperty("code", out var failureCode))
+                        throw new IOException($"Azure Batch could not schedule the isolated build ({failureCode.GetString()}).");
+                    continue;
+                }
                 response.EnsureSuccessStatusCode();
                 using var payload = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
                 if (payload.RootElement.GetProperty("state").GetString() != "completed")

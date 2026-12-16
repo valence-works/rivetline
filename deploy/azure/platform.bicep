@@ -1,6 +1,7 @@
 param location string = resourceGroup().location
 param postgresName string = 'pg-rivetline-preview'
 param postgresSku string = 'Standard_B2s'
+param postgresLocation string = location
 @secure()
 param databasePassword string
 
@@ -68,6 +69,53 @@ resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = {
     ]
   }
 }
+
+var remoteDatabase = postgresLocation != location
+resource dataNetwork 'Microsoft.Network/virtualNetworks@2024-05-01' = if (remoteDatabase) {
+  name: 'vnet-rivetline-preview-db'
+  location: postgresLocation
+  properties: {
+    addressSpace: {
+      addressPrefixes: ['10.212.0.0/24']
+    }
+    subnets: [
+      {
+        name: 'postgres'
+        properties: {
+          addressPrefix: '10.212.0.0/27'
+          delegations: [
+            {
+              name: 'PostgreSQL'
+              properties: {
+                serviceName: 'Microsoft.DBforPostgreSQL/flexibleServers'
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+resource webPeering 'Microsoft.Network/virtualNetworks/virtualNetworkPeerings@2024-05-01' = if (remoteDatabase) {
+  parent: network
+  name: 'postgres'
+  properties: {
+    allowVirtualNetworkAccess: true
+    remoteVirtualNetwork: {
+      id: dataNetwork.id
+    }
+  }
+}
+resource dataPeering 'Microsoft.Network/virtualNetworks/virtualNetworkPeerings@2024-05-01' = if (remoteDatabase) {
+  parent: dataNetwork
+  name: 'studio'
+  properties: {
+    allowVirtualNetworkAccess: true
+    remoteVirtualNetwork: {
+      id: network.id
+    }
+  }
+}
 resource postgresDns 'Microsoft.Network/privateDnsZones@2024-06-01' = {
   name: 'rivetline-preview.postgres.database.azure.com'
   location: 'global'
@@ -83,9 +131,21 @@ resource dnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-
     registrationEnabled: false
   }
 }
+
+resource dataDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (remoteDatabase) {
+  parent: postgresDns
+  name: 'rivetline-preview-db'
+  location: 'global'
+  properties: {
+    virtualNetwork: {
+      id: dataNetwork.id
+    }
+    registrationEnabled: false
+  }
+}
 resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
   name: postgresName
-  location: location
+  location: postgresLocation
   sku: {
     name: postgresSku
     tier: 'Burstable'
@@ -95,7 +155,7 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
     administratorLoginPassword: databasePassword
     version: '17'
     network: {
-      delegatedSubnetResourceId: resourceId('Microsoft.Network/virtualNetworks/subnets', network.name, 'postgres')
+      delegatedSubnetResourceId: resourceId('Microsoft.Network/virtualNetworks/subnets', remoteDatabase ? dataNetwork.name : network.name, 'postgres')
       privateDnsZoneArmResourceId: postgresDns.id
       publicNetworkAccess: 'Disabled'
     }
@@ -106,7 +166,7 @@ resource postgres 'Microsoft.DBforPostgreSQL/flexibleServers@2024-08-01' = {
       backupRetentionDays: 7
     }
   }
-  dependsOn: [dnsLink]
+  dependsOn: [dnsLink, dataDnsLink, dataPeering, webPeering]
 }
 resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-01' = {
   parent: postgres

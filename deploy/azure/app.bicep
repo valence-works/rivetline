@@ -5,7 +5,7 @@ param environmentId string
 param registryHost string
 param image string
 param batchEndpoint string
-param batchVmSize string = 'Standard_E2bds_v5'
+param batchVmSize string = 'Standard_D2s_v3'
 param workerImageBlob string
 param publicOrigin string
 param oidcIssuer string
