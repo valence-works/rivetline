@@ -65,9 +65,16 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
     internal async Task<IReadOnlyList<StudioBuild>> ListAsync(Guid workspace, Guid? edition, CancellationToken token)
     {
         await using var command = data.CreateCommand("""
-            SELECT document FROM rivetline.builds WHERE workspace_id = $1
-                AND ($2 IS NULL OR document->'edition'->>'id' = $2::text)
-                ORDER BY created_at DESC LIMIT 100
+            WITH matching AS (
+                SELECT document, created_at, document @> '{"archived":true}' AS archived
+                FROM rivetline.builds WHERE workspace_id = $1
+                    AND ($2 IS NULL OR document->'edition'->>'id' = $2::text)
+            )
+            SELECT document FROM (
+                (SELECT * FROM matching WHERE NOT archived ORDER BY created_at DESC LIMIT 100)
+                UNION ALL
+                SELECT * FROM matching WHERE archived
+            ) visible ORDER BY created_at DESC
             """);
         command.Parameters.AddWithValue(workspace);
         command.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)edition?.ToString("D") ?? DBNull.Value });
@@ -83,6 +90,19 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
         await using var command = data.CreateCommand("SELECT document FROM rivetline.builds WHERE workspace_id = $1 AND id = $2");
         command.Parameters.AddWithValue(message.Workspace);
         command.Parameters.AddWithValue(message.Build);
+        var value = (string?)await command.ExecuteScalarAsync(token);
+        return value is null ? null : JsonSerializer.Deserialize<StudioBuild>(value, Json);
+    }
+
+    internal async Task<StudioBuild?> ArchiveAsync(CloudBuildMessage message, bool archived, CancellationToken token)
+    {
+        await using var command = data.CreateCommand("""
+            UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', to_jsonb($3::boolean))
+                WHERE workspace_id = $1 AND id = $2 RETURNING document
+            """);
+        command.Parameters.AddWithValue(message.Workspace);
+        command.Parameters.AddWithValue(message.Build);
+        command.Parameters.AddWithValue(archived);
         var value = (string?)await command.ExecuteScalarAsync(token);
         return value is null ? null : JsonSerializer.Deserialize<StudioBuild>(value, Json);
     }
@@ -115,7 +135,8 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
     internal async Task SaveAsync(CloudBuildMessage message, StudioBuild build, CancellationToken token)
     {
         await using var command = data.CreateCommand("""
-            UPDATE rivetline.builds SET state = $3, document = $4::jsonb
+            UPDATE rivetline.builds SET state = $3,
+                document = jsonb_set($4::jsonb, '{archived}', COALESCE(document->'archived', 'false'::jsonb))
                 WHERE workspace_id = $1 AND id = $2
             """);
         command.Parameters.AddWithValue(message.Workspace);
@@ -193,7 +214,7 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
     internal async Task<IResult> DownloadAsync(CloudBuildMessage message, string kind, CancellationToken token)
     {
         var build = await GetAsync(message, token);
-        if (build?.Status != BuildStatus.Verified || build.Receipt is null)
+        if (build is not { Status: BuildStatus.Verified, Receipt: not null, Archived: false })
             return Results.NotFound();
         var file = kind switch
         {

@@ -1,6 +1,7 @@
 """Verify two Studio editions and replay a downloaded lock through the CLI."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,8 @@ import urllib.request
 import zipfile
 
 from prepare_docker_archive import prepare
+
+STOCK = "00000000-0000-0000-0000-000000000000"
 
 
 def request(origin, path, body=None):
@@ -43,17 +46,56 @@ def wait_for_studio(origin):
 
 
 def build(origin, edition):
-    job = api(origin, f"/editions/{edition['id']}/builds", {})
+    return wait_for_build(origin, api(origin, f"/editions/{edition['id']}/builds", {}))
+
+
+def wait_for_build(origin, job):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         job = api(origin, "/builds/" + job["id"])
         if job["status"] == "Verified":
-            print(f"{edition['name']} verified: {job['receipt']['targets'][0]['imageManifestDigest']}", flush=True)
+            print(f"{job['edition']['name']} verified: {job['receipt']['targets'][0]['imageManifestDigest']}", flush=True)
             return job
         if job["status"] not in ("Queued", "Running"):
             raise AssertionError(job)
         time.sleep(1)
-    raise TimeoutError(f"Still waiting for {edition['name']}: {job}")
+    raise TimeoutError(f"Still waiting for {job['edition']['name']}: {job}")
+
+
+def expect_error(origin, path, body, expected):
+    try:
+        api(origin, path, body)
+    except RuntimeError as error:
+        assert expected in str(error), error
+    else:
+        raise AssertionError(f"{path} accepted an unavailable item.")
+
+
+def package_fixture(id, dependency=None):
+    data = io.BytesIO()
+    requires = f'<dependencies><dependency id="{dependency}" version="[1.0.0]" /></dependencies>' if dependency else ""
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr(f"{id}.nuspec", f"<package><metadata><id>{id}</id><version>1.0.0</version>"
+                         f"<authors>Fixture</authors><description>Trash regression</description>{requires}</metadata></package>")
+        archive.writestr("lib/net10.0/_._", "")
+    return data.getvalue()
+
+
+def verify_deleted_dependency(origin, settings, source, source_path, archive_path):
+    dependency = "Rivetline.Trash.Dependency"
+    leaf = api(origin, source_path + "/packages", package_fixture(dependency))
+    root = api(origin, source_path + "/packages", package_fixture("Rivetline.Trash.Root", dependency))
+    rules = api(origin, "/dependency-source-rules")
+    api(origin, "/dependency-source-rules", [{"sourceId": source["id"], "pattern": "*"}])
+    review_request = {"baseId": STOCK, "sourceId": source["id"], "platform": settings["defaultPlatform"], "packages": [root]}
+    try:
+        api(origin, archive_path, {"package": leaf, "archived": True})
+        expect_error(origin, "/dependency-reviews", review_request, dependency)
+        api(origin, archive_path, {"package": leaf, "archived": False})
+        review = api(origin, "/dependency-reviews", review_request)
+        assert {item["id"] for item in review["packages"]} == {root["id"], dependency}
+    finally:
+        api(origin, "/dependency-source-rules", rules)
 
 
 def download(origin, job, kind, output):
@@ -130,11 +172,38 @@ def verify(origin, cli, proof):
     base = api(origin, f"/editions/{base['id']}", {
         **base, "helloEnabled": False, "baseId": image["id"], "sourceId": source["id"], "packages": [package]
     })
-    # Existing recipes retain their inputs when an administrator retires them.
+    source_path = f"/package-sources/{source['id']}"
+    archive_path = source_path + "/packages/archive"
+    verify_deleted_dependency(origin, settings, source, source_path, archive_path)
+    deleted = {"package": package, "archived": True}
+    assert api(origin, archive_path, deleted)["deletedPackages"] == [package]
+    assert package not in api(origin, source_path + "/packages")
+    assert api(origin, source_path + "/versions?package=" + package["id"] + "&prerelease=true") == []
+    expect_error(origin, "/editions", base | {"name": "Cannot select deleted version"}, "Restore deleted versions")
+    expect_error(origin, source_path + "/packages", package_bytes, "This version is in Trash")
+    assert api(origin, f"/editions/{base['id']}", base)["packages"] == [package]
+    api(origin, archive_path, deleted | {"archived": False})
+    assert package in api(origin, source_path + "/packages")
+    api(origin, archive_path, deleted)
+
     assert api(origin, f"/bases/{image['id']}/archive", {"archived": True})["archived"]
-    assert api(origin, f"/package-sources/{source['id']}/archive", {"archived": True})["archived"]
-    edition = build(origin, base)
+    assert api(origin, source_path + "/archive", {"archived": True})["archived"]
+    assert api(origin, f"/bases/{STOCK}/archive", {"archived": True})["archived"]
+    assert api(origin, f"/package-sources/{STOCK}/archive", {"archived": True})["archived"]
+    expect_error(origin, "/editions", {"name": "Stock unavailable", "platform": settings["defaultPlatform"]}, "available base image")
+    assert not api(origin, f"/bases/{STOCK}/archive", {"archived": False})["archived"]
+    assert not api(origin, f"/package-sources/{STOCK}/archive", {"archived": False})["archived"]
+
+    job = api(origin, f"/editions/{base['id']}/builds", {})
+    build_path = f"/builds/{job['id']}"
+    api(origin, build_path + "/archive", {"archived": True})
+    edition = wait_for_build(origin, job)
+    assert edition["archived"], "Progress updates must preserve Trash state."
+    expect_error(origin, build_path + "/downloads/receipt", None, "HTTP 404")
+    restored = api(origin, build_path + "/archive", {"archived": False})
+    assert not restored["archived"] and restored["receipt"] == edition["receipt"]
     assert api(origin, f"/editions/{base['id']}/archive", {"archived": True})["archived"]
+    expect_error(origin, f"/editions/{base['id']}/builds", {}, "Restore this recipe")
     assert not api(origin, f"/editions/{base['id']}/archive", {"archived": False})["archived"]
     assert {item["name"]: item["helloEnabled"] for item in api(origin, "/editions")} == {"Hello": True, "Hello Base": False}
     assert original["receipt"]["targets"][0]["packages"] == edition["receipt"]["targets"][0]["packages"]
@@ -173,7 +242,8 @@ def verify(origin, cli, proof):
     run_image(replay_receipt, replay / receipt["targets"][0]["archive"], 404, proof)
     (proof / "result.txt").write_text(
         "Hello returned HTTP 200. The second edition's exported lock replayed unchanged outside Studio.\n"
-        "Hello Base retained its registered base and uploaded package after both inputs were archived.\n"
+        "Hello Base retained its inputs after deletion. Fresh dependency resolution skipped deleted versions.\n"
+        "A build in Trash completed and was restored with its original receipt and artifacts.\n"
         "Hello Base returned HTTP 404. Both images ran with Docker networking disabled.\n"
     )
     print((proof / "result.txt").read_text(), flush=True)

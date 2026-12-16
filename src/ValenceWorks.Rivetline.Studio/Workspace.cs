@@ -15,7 +15,7 @@ internal sealed record Edition(Guid Id, string Name, string Platform, bool Hello
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
-    DistributionBuildFailure? Failure = null);
+    DistributionBuildFailure? Failure = null, bool Archived = false);
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote)
@@ -52,6 +52,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal Edition Duplicate(Guid id, string name)
     {
         var original = GetEdition(id);
+        if (original.Archived)
+            throw new ArgumentException("Restore this recipe before creating a variant.");
         return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
             original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId,
             original.Startup is { } startup ? new StartupInput(true, startup.Feeds.Select(feed =>
@@ -81,7 +83,26 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
 
     internal StudioBuild Build(Guid id) => Read<StudioBuild>(BuildPath(id));
 
-    internal void Save(StudioBuild build) => Write(BuildPath(build.Id), build);
+    internal void Save(StudioBuild build)
+    {
+        lock (edits)
+        {
+            var path = BuildPath(build.Id);
+            // Progress updates use a snapshot from the queue. Preserve the current Trash state.
+            var archived = File.Exists(path) && Read<StudioBuild>(path).Archived;
+            Write(path, build with { Archived = archived });
+        }
+    }
+
+    internal StudioBuild ArchiveBuild(Guid id, bool archived)
+    {
+        lock (edits)
+        {
+            var build = Build(id) with { Archived = archived };
+            Write(BuildPath(id), build);
+            return build;
+        }
+    }
 
     internal void Recover()
     {
@@ -177,7 +198,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal Download? Download(Guid id, string kind)
     {
         var build = Build(id);
-        if (build.Status != BuildStatus.Verified || build.Receipt is null)
+        if (build.Archived || build.Status != BuildStatus.Verified || build.Receipt is null)
             return null;
         var output = Output(id);
         var archive = Path.GetFileName(build.Receipt.Targets.Single().Archive);
@@ -204,6 +225,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         lock (edits)
         {
             var current = creating ? null : GetEdition(id);
+            if (current?.Archived == true)
+                throw new ArgumentException("Restore this recipe before editing it.");
             if (Editions().Any(edition => edition.Id != id && edition.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A recipe with that name already exists.");
             var image = GetBase(input.BaseId ?? current?.BaseId ?? Guid.Empty);
@@ -214,8 +237,16 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 throw new ArgumentException("Choose an active package source.");
             var requested = input.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
             ValidatePackageSelection(requested);
-            if (source.Kind == FeedKind.Offline && requested.Except(Packages(source.Id)).Any())
-                throw new ArgumentException("Choose package versions available in this upload source.");
+            var existing = current?.SourceId == source.Id ? current.Packages ?? (source.BuiltIn ? [SamplePackage] : []) : [];
+            if (source.Archived && requested.Any(package => !existing.Any(candidate => SamePackage(candidate, package))))
+                throw new ArgumentException("Restore this package source before selecting more packages from it.");
+            if (source.Kind == FeedKind.Offline)
+            {
+                var available = Packages(source.Id);
+                if (requested.Any(package => !available.Any(candidate => SamePackage(candidate, package))
+                    && !(PackageInTrash(source, package) && existing.Any(candidate => SamePackage(candidate, package)))))
+                    throw new ArgumentException("Choose package versions available in this upload source. Restore deleted versions to use them in new recipes.");
+            }
             var shells = input.ShellsJson?.Trim();
             if (!string.IsNullOrEmpty(shells))
             {
@@ -228,7 +259,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             var review = saved.DependencyReviewId is { } reviewId ? GetDependencyReview(reviewId) : null;
             if (review is not null && !ReviewMatches(review, image.Id, source.Id, input.Platform, requested))
                 throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
-            var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup);
+            var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup, current?.Startup);
             if (startup is not null)
                 ValidateStartup(image, startup, review?.Packages.Select(package => package.Id) ?? requested.Select(package => package.Id));
             saved = saved with { Startup = startup };

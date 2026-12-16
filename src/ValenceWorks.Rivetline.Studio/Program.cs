@@ -204,6 +204,8 @@ if (workerMode || cloudMode)
     api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
         workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
+    api.MapPost("/package-sources/{id:guid}/packages/archive", (Guid id, PackageArchiveInput input, Workspace workspace) =>
+        workspace.ArchivePackage(id, input));
     api.MapGet("/package-sources/{id:guid}/browse", (Guid id, string? query, bool? prerelease, int? offset, Workspace workspace, CancellationToken token) =>
         workspace.BrowseAsync(id, query, prerelease ?? false, offset ?? 0, token));
     api.MapGet("/package-sources/{id:guid}/search", (Guid id, string query, bool? prerelease, Workspace workspace, CancellationToken token) =>
@@ -226,6 +228,9 @@ if (workerMode || cloudMode)
             Results.Ok(await jobs.ListAsync(workspaceId, null, token)));
         builds.MapGet("/builds/{id:guid}", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
             await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token) is { } build ? Results.Ok(build) : Results.NotFound());
+        builds.MapPost("/builds/{id:guid}/archive", async (Guid workspaceId, Guid id, ArchiveInput input, CloudBuildJobs jobs, CancellationToken token) =>
+            await jobs.ArchiveAsync(new CloudBuildMessage(workspaceId, id), input.Archived, token) is { } build
+                ? Results.Ok(build) : Results.NotFound());
         builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
             Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token)));
         builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
@@ -243,6 +248,7 @@ if (workerMode || cloudMode)
             api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
         api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
         api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
+        api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
         api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
             workspace.Download(id, kind) is { } download
                 ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)
