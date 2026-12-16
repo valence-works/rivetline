@@ -112,6 +112,14 @@ button:disabled { cursor: default; opacity: .5; }
 .panel:not(:last-child) { margin-bottom: 1rem; }
 .toolbar { padding: .7rem .95rem; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .toolbar input { max-width: 21rem; }
+.selection-actions { margin-left: auto; }
+.selection-cell { width: 1%; }
+.selection-cell input { margin: 0; width: 1rem; height: 1rem; }
+.trash-confirmation-list { max-height: 12rem; overflow: auto; padding-left: 1.4rem; overflow-wrap: anywhere; }
+@media (max-width: 650px) {
+  .selectable-table { min-width: 0; overflow-wrap: anywhere; }
+  .selectable-table th, .selectable-table td { padding-inline: .5rem; }
+}
 input:not([type=checkbox]), select, textarea {
   min-width: 0; min-height: 36px; border: 1px solid var(--control-line); border-radius: 6px; background: var(--paper); color: var(--ink);
   padding: .43rem .65rem; font-size: .875rem; font-weight: 400;

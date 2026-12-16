@@ -32,7 +32,7 @@ internal sealed partial class Workspace
             // Records and committed archives are immutable for the duration of this snapshot.
             lock (edits)
             {
-                var sources = PackageSources().Where(source => !source.BuiltIn).ToArray();
+                var sources = PackageSources().ToArray();
                 var bases = BaseImages().Where(image => !image.BuiltIn).ToArray();
                 var recipes = Editions().ToArray();
                 var reviews = recipes.Select(recipe => recipe.DependencyReviewId).OfType<Guid>().Distinct()

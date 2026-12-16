@@ -197,10 +197,19 @@ if (workerMode || cloudMode)
     api.MapGet("/bases", (Workspace workspace) => workspace.BaseImages());
     api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));
     api.MapPost("/bases/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBase(id, input.Archived));
+    api.MapPost("/bases/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id => workspace.ArchiveBase(id, true)));
     api.MapGet("/package-sources", (Workspace workspace) => workspace.PackageSources());
     api.MapPost("/package-sources", (SourceInput input, Workspace workspace, CancellationToken token) =>
         workspace.CreateSourceAsync(input, token));
     api.MapPost("/package-sources/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveSource(id, input.Archived));
+    api.MapPost("/package-sources/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id =>
+        {
+            if (id == Guid.Empty)
+                throw new FileNotFoundException();
+            workspace.ArchiveSource(id, true);
+        }));
     api.MapPost("/package-sources/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace, CancellationToken token) =>
         workspace.UpdateCredentialsAsync(id, input, token));
     api.MapGet("/package-sources/{id:guid}/packages", (Guid id, Workspace workspace) => workspace.Packages(id));
@@ -219,6 +228,8 @@ if (workerMode || cloudMode)
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
     api.MapPost("/editions/{id:guid}/duplicate", (Guid id, EditionName input, Workspace workspace) => workspace.Duplicate(id, input.Name));
     api.MapPost("/editions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveEdition(id, input.Archived));
+    api.MapPost("/editions/trash", (TrashBatchInput input, Workspace workspace) =>
+        Workspace.MoveToTrash(input, id => workspace.ArchiveEdition(id, true)));
     if (cloudMode && !app.Environment.IsDevelopment())
     {
         var builds = api.MapGroup("");
@@ -231,6 +242,8 @@ if (workerMode || cloudMode)
         builds.MapPost("/builds/{id:guid}/archive", async (Guid workspaceId, Guid id, ArchiveInput input, CloudBuildJobs jobs, CancellationToken token) =>
             await jobs.ArchiveAsync(new CloudBuildMessage(workspaceId, id), input.Archived, token) is { } build
                 ? Results.Ok(build) : Results.NotFound());
+        builds.MapPost("/builds/trash", (Guid workspaceId, TrashBatchInput input, CloudBuildJobs jobs, CancellationToken token) =>
+            jobs.MoveToTrashAsync(workspaceId, input, token));
         builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
             Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token)));
         builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
@@ -249,6 +262,8 @@ if (workerMode || cloudMode)
         api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
         api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
         api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
+        api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
+            Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));
         api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
             workspace.Download(id, kind) is { } download
                 ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)

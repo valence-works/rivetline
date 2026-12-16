@@ -107,6 +107,22 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
         return value is null ? null : JsonSerializer.Deserialize<StudioBuild>(value, Json);
     }
 
+    internal async Task<TrashBatchResult> MoveToTrashAsync(Guid workspace, TrashBatchInput input, CancellationToken token)
+    {
+        var ids = Workspace.TrashIds(input);
+        await using var command = data.CreateCommand("""
+            UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', 'true'::jsonb)
+                WHERE workspace_id = $1 AND id = ANY($2) RETURNING id
+            """);
+        command.Parameters.AddWithValue(workspace);
+        command.Parameters.AddWithValue(ids);
+        await using var reader = await command.ExecuteReaderAsync(token);
+        var moved = new HashSet<Guid>();
+        while (await reader.ReadAsync(token))
+            moved.Add(reader.GetGuid(0));
+        return new TrashBatchResult(ids.Where(moved.Contains).ToArray(), ids.Except(moved).ToArray());
+    }
+
     internal async Task<IReadOnlyList<CloudBuildMessage>> DueAsync(CancellationToken token)
     {
         await using var command = data.CreateCommand("""
