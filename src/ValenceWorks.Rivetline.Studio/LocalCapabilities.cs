@@ -6,7 +6,8 @@ using System.Text.Json.Serialization;
 namespace ValenceWorks.Rivetline.Studio;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record LocalCapability(string Id, string Version, string Title, string[] Contributions, string? PilotSha256 = null)
+internal sealed record LocalCapability(string Id, string Version, string Title, string[] Contributions, string? PilotSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalContribution[]? Definitions = null)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
@@ -30,11 +31,12 @@ internal sealed partial class Workspace
     {
         if (item is null) throw new ArgumentException("Missing capability declaration.");
         CheckIdentity(item.Id, item.Version);
+        foreach (var entry in item.Definitions ?? []) CheckContribution(entry);
         if (Label(item.Title, "capability") != item.Title || item.PilotSha256 is not { Length: 64 } ||
-            !item.PilotSha256.All(char.IsAsciiHexDigitLower) || item.Contributions is not { Length: > 0 and <= 2 } ||
+            !item.PilotSha256.All(char.IsAsciiHexDigitLower) || item.Contributions is not { Length: > 0 } ||
             item.Contributions.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 200) ||
             item.Contributions.Distinct().Count() != item.Contributions.Length)
-            throw new ArgumentException("Choose one or both Scheduling contributions and a valid capability name.");
+            throw new ArgumentException("Choose distinct contributions and a valid capability name.");
     }
 
     private void MergeCapabilities(IEnumerable<LocalCapability> items, Action<LocalCapability> add)
@@ -56,6 +58,8 @@ internal sealed partial class Workspace
         var mappingFile = Path.Combine(docs, "mappings.json");
         var catalog = JsonNode.Parse(File.ReadAllBytes(catalogFile))!;
         var mappings = JsonNode.Parse(File.ReadAllBytes(mappingFile))!;
+        if (intent.HostMapping is { } mapping) BindMapping(mapping, host, mappings);
+        AddContributions(intent, catalog, mappings, host);
         var available = catalog["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
         var pin = PilotPin();
         foreach (var item in (intent.Capabilities ?? []).OrderBy(c => c.Key, StringComparer.Ordinal))
@@ -73,11 +77,13 @@ internal sealed partial class Workspace
             mappings["catalogId"] = "local.core";
             catalog["revision"] = revision;
             mappings["catalogRevision"] = revision;
-            mappings["id"] = "local.core/mappings";
-            mappings["revision"] = revision;
+            if (intent.HostMapping is null)
+            {
+                mappings["id"] = "local.core/mappings";
+                mappings["revision"] = Entries(intent).Any() ? Fingerprint(JsonSerializer.SerializeToUtf8Bytes(mappings, Json)) : revision;
+            }
             Pin("catalog", catalogFile, catalog);
         }
-        if (intent.HostMapping is { } mapping) BindMapping(mapping, host, mappings);
         Pin("mappings", mappingFile, mappings);
 
         void Pin(string kind, string file, JsonNode document)
@@ -100,7 +106,10 @@ internal sealed partial class Workspace
             throw new ArgumentException("This capability requires a different Core pilot revision.");
         var item = input with { Title = Label(input.Title, "capability"), PilotSha256 = pin };
         CheckCapability(item);
-        item = item with { Contributions = item.Contributions.Order(StringComparer.Ordinal).ToArray() };
+        var definitions = ResolveContributions(item.Contributions);
+        if (item.Definitions is not null && !SameBackupRecord(item.Definitions, definitions))
+            throw new ArgumentException("The selected contribution definitions changed. Review them again.");
+        item = item with { Contributions = item.Contributions.Order(StringComparer.Ordinal).ToArray(), Definitions = definitions };
         var folder = Directory.CreateTempSubdirectory("rivetline-capability-");
         try
         {

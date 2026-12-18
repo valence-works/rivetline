@@ -1,37 +1,44 @@
-import { contributionName, inspectComposition } from './inspection.js';
+import { inspectComposition } from './inspection.js';
+import { contributionName, contributionList } from './contributions.js';
 
 export const capabilityKey = c => c.id + '@' + c.version;
-export const provides = c => c.contributions.map(contributionName).join(' · ');
+export const provides = c => c.contributions.map(id => c.definitions?.find(d => capabilityKey(d) === id)?.title ?? contributionName(id)).join(' · ');
 
-export async function capabilityEditor(ui, recreate) {
+export async function capabilityEditor(ui, recreate, use) {
   const { node, view, api, heading, panel, definitions, label, link, p, button, navigate } = ui;
   const page = node('div', { class: 'detail-grid pilot capability-editor' }, p('Loading contributions…', 'hint'));
-  view.replaceChildren(heading('Create capability', 'Combine existing contributions for Elsa Core and save a local version.'), page);
+  view.replaceChildren(heading('Create capability', 'Combine contributions and preview their implementation on Elsa Core.'), page);
   let snapshot;
   try { snapshot = await api('/composition-inspection'); }
   catch (error) { page.replaceChildren(p(error.message, 'form-error')); return; }
   if (!page.isConnected) return;
-  const catalog = JSON.parse(snapshot.catalog);
-  const title = node('input', { required: true, maxlength: 60, placeholder: 'For example, Team scheduling',
+  const items = await contributionList(api, snapshot);
+  if (!page.isConnected) return;
+  const title = node('input', { required: true, maxlength: 60, placeholder: 'For example, Order processing',
     value: recreate ? 'Scheduling' : '' });
-  const id = node('input', { required: true, maxlength: 64, placeholder: 'team-scheduling', value: recreate ? 'scheduling' : '' });
+  const id = node('input', { required: true, maxlength: 64, placeholder: 'order-processing', value: recreate ? 'scheduling' : '' });
   const version = node('input', { required: true, maxlength: 32, value: '1.0.0' });
   let customId = false;
   title.oninput = () => {
     if (!customId) id.value = title.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   };
   id.oninput = () => { customId = !!id.value; };
-  const choices = catalog.contributions.map(c => node('input', { type: 'checkbox', value: c.id,
-    checked: recreate && snapshot.scheduling.contributions.includes(c.id) }));
+  const choices = items.map(c => node('input', { type: 'checkbox', value: c.key, disabled: !c.mapping,
+    checked: !!c.mapping && (c.key === use || recreate && snapshot.scheduling.contributions.includes(c.key)) }));
+  const search = node('input', { type: 'search', placeholder: 'Search contributions', 'aria-label': 'Search contributions' });
+  const rows = items.map((c, i) => node('div', { class: 'pilot-choice' }, node('label', {}, choices[i],
+    node('span', {}, node('strong', {}, c.title), c.description ? p(c.description, 'hint') : null, p(c.key, 'hint'))),
+    c.mapping ? null : link('Map to Core', '#/contributions/new?map=' + encodeURIComponent(c.key))));
+  search.oninput = e => {
+    e.stopPropagation();
+    for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+  };
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = p('', 'form-error');
   const save = button('Save capability', persist, 'primary');
   const form = node('div', {}, panel('Identity', node('div', { class: 'stack' }, label('Capability name', title),
     node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)))),
-    panel('Contributions', p('Select both to recreate Scheduling. They share one package.', 'hint'),
-      ...choices.map(input => node('div', { class: 'pilot-choice' }, node('label', {}, input,
-        node('span', {}, node('strong', {}, contributionName(input.value)), p(input.value.endsWith('/timer-activity')
-          ? 'Use a Timer activity in a workflow.' : 'Start a workflow at recurring intervals.', 'hint')))))));
+    panel('Contributions', link('Create contribution', '#/contributions/new'), search, ...rows));
   page.replaceChildren(form, node('aside', {}, panel('Elsa Core preview', summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', '#/capabilities', 'button')))));
   let timer, turn = 0, reviewed;
@@ -58,8 +65,8 @@ export async function capabilityEditor(ui, recreate) {
         const direct = server.enabled.filter(f => !core.enabled.includes(f));
         const required = server.closure.filter(f => !direct.includes(f.id) && !core.closure.some(b => b.id === f.id));
         summary.replaceChildren(p(result.matchesScheduling ? 'Matches built-in Scheduling on both targets.'
-          : 'Includes part of Scheduling. Elsa Studio stays unchanged.', 'notice'),
-          definitions([['Added to Server', packages.map(p => p.id + ' ' + p.version).join(', ')],
+          : 'Keelchart validated the Server plan. Elsa Studio stays unchanged.', 'notice'),
+          definitions([['Added to Server', packages.map(p => p.id + ' ' + p.version).join(', ') || 'No new packages'],
             ['Features', direct.length + ' direct · ' + required.length + ' dependencies'],
             ['Settings', server.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
             ['Activity files', server.assets.map(a => a.destination.split('/').pop()).join(', ') || 'None']]),

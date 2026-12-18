@@ -8,13 +8,19 @@ export async function hostMappings(ui, query) {
   const create = query.has('new'), copy = query.get('from') === 'scheduling';
   const page = node('div', { class: create ? 'detail-grid pilot capability-editor' : 'catalog' }, p('Loading host mappings…', 'hint'));
   view.replaceChildren(heading(create ? 'Create host mapping' : 'Host mappings',
-    'Choose how Elsa Core Server provides recurring starts and the Timer activity.',
-    create ? [] : [link('Create mapping', home + '?new', 'button'), primaryLink('Recreate Scheduling', home + '?new&from=scheduling')]), page);
+    create ? 'Map the reference contributions to Elsa Core Server.' : 'Manage the Server implementations of your contributions.',
+    create ? [] : [link('Create mapping', '#/contributions/new?bind', 'button'), primaryLink('Recreate Scheduling', home + '?new&from=scheduling')]), page);
   if (!create) {
-    const saved = await api('/host-mappings');
+    const [saved, entries] = await Promise.all([api('/host-mappings'), api('/contributions')]);
     if (!page.isConnected) return;
     page.replaceChildren(panel('Scheduling', p('Built into Elsa Core’s catalog. Recipes use this mapping by default.'),
       link('Inspect Scheduling', '#/inspect/scheduling')));
+    for (const entry of entries) {
+      const encoded = encodeURIComponent(key(entry));
+      page.append(panel(entry.title, p(key(entry), 'hint'), entry.mapping
+        ? node('div', {}, p(entry.mapping.features.join(', ') || 'Mapped to Core'), link('Use in capability', '#/capabilities/new?use=' + encoded))
+        : link('Create host mapping', '#/contributions/new?map=' + encoded)));
+    }
     for (const item of saved) {
       page.append(node('article', { class: 'catalog-entry panel' },
         node('h2', {}, item.name), p(key(item) + ' · Elsa Core Server', 'hint'),
@@ -88,7 +94,7 @@ export async function hostMappings(ui, query) {
     const draft = { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       host: core.host, rules: readRules.map(read => read()) };
     if (!draft.name || !draft.id || !draft.version || draft.rules.some(r => !r.packageId || !r.features.length)) {
-      summary.replaceChildren(p('Enter a name and select a package and features for both contributions.', 'hint'));
+      summary.replaceChildren(p('Enter a name and select a package and features for every contribution.', 'hint'));
       return;
     }
     summary.replaceChildren(p('Checking the plan…', 'hint'));

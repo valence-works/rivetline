@@ -203,6 +203,8 @@ internal sealed partial class Workspace
                 }
                 var catalog = MergePresets(bundle.Presets, item => Stage(PresetPath(item), item));
                 MergeMappings(bundle.Presets.Select(p => p.HostMapping).OfType<LocalHostMapping>(), m => Stage(MappingPath(m), m));
+                MergeContributions(bundle.Presets.SelectMany(p => p.Capabilities ?? []).SelectMany(c => c.Definitions ?? []),
+                    c => Stage(ContributionPath(c), c));
                 MergeCapabilities(bundle.Presets.SelectMany(p => p.Capabilities ?? []), c => Stage(CapabilityPath(c), c));
                 PublishImport(staging, writes);
                 return ResolvePreset(parent!, catalog);

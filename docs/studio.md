@@ -48,25 +48,53 @@ Open **Catalog → Application presets** to explore Elsa Core or **Catalog → C
 
 The pilot lists the worker's pinned local definitions. Hello remains available from **Recipes**. Without the pilot, both catalog pages offer setup guidance and a link back to the editor.
 
+### Create and map a contribution
+
+1. Open **Catalog → Contributions**. Choose **Create contribution**, or **Make a copy** to start with an existing declaration and its mapping. Give the behavior a name, stable identifier, version and description. Under **Required contributions**, choose exact versions of any prerequisites.
+2. Save just the declaration, or select **Map to Elsa Core Server**. An unmapped declaration stays visible in the picker. Choose **Create host mapping** to attach an implementation later. Each version accepts one Core mapping. Make a copy to revise it.
+3. Filter **Server features** by name or package. Select the direct features. Studio includes the owning add-on package and Keelchart computes required features. Expand **Additional packages**, **Boolean settings** or **Activity assemblies** as needed. Check the preview and save.
+4. Choose **Use in capability**. Combine the mapped contribution with any other compatible entries. The saved capability includes the required declarations and mappings so existing plans retain their exact versions.
+
+**Export declaration** saves portable metadata. **Import declaration** fills a new form. Import prerequisites first. Mappings and package reviews stay separate from the portable declaration.
+
+#### Discover packages
+
+The default scope covers the staged Server inventory. **Discover from package sources** searches one active source at a time. Choose a feed, folder or upload source, enter a package ID or pattern, choose whether to include prereleases, then select an exact version. **Inspect package** reads metadata without loading assemblies. Studio reads Elsa 1.0 feature descriptors from `elsa-package.json` and can prefill a declaration from an optional `acs-contributions.json` at the archive root. The latter is a Studio pilot convention, a JSON array of exported declarations. Feature names alone have no portable meaning.
+
+Choose **Resolve dependencies** to use the existing NuGet source rules. Review the exact graph and choose **Use reviewed packages**. This resets the native selections and adds the reviewed graph to this mapping. Core rejects conflicting package pins and feature identities. A matching activity assembly must have the package name and live under `lib/net10.0`. Metadata and planning alone cannot establish runtime behavior.
+
+A preset export includes contribution snapshots. For contributions backed by additional NuGet reviews, transfer the workspace backup with its reviews and archives to the destination first. The preset JSON alone does not carry package bytes.
+
 ### Create a local capability
 
 1. In **Catalog → Capabilities**, choose **Create capability** to start blank, or **Recreate Scheduling** to start with both contributions selected.
-2. Set a name, check the suggested identifier and enter an exact version such as `1.0.0`. Choose **Recurring workflow starts**, **Timer activity** or both. Expand **Feature details** and **Capability declaration** to see how those choices affect the plan.
+2. Set a name, check the suggested identifier and enter an exact version such as `1.0.0`. Search the catalog and select one or more mapped contributions. Expand **Feature details** and **Capability declaration** to see how those choices affect the plan.
 3. When you select both, Keelchart should produce the same Server and Elsa Studio targets as built-in Scheduling. The preview compares those targets before building. The new capability keeps its own identity and inclusion reasons.
 4. Choose **Save capability**. In the catalog, inspect the saved version, start a recipe or preview the change on an existing Core recipe. Local capabilities are also available while deriving a preset. Select a different identifier or version to save another definition. A recipe can select one version of each identifier.
 
-The pilot composes the two existing contributions using the worker's pinned Elsa mapping. Each recipe pins its selected declarations. A preset export includes the local capabilities it needs. Importing it restores those capabilities on a compatible worker and rejects conflicts. Workspace backups include the entire local capability catalog.
+Each recipe pins its selected declarations. A preset export includes the local capabilities it needs. Importing it restores those capabilities on a compatible worker and rejects conflicts. Workspace backups include the entire local capability catalog.
 
 **Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
 
-### Recreate the Scheduling host mapping
+### Recreate Scheduling from blank declarations
 
-1. Open **Capabilities → Host mappings**. Choose **Recreate Scheduling** to start with the built-in choices or **Create mapping** for a blank form. Set a name, identifier and exact version.
+Use **Create contribution** twice with your own identifiers and enable the Core mapping for each.
+
+| Behavior | Server features | Additional selection |
+| --- | --- | --- |
+| Recurring starts | `StandaloneTriggersApi`, `StandaloneScheduleTriggerAuthoring`, `PreparedStandaloneScheduleTriggers` | Set `PreparedStandaloneStarts` on `WorkflowsRuntimeKernelOptionalHttpHosting` to True. |
+| Workflow timers | `KernelActivitiesScheduling` | Include `Elsa.Activities.Scheduling.dll` in Activity assemblies. |
+
+In **Create capability**, select only your two new declarations. The reference comparison should report matching targets. The plan includes one added package, four direct features and four dependencies.
+
+### Override the built-in Scheduling host mapping
+
+1. Open **Catalog → Host mappings**. Choose **Recreate Scheduling** to start with the built-in choices. Set a name, identifier and exact version.
 2. Select the pinned Scheduling package for both contributions. For recurring starts, select the three required features and enable `PreparedStandaloneStarts`. For Timer, select `KernelActivitiesScheduling` and include the Timer assembly. **Other Server features** lists additional features by name and owning package.
 3. Review the generated mapping and dependencies. Keelchart plans both targets. Studio compares the rules as well as both targets with built-in Scheduling, so a misplaced feature cannot pass just because the combined plan looks right.
 4. **Save mapping** creates an immutable workspace version. Choose **Create recipe** beside it or select it under **Advanced → Host mapping** in a Core recipe. Inspect the capability to see the selected rules. Presets can inherit or override the selection. Preset exports and workspace backups include the mapping.
 
-This pilot supports the two Scheduling contributions on Elsa Core Server. The staged inventory supplies the package and feature identities. Studio verifies the package and reads the activity hash from its assembly. Only the supported setting and activity destination are available. The built-in mapping remains the default.
+The reference override applies to the built-in Scheduling contributions on Elsa Core Server. The staged inventory supplies the package and feature identities. Studio verifies the package and reads the activity hash from its assembly. Only the supported setting and activity destination are available. The built-in mapping remains the default.
 
 ### Save and reuse a local preset
 
@@ -105,6 +133,7 @@ To check persistence, inheritance, conflicts and cross-workspace import, use two
 python3 -B tests/test_studio_presets.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 python3 -B tests/test_studio_capabilities.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 python3 -B tests/test_studio_mappings.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
+python3 -B tests/test_studio_contributions.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 ```
 
 The capability check also runs Keelchart directly from the exported plan. Use `--planner /path/to/keelchart.dll` if you staged the CLI outside the default directory.

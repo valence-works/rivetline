@@ -97,6 +97,16 @@ internal sealed partial class Workspace
             PlanJson(PresetPath(item), item);
             presetCount++;
         });
+        var contributionCount = 0;
+        var contributions = (backup.Contributions ?? []).Concat((backup.Capabilities ?? []).SelectMany(c => c.Definitions ?? [])).ToArray();
+        foreach (var c in contributions)
+            if (c?.Mapping?.ReviewId is { } id && (!reviewMap.TryGetValue(id, out var mapped) || mapped != id))
+                throw new ArgumentException("A contribution package review is missing or conflicts with this workspace.");
+        MergeContributions(contributions, item =>
+        {
+            PlanJson(ContributionPath(item), item);
+            contributionCount++;
+        });
         var mappingCount = 0;
         MergeMappings((backup.HostMappings ?? [])
             .Concat((backup.Presets ?? []).Select(p => p.HostMapping).OfType<LocalHostMapping>())
@@ -135,7 +145,7 @@ internal sealed partial class Workspace
 
         PublishImport(staging, writes);
         var credentialsRequired = sourceMap.Values.Count(id => sources[id].Authenticated && !secrets.Exists(id));
-        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount);
+        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount, contributionCount);
 
         void PlanJson<T>(string destination, T value)
         {

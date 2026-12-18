@@ -1,13 +1,12 @@
 // Both the drawer and the standalone page inspect a fixed reference composition.
 // Only the contextual impact preview takes the editor's unsaved choices into account.
 const componentName = id => id === 'server' ? 'Server' : 'Elsa Studio';
-export const contributionName = id => ({
-  'example.scheduling/recurring-starts': 'Recurring workflow starts',
-  'example.scheduling/timer-activity': 'Timer activity'
-})[id] ?? id;
+import { contributionName as displayName } from './contributions.js';
+export { contributionName } from './contributions.js';
 
 export async function inspectComposition(ui, scope, { draft, review, params, snapshot, local, authored }) {
   const { node, p, button, definitions, view, api } = ui;
+  const contributionName = id => authored?.definitions?.find(c => c.id + '@' + c.version === id)?.title ?? displayName(id);
   const capability = scope === 'scheduling' || !!authored;
   const key = authored ? authored.id + '@' + authored.version : local?.key;
   const rootName = authored ? authored.title : local ? local.definition.name : capability ? 'Run on a schedule' : 'Elsa Core';
@@ -163,7 +162,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
           rule.settings.map(s => hint(s.name + ' = ' + s.value)),
           rule.assets.map(a => hint(a.destination)))),
         section('Required dependencies (' + required.length + ')', required.map(f => feature(server, f.id))),
-        section('Configuration and files', p('No new connection is required. Set the interval when authoring a workflow.'),
+        section('Configuration and files', p(authored ? 'Review the settings and files supplied by the mapped contributions.' : 'No new connection is required. Set the interval when authoring a workflow.'),
           definitions([...server.settings.map(s => [s.feature, s.name + ' = ' + s.value]),
             ...server.assets.map(a => [a.entry, a.destination])]))),
       definitions([['Capability', plan.intent.capabilities[0]], ['Mapping', mappingKey || plan.intent.mappings.id]]),
@@ -200,7 +199,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     if (direct.length) return direct.flatMap(r => {
       if (r.sourceKind === 'contribution') {
         return plan.reasons.filter(edge => edge.kind === 'contribution' && edge.id === r.source)
-          .map(edge => [edge.source === 'example.scheduling/run-on-schedule' ? 'Run on a schedule' : edge.source,
+          .map(edge => [edge.source === data.scheduling?.intent.capabilities[0] ? 'Run on a schedule' : edge.source,
             contributionName(r.source), ...path].join(' → '));
       }
       const retained = local && kind === 'package' && local.composition.package && id === 'Elsa.Activities.Scheduling';

@@ -1,0 +1,10 @@
+{
+  "example.scheduling/recurring-starts": {
+    "title": "Recurring workflow starts",
+    "description": "Start a workflow at recurring intervals."
+  },
+  "example.scheduling/timer-activity": {
+    "title": "Timer activity",
+    "description": "Use a Timer activity in a workflow."
+  }
+}

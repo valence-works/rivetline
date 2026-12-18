@@ -349,4 +349,9 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .mapping-feature small { display: block; }
 .capability-editor h3 { margin: 1rem 0 .25rem; }
 .capability-editor details { margin: .65rem 0; font-size: .88rem; }
-.capability-editor details input[type=search] { margin-top: .65rem; }
+.capability-editor input[type=search] { display: block; width: 100%; margin-top: .65rem; }
+.capability-editor .pilot-list .mapping-feature { align-items: flex-start; }
+.capability-editor .pilot-list .mapping-feature input { margin-top: .15rem; }
+@media (min-width: 921px) {
+  .capability-editor > aside { position: sticky; top: 1rem; }
+}

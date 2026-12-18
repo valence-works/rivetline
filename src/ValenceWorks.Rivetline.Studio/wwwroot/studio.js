@@ -1,3 +1,4 @@
+import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { coreEditor } from './composition.js';
@@ -7,7 +8,7 @@ import { catalogPage } from './catalog.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities',
+const sections = { recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -1364,6 +1365,7 @@ function backupsPage() {
       file.value = '';
       const counts = [
         [imported.presets, 'local preset'],
+        [imported.contributions, 'contribution', 'contributions'],
         [imported.hostMappings, 'host mapping', 'host mappings'],
         [imported.capabilities, 'local capability', 'local capabilities'],
         [imported.recipes, 'recipe'],
@@ -1390,7 +1392,7 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains local capabilities, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
@@ -1411,15 +1413,20 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
-    if (section === 'capabilities' && id === 'mappings') {
-      breadcrumbs('capabilities', 'Host mappings');
+    if (section === 'contributions') {
+      breadcrumbs('contributions', id === 'new' ? 'Create contribution' : null);
+      return await contributionsPage({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate, state },
+        id === 'new', locationUrl.searchParams);
+    }
+    if (section === 'mappings' || section === 'capabilities' && id === 'mappings') {
+      breadcrumbs('mappings');
       return await hostMappings({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate },
         locationUrl.searchParams);
     }
     if (section === 'capabilities' && id === 'new') {
       breadcrumbs('capabilities', 'Create capability');
       return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },
-        locationUrl.searchParams.get('from') === 'scheduling');
+        locationUrl.searchParams.get('from') === 'scheduling', locationUrl.searchParams.get('use'));
     }
     if (requested === 'inspect' && id === 'authored') {
       const authored = (await api('/capabilities')).find(c => capabilityKey(c) === locationUrl.searchParams.get('key'));

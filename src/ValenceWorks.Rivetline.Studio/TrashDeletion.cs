@@ -107,7 +107,8 @@ internal sealed partial class Workspace
 
         var survivors = recipes.Except(removedRecipes).ToArray();
         var retainedInputs = survivors.Concat(active.Select(build => build.Edition)).ToArray();
-        var survivingReviews = retainedInputs.Select(edition => edition.DependencyReviewId).OfType<Guid>().Distinct()
+        var survivingReviews = retainedInputs.Select(edition => edition.DependencyReviewId)
+            .Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
             .ToDictionary(id => id, GetDependencyReview);
         foreach (var review in removedRecipes.Where(recipe => recipe.DependencyReviewId.HasValue)
                      .GroupBy(recipe => recipe.DependencyReviewId!.Value).Where(group => !survivingReviews.ContainsKey(group.Key)))

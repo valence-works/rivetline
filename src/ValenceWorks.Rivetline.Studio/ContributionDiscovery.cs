@@ -1,0 +1,183 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+internal sealed record DiscoveredFeature(string Id, string ManifestId, string PackageId, string[] Requires,
+    string[] PublicBooleanSettings, string? DisplayName, string? Description);
+internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package);
+internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool Activity,
+    LocalContribution[] Contributions, string? Diagnostic);
+
+internal sealed partial class Workspace
+{
+    // Inspect bounded JSON records only. No assembly loading or feature activation.
+    private static PackageMetadata InspectArchive(PackageArchive package, string path)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        JsonNode? Metadata(string name)
+        {
+            var entries = archive.Entries.Where(e => e.FullName == name).ToArray();
+            if (entries.Length == 0) return null;
+            if (entries.Length != 1 || entries[0].Length > 2 * 1024 * 1024)
+                throw new ArgumentException($"Invalid or oversized {name} in {package.Id}.");
+            using var stream = entries[0].Open();
+            return JsonNode.Parse(stream) ?? throw new ArgumentException($"Empty {name} in {package.Id}.");
+        }
+        try
+        {
+            var manifest = Metadata("elsa-package.json");
+            var declarations = Metadata("acs-contributions.json")?.Deserialize<LocalContribution[]>(Json) ?? [];
+            foreach (var item in declarations)
+            {
+                CheckContribution(item);
+                if (item.Mapping is not null) throw new ArgumentException("Package declarations must omit host mappings.");
+            }
+            PackageMetadata Result(DiscoveredFeature[] features, string? diagnostic = null) =>
+                new(package, features, archive.GetEntry("lib/net10.0/" + package.Id + ".dll") is not null, declarations, diagnostic);
+            if (manifest is null) return Result([], "No Elsa feature manifest.");
+            if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported Elsa manifest version.");
+            if (!string.Equals((string?)manifest["package"]?["id"], package.Id, StringComparison.OrdinalIgnoreCase) ||
+                (string?)manifest["package"]?["version"] != package.Version)
+                return Result([], "The manifest and package identities differ.");
+            var features = new List<DiscoveredFeature>();
+            foreach (var f in manifest["features"]?.AsArray() ?? [])
+            {
+                var id = (string?)f?["extensions"]?["cshellsFeatureName"];
+                var native = (string?)f?["id"];
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
+                if (f!["compatibility"]?["runtimeKinds"] is JsonArray { Count: > 0 } kinds && !Names(kinds).Contains("elsa.server")) continue;
+                var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
+                    .Select(d => (string)d!["featureId"]!).ToArray();
+                var settings = (f["settings"]?.AsArray() ?? []).Where(s => (string?)s!["jsonType"] == "boolean" &&
+                    (bool?)s["secret"] != true && (bool?)s["extensions"]?["sensitive"] != true)
+                    .Select(s => (string)s!["name"]!).ToArray();
+                if (requires.Any(string.IsNullOrWhiteSpace) || settings.Any(string.IsNullOrWhiteSpace))
+                    throw new ArgumentException($"Incomplete feature metadata for {id}.");
+                features.Add(new(id, native, package.Id, requires, settings, (string?)f["displayName"], (string?)f["description"]));
+            }
+            return Result(features.ToArray(), features.Count == 0 ? "No compatible Server features." : null);
+        }
+        catch (Exception e) when (e is InvalidOperationException or JsonException or NullReferenceException or FormatException)
+        {
+            throw new ArgumentException($"Invalid feature metadata in {package.Id}.", e);
+        }
+    }
+
+    internal async Task<PackageMetadata> DiscoverPackageAsync(DiscoveryRequest request, CancellationToken token)
+    {
+        var source = GetSource(request.SourceId);
+        if (source.Archived || source.BuiltIn || !IsExactPackage(request.Package) ||
+            source.DeletedPackages?.Any(p => SamePackage(p, request.Package)) == true)
+            throw new ArgumentException("Choose an active package version.");
+        var rule = MatchingRule(SourceRules(), request.Package.Id);
+        if (rule is not null && rule.Pattern != "*" && rule.SourceId != source.Id)
+            throw new ArgumentException("Use the configured trusted source for this package.");
+        var path = await AcquirePackageAsync(source, request.Package, token);
+        var identity = ReadPackage(path);
+        if (!SamePackage(identity, request.Package)) throw new ArgumentException("Unexpected package identity.");
+        return InspectArchive(new(identity.Id, identity.Version, HashPackage(path)[7..]), path);
+    }
+
+    private PackageArchive[] CorePackages() => PilotDocument("preset")["targets"]!.AsArray()
+        .Single(t => (string?)t!["id"] == "server")!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+
+    internal object Discovery(Guid? reviewId)
+    {
+        var inventory = PilotDocument("inventory");
+        var server = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == "server")!;
+        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)server["host"])!;
+        var packages = new List<PackageMetadata>();
+        var baseline = CorePackages();
+        var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
+        foreach (var pkg in staged)
+            packages.Add(InspectArchive(pkg, Path.Combine(pilot, ServerFeed, new PackageSelection(pkg.Id, pkg.Version).FileName)));
+        string? graphSha256 = null;
+        if (reviewId is { } id)
+        {
+            var review = GetDependencyReview(id);
+            graphSha256 = GraphPin(review);
+            ExtendInventory(host, review, packages);
+        }
+        var descriptions = packages.SelectMany(p => p.Features).ToDictionary(f => f.ManifestId);
+        foreach (var f in host["features"]!.AsArray())
+            if (descriptions.TryGetValue((string)f!["manifestId"]!, out var metadata))
+            {
+                f["description"] = metadata.Description;
+                f["displayName"] = metadata.DisplayName;
+            }
+        return new { host = (string)host["id"]!, features = host["features"], reviewId, graphSha256,
+            packages = packages.Select(p => new { p.Package, p.Activity, p.Diagnostic, p.Contributions,
+                included = baseline.Contains(p.Package), staged = staged.Contains(p.Package) }) };
+    }
+
+    private static string GraphPin(DependencyReview review) => Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
+        review.Packages.Select(p => new PackageArchive(p.Id, p.Version, p.Sha512)).OrderBy(p => p.Id, StringComparer.Ordinal), Json));
+
+    private DependencyReview BoundReview(CoreBinding mapping)
+    {
+        var review = GetDependencyReview(mapping.ReviewId!.Value);
+        if (review.Request.Platform != "linux/arm64" || review.Request.TargetFramework != "net10.0" ||
+            GraphPin(review) != mapping.GraphSha256)
+            throw new ArgumentException("Review the package graph for this Core target again.");
+        return review;
+    }
+
+    private void ExtendInventory(JsonNode host, DependencyReview review, List<PackageMetadata>? discovered = null)
+    {
+        var available = host["available"]!.AsArray();
+        var features = host["features"]!.AsArray();
+        var known = CorePackages().Concat(available.Deserialize<PackageArchive[]>(Json)!)
+            .ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+        var ids = features.Select(f => (string)f!["id"]!).ToHashSet();
+        foreach (var p in review.Packages)
+        {
+            var package = new PackageArchive(p.Id, p.Version, p.Sha512);
+            if (known.TryGetValue(p.Id, out var existing))
+            {
+                if (existing != package) throw new ArgumentException($"The reviewed {p.Id} conflicts with the pinned Server package.");
+                continue;
+            }
+            var path = Path.Combine(ReviewDirectory(review.Id), "feed", p.FileName);
+            if (HashPackage(path) != "sha512:" + package.Sha512) throw new ArgumentException($"Changed archive for {package.Id}.");
+            var metadata = InspectArchive(package, path);
+            discovered?.Add(metadata);
+            available.Add(JsonSerializer.SerializeToNode(package, Json));
+            foreach (var f in metadata.Features)
+            {
+                if (!ids.Add(f.Id)) throw new ArgumentException($"Multiple packages declare Server feature {f.Id}.");
+                features.Add(JsonSerializer.SerializeToNode(new { f.Id, f.ManifestId, f.PackageId, f.Requires, f.PublicBooleanSettings }, Json));
+            }
+        }
+    }
+
+    private PackageArchive[] NativePackages(CoreBinding mapping, JsonNode host)
+    {
+        var available = host["available"]!.Deserialize<PackageArchive[]>(Json)!.ToDictionary(p => p.Id);
+        var selected = mapping.Packages.ToHashSet();
+        var staged = PilotDocument("inventory")["hosts"]!.AsArray().Single(h => (string?)h!["id"] == mapping.Host)!;
+        if (selected.Except(staged["available"]!.AsArray().Select(p => (string)p!["id"]!)).Any())
+            throw new ArgumentException("Choose external packages through a dependency review.");
+        if (mapping.ReviewId.HasValue)
+            foreach (var package in BoundReview(mapping).Packages)
+                if (available.ContainsKey(package.Id)) selected.Add(package.Id);
+        if (selected.Except(available.Keys).Any()) throw new ArgumentException("Select available add-on packages.");
+        return selected.Order(StringComparer.Ordinal).Select(id => available[id]).ToArray();
+    }
+
+    private string ArchivePath(PackageArchive package, IEnumerable<LocalContribution> items)
+    {
+        var file = new PackageSelection(package.Id, package.Version).FileName;
+        if (Path.GetFileName(file) != file) throw new ArgumentException("Invalid package identity.");
+        var staged = Path.Combine(pilot, ServerFeed, file);
+        if (File.Exists(staged)) return staged;
+        foreach (var m in items.Select(i => i.Mapping).OfType<CoreBinding>().Where(m => m.ReviewId.HasValue))
+        {
+            var review = BoundReview(m);
+            if (review.Packages.Any(p => p.Id == package.Id && p.Version == package.Version && p.Sha512 == package.Sha512))
+                return Path.Combine(ReviewDirectory(review.Id), "feed", file);
+        }
+        throw new ArgumentException($"Missing reviewed archive for {package.Id}.");
+    }
+}

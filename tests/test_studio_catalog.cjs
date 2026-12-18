@@ -29,6 +29,19 @@ async function verify(page, origin) {
   assert.equal(await page.locator('.pilot-choice input').first().isChecked(), false);
 
   await capabilities.click();
+  await page.getByRole('link', { name: 'Contributions', exact: true }).click();
+  await page.getByRole('link', { name: 'Create contribution', exact: true }).click();
+  await page.getByLabel('Contribution name').fill('Event triggers');
+  await page.getByLabel('Map to Elsa Core Server').check();
+  await page.getByLabel('Filter by feature or package').fill('StandaloneEventTriggerAuthoring');
+  await page.getByText('StandaloneEventTriggerAuthoring', { exact: true }).click();
+  await page.getByText('Keelchart validated the Server plan.', { exact: true }).waitFor();
+  assert.equal(await button('Save contribution').isEnabled(), true);
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await page.locator('article').filter({ hasText: 'example.scheduling/timer-activity' }).getByRole('link', { name: 'Make a copy' }).click();
+  await page.getByText('Keelchart validated the Server plan.', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel(/Elsa.Activities.Scheduling.dll/).isChecked(), true);
+  await capabilities.click();
   const query = page.getByRole('searchbox', { name: 'Search capabilities' });
   await page.getByRole('link', { name: 'Host mappings' }).click();
   await page.getByRole('link', { name: 'Recreate Scheduling' }).click();
@@ -48,9 +61,10 @@ async function verify(page, origin) {
   await builtIn.getByRole('link', { name: 'Recreate Scheduling' }).click();
   await page.getByText('Matches built-in Scheduling on both targets.').waitFor();
   const contributions = page.locator('.capability-editor input[type=checkbox]');
-  assert.equal(await contributions.count(), 2);
+  assert.equal(await page.locator('.capability-editor input[type=checkbox]:checked').count(), 2);
+  assert.equal(await contributions.count(), 2 + (await (await page.request.get(origin + '/api/contributions')).json()).length);
   await contributions.first().uncheck();
-  await page.getByText('Includes part of Scheduling.', { exact: false }).waitFor();
+  await page.getByText('Keelchart validated the Server plan.', { exact: false }).waitFor();
   await page.getByRole('link', { name: 'Cancel' }).click();
   await query.fill('WorkflowsRuntimeScheduleCalculation');
   await builtIn.getByRole('button', { name: 'Inspect' }).click();

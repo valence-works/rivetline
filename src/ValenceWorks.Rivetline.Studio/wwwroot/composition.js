@@ -132,7 +132,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     const prepared = override(draft.preparedStarts, [['Automatic', 'auto'], ['Enabled', 'true'], ['Disabled', 'false']],
       value => draft.preparedStarts = value);
     controls.replaceChildren(p('Overrides stay with this recipe when you change capabilities. Automatic follows the plan.', 'hint'),
-      label(data ? data.addOn.id + ' ' + data.addOn.version : 'Scheduling package', archive,
+      label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Scheduling package', archive,
         'Core packages are pinned. Including the archive alone does not enable its features.'),
       label('PreparedStandaloneStarts', prepared), search, list,
       button('Reset overrides', () => {
@@ -145,14 +145,15 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
 
   function installation(data) {
     const [server, studio] = data.plan.targets;
-    const added = server.packages.some(a => a.id === data.addOn.id);
+    const added = data.addOn && server.packages.some(a => a.id === data.addOn.id);
     return definitions([
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
       ['Server', server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
       ['Elsa Studio', studio.packages.length + ' packages · Unchanged'],
       ['Platform', server.platform],
-      ['Added to Core', added ? data.addOn.id + ' ' + data.addOn.version : 'No additional packages'],
-      ['Configuration', data.plan.contributions.length ? 'No new connection. Set the interval when authoring a workflow.' : 'No new connection required.']
+      ['Added to Core', server.packages.filter(pkg => data.plan.reasons.some(r => r.kind === 'package' && r.sourceKind === 'contribution' && r.id === pkg.id))
+        .map(pkg => pkg.id + ' ' + pkg.version).join(', ') || (added ? data.addOn.id + ' ' + data.addOn.version : 'No additional packages')],
+      ['Configuration', draft.scheduling ? 'Set the interval when authoring a workflow.' : 'No new connection required.']
     ]);
   }
 

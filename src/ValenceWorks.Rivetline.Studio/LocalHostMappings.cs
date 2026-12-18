@@ -35,10 +35,10 @@ internal sealed partial class Workspace
         CheckIdentity(item.Id, item.Version);
         if (Label(item.Name, "mapping") != item.Name || item.PilotSha256 is not { Length: 64 } ||
             !item.PilotSha256.All(char.IsAsciiHexDigitLower) || string.IsNullOrWhiteSpace(item.Host) ||
-            item.Rules is not { Length: 2 } || item.Rules.Any(r => r is null ||
+            item.Rules is not { Length: > 0 } || item.Rules.Any(r => r is null ||
                 string.IsNullOrWhiteSpace(r.Contribution) || string.IsNullOrWhiteSpace(r.PackageId) ||
                 r.Features is not { Length: > 0 and <= 128 } || r.Features.Any(string.IsNullOrWhiteSpace) ||
-                r.Features.Distinct().Count() != r.Features.Length) || item.Rules[0].Contribution == item.Rules[1].Contribution)
+                r.Features.Distinct().Count() != r.Features.Length) || item.Rules.DistinctBy(r => r.Contribution).Count() != item.Rules.Length)
             throw new ArgumentException("Choose a package and distinct Server features for each Scheduling contribution.");
     }
 
@@ -55,15 +55,15 @@ internal sealed partial class Workspace
     }
 
     // Derive the activity pin from the package itself. Authors never supply paths or hashes.
-    private JsonNode ActivityAsset(PackageArchive package)
+    private JsonNode ActivityAsset(PackageArchive package, string? archivePath = null)
     {
         var file = new PackageSelection(package.Id, package.Version).FileName;
-        var path = Path.Combine(pilot, ServerFeed, file);
+        var path = archivePath ?? Path.Combine(pilot, ServerFeed, file);
         if (Path.GetFileName(file) != file || !File.Exists(path) || HashPackage(path) != "sha512:" + package.Sha512)
-            throw new ArgumentException("Restore the pinned Scheduling package before mapping its activity.");
+            throw new ArgumentException("Restore the pinned package before mapping its activity.");
         using var archive = ZipFile.OpenRead(path);
         var assembly = package.Id + ".dll";
-        var entry = archive.GetEntry("lib/net10.0/" + assembly) ?? throw new ArgumentException("Missing Scheduling DLL.");
+        var entry = archive.GetEntry("lib/net10.0/" + assembly) ?? throw new ArgumentException("The package has no matching activity assembly.");
         using var stream = entry.Open();
         return new JsonObject
         {
@@ -79,6 +79,8 @@ internal sealed partial class Workspace
             throw new ArgumentException("This mapping requires a different host or Core pilot revision.");
         var available = host["features"]!.AsArray().Select(f => (string)f!["id"]!).ToHashSet();
         var rules = new JsonArray();
+        if (item.Rules.Length != mappings["rules"]!.AsArray().Count)
+            throw new ArgumentException("Supply one rule for each reference contribution.");
         foreach (var reference in mappings["rules"]!.AsArray())
         {
             var contribution = (string)reference!["contribution"]!;
@@ -102,7 +104,7 @@ internal sealed partial class Workspace
             var features = required.Concat(rule.Features.Except(required).Order(StringComparer.Ordinal));
             var settings = new JsonArray();
             if (rule.PreparedStarts)
-                settings.Add(new { feature = PreparedStartsOwner, name = "PreparedStandaloneStarts", value = true });
+                settings = reference["settings"]!.DeepClone().AsArray();
             var assets = new JsonArray();
             if (rule.IncludeActivity) assets.Add(ActivityAsset(package.Deserialize<PackageArchive>(Json)!));
             rules.Add(new JsonObject
