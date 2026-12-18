@@ -1,3 +1,5 @@
+import { coreEditor } from './composition.js';
+
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
@@ -235,13 +237,19 @@ element('task-form').addEventListener('submit', async event => {
   }
 });
 
-async function navigate(hash) {
-  if (location.hash === hash) await route();
-  else location.hash = hash;
+async function navigate(hash, message, error = false) {
+  if (location.hash === hash) {
+    await route();
+    if (message) notice(message, error);
+  } else {
+    if (message) window.addEventListener('hashchange', () => notice(message, error), { once: true });
+    location.hash = hash;
+  }
 }
 
 async function startBuild(recipe) {
-  const job = await api('/editions/' + recipe.id + '/builds', {});
+  const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
+  const job = await api('/editions/' + recipe.id + '/builds' + query, {});
   await navigate(directions('builds', job.id));
 }
 
@@ -269,7 +277,7 @@ function recipesPage() {
   const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
   const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
-    const base = baseById(recipe.baseId);
+    const base = recipe.composition ? { name: 'Elsa Core' + (recipe.composition.scheduling ? ' + Scheduling' : '') } : baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
@@ -785,10 +793,29 @@ async function recipePage(id, query, token) {
         link('Open Trash', directions('trash'), 'button')]));
     return;
   }
+  if (!recipe && !state.settings.corePilot && !query.size) {
+    const hello = !state.settings.sampleSource.archived && !baseById(zero).archived;
+    view.replaceChildren(heading('Create a recipe', 'Choose an application preset to get started.'),
+      panel('Application presets', node('div', { class: 'stack' },
+        hello ? node('div', {}, node('h3', {}, 'Hello'), p('A sample HTTP endpoint on the CShells host.', 'hint'),
+          primaryLink('Use Hello', '#/recipes/new?preset=hello')) : null,
+        node('details', {}, node('summary', {}, 'Elsa Core · Setup required'),
+          p('Run tools/stage-keelchart.py with the ACS checkout and ARM64 evidence directory. See docs/studio.md.', 'hint')))),
+      node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
+        link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1')));
+    return;
+  }
+  if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
+      !query.has('advanced') && query.get('preset') !== 'hello')) {
+    return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+      duplicate, archiveTask, startBuild, formatTime, status, notice }, recipe, () => pageChange === token);
+  }
+  const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
-  if (recipe?.sourceId === zero) sources.unshift(sourceById(zero));
+  if (recipe?.sourceId === zero || (!recipe && !state.settings.sampleSource.archived &&
+      (samplePreset || !sources.length))) sources.unshift(sourceById(zero));
   if (!bases.length || !sources.length) {
     view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
       [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
@@ -935,11 +962,13 @@ async function recipePage(id, query, token) {
     panel('Choose what to build', node('div', { class: 'fields' },
       label('Recipe name', name), label('Target platform', platform),
       label('Pinned base image', base), label('Package source', source))),
+    node('details', { class: 'panel pilot-advanced', open: query.has('advanced') || query.has('source') || query.has('base') },
+    node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and startup')),
     panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
       node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
       button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
     startup.panel,
-    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
+    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField))),
     error,
     node('div', { class: 'actions action-foot' }, submit, save)
   );
@@ -987,12 +1016,12 @@ async function recipePage(id, query, token) {
       link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
   ];
   view.replaceChildren(
-    heading(recipe?.name ?? 'Create a recipe',
+    heading(recipe?.name ?? (samplePreset ? 'Hello preset' : 'Manual recipe'),
       'Choose the host, decide what to ship, and configure what starts.',
       recipe ? [
         button('Create variant', () => duplicate(recipe)),
         button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))
-      ] : []),
+      ] : [link('Change preset', '#/recipes/new', 'button')]),
     node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
   );
   showPackages(true);
@@ -1039,7 +1068,7 @@ function basesPage(id) {
   const base = id ? baseById(id) : null;
   if (id && !base) throw new Error('This base image could not be found.');
   if (base) {
-    const users = state.recipes.filter(recipe => recipe.baseId === id);
+    const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
     view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
       [
         base.archived ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
@@ -1217,10 +1246,12 @@ function buildPage(id, token) {
   if (!build) throw new Error('This build could not be found.');
   breadcrumbs('builds', build.edition.name);
   const phase = phases[build.phase];
-  const image = build.receipt?.targets[0];
+  const targets = build.receipt?.targets ?? [];
+  const image = targets[0];
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
-    link('OCI archive', '/api/builds/' + id + '/downloads/oci', 'button')
+    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : (target.name === 'server' ? 'Server OCI' : 'Elsa Studio OCI'),
+      '/api/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
   actions.push(button(build.archived ? 'Restore build' : 'Delete build',
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
@@ -1232,10 +1263,13 @@ function buildPage(id, token) {
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
-    image ? panel('Verified OCI image',
-      definitions([['Archive', image.archive], ['Platform', image.platform], ['Manifest digest', node('code', {}, image.imageManifestDigest)],
-        ['Baked packages', image.packages.map(item => item.id + ' ' + item.version).join(', ')]]),
-      build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions action-foot' },
+    ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
+      (target.name === 'server' ? 'Server image' : 'Elsa Studio image'),
+      definitions([['Archive', target.archive], ['Platform', target.platform],
+        ['Manifest digest', node('code', {}, target.imageManifestDigest)],
+        ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
+          node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
+    image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
         link('Download lock', '/api/builds/' + id + '/downloads/lock', 'button'),
         link('Download receipt', '/api/builds/' + id + '/downloads/receipt', 'button'))) : null,
     build.edition.startup ? panel('Startup packages',

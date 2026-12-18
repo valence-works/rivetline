@@ -8,11 +8,11 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
     Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null,
-    Guid? DependencyReviewId = null, StartupInput? Startup = null);
+    Guid? DependencyReviewId = null, StartupInput? Startup = null, Composition? Composition = null);
 internal sealed record EditionName(string Name);
 internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
-    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null);
+    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null, Composition? Composition = null);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
@@ -36,6 +36,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal object Settings => new
     {
+        corePilot = PilotReady,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
@@ -57,6 +58,8 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         var original = GetEdition(id);
         if (original.Archived)
             throw new ArgumentException("Restore this recipe before creating a variant.");
+        if (original.Composition is { } intent)
+            return Create(new EditionInput(name, original.Platform, false, Composition: intent with { Approval = null }));
         return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
             original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId,
             original.Startup is { } startup ? new StartupInput(true, startup.Feeds.Select(feed =>
@@ -86,16 +89,37 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal StudioBuild Build(Guid id) => Read<StudioBuild>(BuildPath(id));
 
-    internal StudioBuild QueueBuild(Guid edition)
+    internal async Task<StudioBuild> QueueBuildAsync(Guid edition, string? approval, CancellationToken token)
     {
-        lock (edits)
+        var recipe = GetEdition(edition);
+        if (recipe.Archived)
+            throw new ArgumentException("Restore this recipe before starting a build.");
+        var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
+        try
         {
-            var recipe = GetEdition(edition);
-            if (recipe.Archived)
-                throw new ArgumentException("Restore this recipe before starting a build.");
-            var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
-            Save(build);
-            return build;
+            if (recipe.Composition is null && approval is not null)
+                throw new ArgumentException("This recipe does not use a composition review.");
+            if (recipe.Composition is { } intent)
+            {
+                if (approval is null || intent.Approval != approval)
+                    throw new ArgumentException("Review and approve this composition before building.");
+                var actual = await ReviewCompositionAsync(intent, token, Input(build.Id));
+                if (actual.Digest != approval)
+                    throw new ArgumentException("The composition changed. Review it again before building.");
+            }
+            lock (edits)
+            {
+                token.ThrowIfCancellationRequested();
+                if (JsonSerializer.Serialize(recipe, Json) != JsonSerializer.Serialize(GetEdition(edition), Json))
+                    throw new ArgumentException("The recipe changed. Reopen it before starting a build.");
+                Save(build);
+                return build;
+            }
+        }
+        catch
+        {
+            DistributionFiles.TryCleanup(() => Directory.Delete(BuildDirectory(build.Id), true));
+            throw;
         }
     }
 
@@ -214,6 +238,8 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     {
         var edition = build.Edition;
         var input = Input(build.Id);
+        if (edition.Composition is not null)
+            return Path.Combine(input, "recipe.json");
         var context = Directory.CreateDirectory(Path.Combine(input, "context")).FullName;
         var feed = Directory.CreateDirectory(Path.Combine(input, "feed")).FullName;
         File.Copy(Path.Combine(sample, "Dockerfile"), Path.Combine(context, "Dockerfile"));
@@ -295,12 +321,18 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         if (build.Archived || build.Status != BuildStatus.Verified || build.Receipt is null)
             return null;
         var output = Output(id);
-        var archive = Path.GetFileName(build.Receipt.Targets.Single().Archive);
+        var targets = build.Receipt.Targets;
+        var target = targets.Count == 1 && kind == "oci" ? targets[0] :
+            targets.FirstOrDefault(t => kind == "oci-" + t.Name);
+        if (target is not null)
+        {
+            var archive = Path.GetFileName(target.Archive);
+            return new(Path.Combine(output, archive), "application/x-tar", archive);
+        }
         return kind switch
         {
             "receipt" => new(Path.Combine(output, "build-receipt.json"), "application/json", "build-receipt.json"),
             "lock" => new(Path.Combine(output, "distribution.lock.json"), "application/json", "distribution.lock.json"),
-            "oci" => new(Path.Combine(output, archive), "application/x-tar", archive),
             "bundle" => new(Export(id), "application/zip", $"{TargetName(build.Edition.Name)}-replay.zip"),
             _ => null
         };
@@ -323,6 +355,19 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                 throw new ArgumentException("Restore this recipe before editing it.");
             if (Editions().Any(edition => edition.Id != id && edition.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A recipe with that name already exists.");
+            if (!creating && (current?.Composition is null) != (input.Composition is null))
+                throw new ArgumentException("Create a new recipe to change between Core and manual authoring.");
+            if (input.Composition is { } intent)
+            {
+                ValidateComposition(intent);
+                if (input.Platform != "linux/arm64" || input.HelloEnabled || input.BaseId is not null ||
+                    input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
+                    input.Startup is not null || input.DependencyReviewId is not null)
+                    throw new ArgumentException("Use only Core composition inputs for this preset.");
+                var composed = new Edition(id, name, input.Platform, false, Composition: intent);
+                Write(EditionPath(id), composed);
+                return composed;
+            }
             var image = GetBase(input.BaseId ?? current?.BaseId ?? Guid.Empty);
             var source = GetSource(input.SourceId ?? current?.SourceId ?? Guid.Empty);
             if (!image.Platforms.Contains(input.Platform) || image.Archived && current?.BaseId != image.Id)
@@ -390,7 +435,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                 foreach (var file in Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories))
                 {
                     var relative = Path.GetRelativePath(input, file);
-                    zip.CreateEntryFromFile(file, relative, relative.StartsWith("base/", StringComparison.Ordinal)
+                    zip.CreateEntryFromFile(file, relative, relative.StartsWith("base/", StringComparison.Ordinal) || relative.StartsWith("bases/", StringComparison.Ordinal)
                         ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
                 }
                 zip.CreateEntryFromFile(Path.Combine(Output(id), "distribution.lock.json"), "distribution.lock.json");

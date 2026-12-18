@@ -105,6 +105,8 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
+        workspace.ReviewCompositionAsync(intent, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());
     api.MapPost("/editions", (EditionInput input, Workspace workspace) => workspace.Create(input));
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
@@ -113,7 +115,8 @@ if (workerMode)
     api.MapPost("/editions/trash", (TrashBatchInput input, Workspace workspace) =>
         Workspace.MoveToTrash(input, id => workspace.ArchiveEdition(id, true)));
     api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
-    api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
+    api.MapPost("/editions/{id:guid}/builds", async (Guid id, string? approval, BuildQueue queue, CancellationToken token) =>
+        Results.Accepted(value: await queue.EnqueueAsync(id, approval, token)));
     api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
     api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
@@ -179,7 +182,7 @@ else
         try
         {
             var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
-                request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
+                request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;

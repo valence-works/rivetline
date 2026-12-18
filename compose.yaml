@@ -21,6 +21,7 @@ services:
       - "${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
       - "${RIVETLINE_WORKSPACE:-./.artifacts/studio-workspace}:/workspace"
       - "${RIVETLINE_LOCAL_FEEDS:-./.artifacts/local-feeds}:/feeds:ro"
+      - "${RIVETLINE_KEELCHART:-./.artifacts/keelchart}:/keelchart:ro"
       - feed-credentials:/credentials
 
 volumes:

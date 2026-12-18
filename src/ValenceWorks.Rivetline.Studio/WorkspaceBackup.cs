@@ -197,8 +197,8 @@ internal sealed partial class Workspace
         foreach (var source in sources.Values)
             ValidateBackupSource(source);
 
-        if ((backup.StockImage != BaseImage && backup.Recipes.Any(recipe => recipe.BaseId == Guid.Empty)) ||
-            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.Any(recipe => recipe.SourceId == Guid.Empty)))
+        if ((backup.StockImage != BaseImage && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.BaseId == Guid.Empty)) ||
+            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.SourceId == Guid.Empty)))
             throw new ArgumentException("The backup uses a different built-in base or sample package. Import it with the matching Studio version.");
         bases.Add(Guid.Empty, StockBase);
         sources.Add(Guid.Empty, SampleSource);
@@ -233,6 +233,15 @@ internal sealed partial class Workspace
 
         foreach (var recipe in backup.Recipes)
         {
+            if (recipe.Composition is { } intent)
+            {
+                ValidateComposition(intent);
+                if (recipe.Platform != "linux/arm64" || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
+                    recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
+                    recipe.ShellsJson is not null || recipe.Startup is not null)
+                    throw new ArgumentException("Invalid Core recipe in backup.");
+                continue;
+            }
             if (!bases.TryGetValue(recipe.BaseId, out var image) || !image.Platforms.Contains(recipe.Platform) ||
                 !sources.TryGetValue(recipe.SourceId, out var source))
                 throw new ArgumentException($"Recipe '{recipe.Name}' refers to an unavailable base image, platform, or package source.");

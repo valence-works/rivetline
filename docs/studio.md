@@ -21,10 +21,41 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Elsa Core pilot
+
+The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../tools/stage-keelchart.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.
+
+From the Rivetline checkout, set `ACS` and `EVIDENCE` to those two directories and run
+
+```bash
+python3 tools/stage-keelchart.py "$ACS" "$EVIDENCE"
+docker compose up --build --force-recreate -d
+```
+
+The script publishes the pinned Keelchart CLI, checks both reference recipes and locks, then stages the Core inputs and the single extra Scheduling archive in `.artifacts/keelchart`. Only the worker mounts this directory, read-only at `/keelchart`. Treat its contents as trusted executable code. To stage another copy, pass `--output` with a fresh directory outside the Docker build context and set `RIVETLINE_KEELCHART` to that directory before recreating the worker.
+
+1. In **Recipes**, select **Create recipe**. **Elsa Core** is selected. Name the recipe and check **Run on a schedule**. Recurring workflow starts and the Timer activity share one additional Server package. Elsa Studio stays unchanged. Set the interval when authoring the workflow. No additional connection is needed.
+2. Select **Review build** to inspect what changes. Expand **Advanced** for package versions, hashes, features, dependencies, settings and the plan. **Edit recipe** returns to the choices. **Save draft** keeps incomplete work.
+3. Choose **Approve and build**. A verified build offers **Server OCI**, **Elsa Studio OCI**, a lock, a receipt and a CI bundle. The [ordinary locked replay](#replay-a-studio-build-in-ci) uses the bundled bases and archives without installing Keelchart.
+
+In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
+
+### Review and verify the pilot
+
+Studio sends the choices to `POST /api/composition-reviews`. The worker runs Keelchart, applies the result to a copy of the Core inputs and returns a digest covering the choices, plan, target contexts, recipe and planner revision. Before queuing a build, Studio repeats the review against the staged inputs and checks that the saved recipe and approval still match. The existing builder receives a paired Rivetline recipe. Manual recipes retain their usual NuGet resolution and approval flow.
+
+The CI bundle includes the composition inputs, plan and review under `composition/`. Keep the bundle private with the source packages. Workspace backups preserve the choices. To review or build an imported Core recipe, stage the pilot on the destination worker.
+
+To compare both builds with the headless controls, use an isolated Studio workspace. This opt-in test creates recipes and builds, compares both target contexts and the exact lock bytes, and verifies the downloads. Omit `--build` for the authoring and validation checks alone.
+
+```bash
+python3 -B tests/test_studio_keelchart.py http://127.0.0.1:5187 "$EVIDENCE" --build
+```
+
 ## Start with the Hello sample
 
 1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
-2. Select **Open recipe**, then **Create variant**. Name the variant **Hello Base**, clear **Enable the Hello endpoint in the default shell**, and select **Save and build**.
+2. Select **Open recipe**, then **Create variant**. Name the variant **Hello Base**, open **Advanced**, clear **Enable the Hello endpoint in the default shell**, and select **Save and build**.
 3. Both images contain the same baked NuGet archive. Hello enables the feature in CShells and serves `/demo/hello`. Hello Base runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
 4. On the verified **Hello Base** build, choose **Download CI bundle**. Individual downloads are available for the OCI archive, lock, and receipt.
 
@@ -32,7 +63,7 @@ Editions and build results persist in `.artifacts/studio-workspace` by default. 
 
 1. In **Base images**, register a CShells-compatible registry image with an `@sha256:` digest and declare its supported Linux platforms. Rivetline verifies the digest and platform during the build. Register a separate entry for a new digest.
 2. In **Package sources**, connect a NuGet feed or mounted folder, or upload the `.nupkg` archives you want recipes to use.
-3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs, select one version per package, and use the Hello preset or supply your host's CShells settings as JSON.
+3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs. Under **Advanced**, select one version per package and use the Hello preset or supply your host's CShells settings as JSON.
 4. Choose **Review dependencies** for a NuGet restore or **Create and build** for an inventory you already assembled. Find previous builds from the recipe or the **Builds** view.
 
 Use the checkboxes in **Recipes**, **Base images**, **Package sources**, or **Builds** and choose **Move to Trash** to delete several items at once. The header checkbox selects matching rows. Changing the search keeps your selections, and the confirmation lists every selected item. You can also choose **Delete** from an item's details.

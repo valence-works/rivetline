@@ -13,9 +13,9 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
         return base.StartAsync(cancellationToken);
     }
 
-    internal StudioBuild Enqueue(Guid edition)
+    internal async Task<StudioBuild> EnqueueAsync(Guid edition, string? approval, CancellationToken token)
     {
-        var build = workspace.QueueBuild(edition);
+        var build = await workspace.QueueBuildAsync(edition, approval, token);
         jobs.Writer.TryWrite(build);
         return build;
     }
