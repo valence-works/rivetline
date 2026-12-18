@@ -30,6 +30,26 @@ To enable image publication from `main`, set `RIVETLINE_REGISTRY_PREFIX` to a re
 
 ## Azure Pipelines
 
+### Bootstrap the tool feed
+
+For an Azure-only pilot, create a private, project-scoped feed under **Artifacts → Create Feed**. The pinned tool is uploaded directly, so upstream sources are optional. Use **Connect to feed → dotnet** to copy the NuGet v3 index URL. Give the person uploading the package **Feed Publisher (Contributor)** access and the pipeline identity **Feed Reader** access. [Azure Artifacts feeds](https://learn.microsoft.com/en-us/azure/devops/artifacts/concepts/feeds?view=azure-devops) · [Feed permissions](https://learn.microsoft.com/en-us/azure/devops/artifacts/feeds/feed-permissions?view=azure-devops)
+
+Upload the exact `ValenceWorks.Rivetline.Cli` package pinned in `.config/dotnet-tools.json` from the approved release or build artifact. The CLI package contains the SDK assembly it runs. The separate SDK NuGet package is for consumers who reference the SDK in their own code.
+
+```bash
+# Install only if the Azure Artifacts Credential Provider is missing.
+dotnet tool install --global Microsoft.Artifacts.CredentialProvider.NuGet.Tool --source https://api.nuget.org/v3/index.json
+
+dotnet nuget push /path/to/ValenceWorks.Rivetline.Cli.0.1.0-preview.1.nupkg \
+  --source "$RIVETLINE_TOOL_FEED" --api-key AzureArtifacts --interactive
+```
+
+Set `RIVETLINE_TOOL_FEED` to the index URL from **Connect to feed**. The literal `AzureArtifacts` is the required API-key placeholder. The Credential Provider authenticates the upload as the signed-in user. [Credential Provider setup](https://learn.microsoft.com/en-us/azure/devops/artifacts/nuget/dotnet-setup?view=azure-devops) · [Publish with the .NET CLI](https://learn.microsoft.com/en-us/azure/devops/artifacts/nuget/dotnet-exe?view=azure-devops)
+
+### Run the build
+
+Leave `registryServiceConnection` at `disabled` for the first run. Verify the pipeline can restore the tool, run the locked recipe, and publish its evidence before configuring a registry connection.
+
 1. In the customer Azure DevOps project, create a pipeline for the customer repo and select **Existing Azure Pipelines YAML file**, then `/azure-pipelines.yml`.
 2. Set `RIVETLINE_TOOL_FEED` as a pipeline variable. If the feed is in Azure Artifacts, set the `nugetAuthenticate` parameter's default to `true` for push runs and grant the pipeline's build identity read access to the feed. For another authenticated NuGet provider, map a pipeline secret to `NuGetPackageSourceCredentials_rivetline` in the build step. Use a runner with network access to the feed and base-image registry. [Azure Pipelines for .NET](https://learn.microsoft.com/en-us/azure/devops/pipelines/ecosystems/dotnet-core?view=azure-devops)
 3. Run the build and inspect the `rivetline-distribution` artifact. It should contain every target archive and its receipt. [Azure Pipeline artifacts](https://learn.microsoft.com/en-us/azure/devops/pipelines/artifacts/pipeline-artifacts?view=azure-devops)
