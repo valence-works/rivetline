@@ -49,9 +49,8 @@ internal sealed partial class Workspace
         }
     }
 
-    // Only the catalog membership changes. Rebind the verified mapping to the derived
-    // catalog without accepting native rules, package paths or executable code from authors.
-    private void BindCapabilities(LocalCapability[] items, string docs, JsonNode request)
+    // Resolve the catalog and mapping independently, then pin their final bytes together.
+    private void BindDeclarations(Composition intent, JsonNode host, string docs, JsonNode request)
     {
         var catalogFile = Path.Combine(docs, "catalog.json");
         var mappingFile = Path.Combine(docs, "mappings.json");
@@ -59,7 +58,7 @@ internal sealed partial class Workspace
         var mappings = JsonNode.Parse(File.ReadAllBytes(mappingFile))!;
         var available = catalog["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
         var pin = PilotPin();
-        foreach (var item in items.OrderBy(c => c.Key, StringComparer.Ordinal))
+        foreach (var item in (intent.Capabilities ?? []).OrderBy(c => c.Key, StringComparer.Ordinal))
         {
             if (item.PilotSha256 != pin || item.Contributions.Any(id => !available.Contains(id)))
                 throw new ArgumentException($"Capability {item.Key} needs a different contribution or pilot revision.");
@@ -67,14 +66,18 @@ internal sealed partial class Workspace
             request["capabilities"]!.AsArray().Add(item.Key);
         }
 
-        var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(catalog, Json));
-        catalog["id"] = "local.core";
-        mappings["catalogId"] = "local.core";
-        catalog["revision"] = revision;
-        mappings["catalogRevision"] = revision;
-        mappings["id"] = "local.core/mappings";
-        mappings["revision"] = revision;
-        Pin("catalog", catalogFile, catalog);
+        if (intent.Capabilities is { Length: > 0 })
+        {
+            var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(catalog, Json));
+            catalog["id"] = "local.core";
+            mappings["catalogId"] = "local.core";
+            catalog["revision"] = revision;
+            mappings["catalogRevision"] = revision;
+            mappings["id"] = "local.core/mappings";
+            mappings["revision"] = revision;
+            Pin("catalog", catalogFile, catalog);
+        }
+        if (intent.HostMapping is { } mapping) BindMapping(mapping, host, mappings);
         Pin("mappings", mappingFile, mappings);
 
         void Pin(string kind, string file, JsonNode document)
@@ -83,7 +86,7 @@ internal sealed partial class Workspace
             Write(file, document);
             request[kind] = new JsonObject
             {
-                ["id"] = (string)document["id"]!, ["revision"] = revision,
+                ["id"] = (string)document["id"]!, ["revision"] = (string)document["revision"]!,
                 ["sha256"] = Fingerprint(File.ReadAllBytes(file))
             };
         }

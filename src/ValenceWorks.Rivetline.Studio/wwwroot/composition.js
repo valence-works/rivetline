@@ -3,10 +3,11 @@ import { savePreset } from './presets.js';
 import { capabilityKey, provides } from './capabilities.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function coreEditor(ui, recipe, current, { addScheduling, local, deriving, capabilities, add }) {
+export function coreEditor(ui, recipe, current, { addScheduling, local, deriving, capabilities, add, mappings, mapping }) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
     duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
   const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: 'elsa-core', scheduling: false });
+  if (mapping) draft.hostMapping = mapping;
   const baseName = local ? local.definition.name + ' · ' + local.definition.version : 'Elsa Core';
   if (add && !draft.capabilities?.some(c => capabilityKey(c) === add)) {
     const item = capabilities.find(c => capabilityKey(c) === add);
@@ -28,6 +29,16 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
   const advanced = node('details', { class: 'panel pilot-advanced' },
     node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and settings')));
   const controls = node('div', { class: 'stack' });
+  if (mappings.length) {
+    const select = node('select', {}, node('option', { value: '' }, 'Built-in Scheduling'),
+      mappings.map(m => node('option', { value: m.id + '@' + m.version }, m.name + ' · ' + m.id + '@' + m.version)));
+    select.value = draft.hostMapping ? draft.hostMapping.id + '@' + draft.hostMapping.version : '';
+    select.onchange = () => {
+      draft.hostMapping = mappings.find(m => m.id + '@' + m.version === select.value);
+      refresh();
+    };
+    advanced.append(label('Host mapping', select, 'Applies to built-in and local Scheduling contributions.'));
+  }
   advanced.append(controls);
   if (!recipe && !deriving) advanced.append(link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1'));
   const save = button('Save draft', () => persist(false));
@@ -136,6 +147,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     const [server, studio] = data.plan.targets;
     const added = server.packages.some(a => a.id === data.addOn.id);
     return definitions([
+      ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
       ['Server', server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
       ['Elsa Studio', studio.packages.length + ' packages · Unchanged'],
       ['Platform', server.platform],

@@ -40,7 +40,7 @@ export async function catalogPage(ui, section, title) {
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
     : 'Explore what you can add to an application.', !state.settings.corePilot ? [] : presets
-      ? [button('Import preset', () => importPreset(ui))] : [primaryLink('Create capability', '#/capabilities/new')]), page);
+      ? [button('Import preset', () => importPreset(ui))] : [link('Host mappings', '#/capabilities/mappings', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!state.settings.corePilot) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'Set up the Core pilot'),
       p('To browse Elsa Core and Scheduling, stage the Keelchart inputs on the worker. See the Elsa Core pilot in docs/studio.md.'),

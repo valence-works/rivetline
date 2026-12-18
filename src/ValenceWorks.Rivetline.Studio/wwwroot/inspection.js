@@ -11,7 +11,12 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   const capability = scope === 'scheduling' || !!authored;
   const key = authored ? authored.id + '@' + authored.version : local?.key;
   const rootName = authored ? authored.title : local ? local.definition.name : capability ? 'Run on a schedule' : 'Elsa Core';
-  const base = '#/inspect/' + scope + (key ? '?key=' + encodeURIComponent(key) : '');
+  const mappingKey = capability && (draft?.hostMapping
+    ? draft.hostMapping.id + '@' + draft.hostMapping.version : params?.get('mapping'));
+  const query = new URLSearchParams();
+  if (key) query.set('key', key);
+  if (mappingKey) query.set('mapping', mappingKey);
+  const base = '#/inspect/' + scope + (query.size ? '?' + query : '');
   const content = node('div', { class: 'inspect-content' }, p('Loading definitions…', 'hint'));
   const back = button('← Back', goBack, 'text-action');
   back.hidden = true;
@@ -52,7 +57,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   const title = text => node(drawer ? 'h2' : 'h1', { class: 'inspect-title', tabindex: -1 }, text);
   const hint = text => p(text, 'hint');
   function item(target, kind, id, note) {
-    const href = base + (key ? '&' : '?') + new URLSearchParams({ target: target.id, kind, id });
+    const href = base + (query.size ? '&' : '?') + new URLSearchParams({ target: target.id, kind, id });
     const children = [node('span', {}, id, note ? node('small', {}, note) : null),
       node('span', { 'aria-hidden': 'true' }, '›')];
     if (!drawer) return node('a', { href, class: 'inspect-item' }, children);
@@ -81,6 +86,13 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
       data = { local: result.plan, preset: bundle };
     } else data = snapshot ?? await api('/composition-inspection');
     if (!shell.isConnected) return;
+    if (mappingKey) {
+      const hostMapping = draft?.hostMapping ?? (await api('/host-mappings')).find(m => m.id + '@' + m.version === mappingKey);
+      if (!hostMapping) throw new Error('This host mapping is unavailable.');
+      const result = await api('/composition-reviews', { preset: 'elsa-core', scheduling: !authored,
+        capabilities: authored ? [authored] : undefined, hostMapping });
+      data = { ...data, [scope]: result.plan, mappings: result.mappings };
+    }
     plan = data[scope];
     if (capability) rules = JSON.parse(data.mappings).rules.filter(rule => plan.contributions.includes(rule.contribution));
     if (params?.has('id')) {
@@ -99,6 +111,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
       content.replaceChildren(title(rootName), hint(local.key), p(local.definition.description || 'Local application preset'),
         definitions([['Inheritance', ['Elsa Core', ...data.preset.presets.map(p => p.id + '@' + p.version)].join(' → ')],
           ['Built-in Scheduling', local.composition.scheduling ? 'Enabled' : 'Disabled'],
+          ...(local.composition.hostMapping ? [['Host mapping', local.composition.hostMapping.id + '@' + local.composition.hostMapping.version]] : []),
           ...(local.composition.capabilities ?? []).map(c => [c.title, c.id + '@' + c.version])]),
         source('Effective choices', local.composition));
     } else content.replaceChildren(title(rootName), p('Workflow authoring, execution and JavaScript for Server and Elsa Studio.'),
@@ -153,7 +166,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
         section('Configuration and files', p('No new connection is required. Set the interval when authoring a workflow.'),
           definitions([...server.settings.map(s => [s.feature, s.name + ' = ' + s.value]),
             ...server.assets.map(a => [a.entry, a.destination])]))),
-      definitions([['Capability', plan.intent.capabilities[0]], ['Mapping', plan.intent.mappings.id]]),
+      definitions([['Capability', plan.intent.capabilities[0]], ['Mapping', mappingKey || plan.intent.mappings.id]]),
       source('View capability declaration', authored
         ? JSON.parse(data.catalog).capabilities.find(c => c.id === key) : data.catalog), source('View host mapping', data.mappings));
     if (draft) previewImpact(impact);
@@ -165,7 +178,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     box.replaceChildren(node('h3', {}, (selected ? 'If you remove ' : 'If you add ') + (authored ? rootName : 'Scheduling')), hint('Checking your recipe…'));
     const message = box.lastChild;
     try {
-      const custom = authored || draft.capabilities?.length || Object.keys(draft.features).length || draft.package != null || draft.preparedStarts != null;
+      const custom = mappingKey || authored || draft.capabilities?.length || Object.keys(draft.features).length || draft.package != null || draft.preparedStarts != null;
       const lookup = async scheduling => {
         if (!custom) return (scheduling ? data.scheduling : data.core).targets[0];
         if (scheduling === selected && review) return review.plan.targets[0];

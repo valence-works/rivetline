@@ -105,6 +105,11 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings());
+    api.MapPost("/host-mappings/preview", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+        workspace.PreviewMappingAsync(input, token));
+    api.MapPost("/host-mappings", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+        workspace.PreviewMappingAsync(input, token, save: true));
     api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities());
     api.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
         workspace.PreviewCapabilityAsync(input, token));

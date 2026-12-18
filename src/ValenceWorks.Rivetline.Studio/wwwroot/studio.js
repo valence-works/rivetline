@@ -1,3 +1,4 @@
+import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { coreEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
@@ -821,14 +822,18 @@ async function recipePage(id, query, token, deriving = false) {
         [link('Application presets', '#/presets', 'button')]));
       return;
     }
-    const capabilities = await api('/capabilities');
+    const [capabilities, mappings] = await Promise.all([api('/capabilities'), api('/host-mappings')]);
     if (pageChange !== token) return;
+    const mapped = query.get('mapping');
+    const mapping = mappings.find(m => m.id + '@' + m.version === mapped);
+    if (mapped && !mapping)
+      return view.replaceChildren(heading('Mapping unavailable', 'Open Host mappings to choose a local version.'));
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task }, recipe, () => pageChange === token,
-      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add });
+      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add, mappings, mapping });
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1359,6 +1364,7 @@ function backupsPage() {
       file.value = '';
       const counts = [
         [imported.presets, 'local preset'],
+        [imported.hostMappings, 'host mapping', 'host mappings'],
         [imported.capabilities, 'local capability', 'local capabilities'],
         [imported.recipes, 'recipe'],
         [imported.sources, 'package source'],
@@ -1384,7 +1390,7 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains local capabilities, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
@@ -1405,6 +1411,11 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
+    if (section === 'capabilities' && id === 'mappings') {
+      breadcrumbs('capabilities', 'Host mappings');
+      return await hostMappings({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate },
+        locationUrl.searchParams);
+    }
     if (section === 'capabilities' && id === 'new') {
       breadcrumbs('capabilities', 'Create capability');
       return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },

@@ -12,13 +12,16 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record Composition(string Preset, bool Scheduling, Dictionary<string, bool>? Features = null,
     bool? Package = null, bool? PreparedStarts = null, string? Approval = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null);
 internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
     string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
-    PackageArchive AddOn);
+    PackageArchive AddOn, string? Mappings);
 
 internal sealed partial class Workspace
 {
+    private const string ServerFeed = "archives/server/app/profile-packages";
+    private const string PreparedStartsOwner = "WorkflowsRuntimeKernelOptionalHttpHosting";
     private readonly string pilot = Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart");
     private bool PilotReady => File.Exists(Path.Combine(pilot, "cli", "keelchart.dll")) &&
         File.Exists(Path.Combine(pilot, "revision"));
@@ -33,6 +36,7 @@ internal sealed partial class Workspace
 
     private static void ValidateComposition(Composition intent)
     {
+        if (intent.HostMapping is { } mapping) CheckMapping(mapping);
         foreach (var item in intent.Capabilities ?? []) CheckCapability(item);
         if (intent.Capabilities is { } selected && selected.Select(c => c.Id).Distinct().Count() != selected.Length)
             throw new ArgumentException("Select only one version of each local capability.");
@@ -99,7 +103,8 @@ internal sealed partial class Workspace
             var before = stock["closure"]!.AsArray().Select(f => (string)f!["id"]!).ToArray();
             return new(review, plan, contexts, available, enabled.Except(original).ToArray(),
                 server["closure"]!.AsArray().Select(f => (string)f!["id"]!).Except(before).Except(enabled).ToArray(),
-                original.Except(enabled).ToArray(), addon);
+                original.Except(enabled).ToArray(), addon,
+                intent.HostMapping is null ? null : File.ReadAllText(Path.Combine(docs, "mappings.json")));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         {
@@ -126,7 +131,9 @@ internal sealed partial class Workspace
             var core = await InvokePlannerAsync(folder.FullName, "core.json", token);
             var scheduling = await InvokePlannerAsync(folder.FullName, "scheduling.json", token);
             Task<string> Source(string name) => File.ReadAllTextAsync(Path.Combine(folder.FullName, name + ".json"), token);
-            return new { core, scheduling, preset = await Source("preset"),
+            var host = JsonNode.Parse(await Source("inventory"))!["hosts"]!.AsArray()
+                .Single(h => (string?)h!["id"] == (string?)core["targets"]![0]!["host"])!;
+            return new { core, scheduling, features = host["features"], packages = host["available"], preset = await Source("preset"),
                 catalog = await Source("catalog"), mappings = await Source("mappings") };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -154,13 +161,13 @@ internal sealed partial class Workspace
             throw new ArgumentException($"Scheduling requires {addon.Id}. Reset its package override or remove the selected capabilities.");
 
         var request = Document(intent.Scheduling ? "scheduling" : "core");
-        if (intent.Capabilities is { Length: > 0 } selectedCapabilities)
-            BindCapabilities(selectedCapabilities, docs, request);
+        if (intent.Capabilities is { Length: > 0 } || intent.HostMapping is not null)
+            BindDeclarations(intent, host, docs, request);
         foreach (var (feature, selected) in edits.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             request[selected ? "enable" : "remove"]!.AsArray().Add(new { target = "server", feature });
         if (intent.PreparedStarts is { } prepared)
             request["settings"]!.AsArray().Add(new { target = "server", setting = new {
-                feature = "WorkflowsRuntimeKernelOptionalHttpHosting", name = "PreparedStandaloneStarts", value = prepared } });
+                feature = PreparedStartsOwner, name = "PreparedStandaloneStarts", value = prepared } });
 
         // Keelchart pilot-1 accepts exact packages on presets. Preserve the stock pin and
         // materialize a derived preset for an independently retained Advanced package.
@@ -194,7 +201,7 @@ internal sealed partial class Workspace
     {
         var key = (string)target["id"]!;
         var profile = key == "server" ? "app" : "profile";
-        var feed = key == "server" ? "archives/server/app/profile-packages" : "archives/studio/profile/packages";
+        var feed = key == "server" ? ServerFeed : "archives/studio/profile/packages";
         if (spec.Name != key || spec.Platform != "linux/arm64" || spec.Platform != (string?)target["platform"] ||
             spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || spec.BaseLayout != "bases/" + key ||
             spec.PackageFeed != feed || spec.PackageInventory != $"{key}/{profile}/nuplane.lock.json")

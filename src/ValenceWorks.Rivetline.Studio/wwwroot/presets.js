@@ -16,10 +16,12 @@ export function savePreset(ui, draft, base, deriving) {
   name.oninput = () => {
     if (!custom) id.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   };
-  const advanced = draft.package != null || draft.preparedStarts != null || Object.keys(draft.features).length ||
+  const advanced = (draft.hostMapping?.id !== base?.composition.hostMapping?.id ||
+    draft.hostMapping?.version !== base?.composition.hostMapping?.version) || draft.package != null || draft.preparedStarts != null || Object.keys(draft.features).length ||
     base?.composition.package != null || base?.composition.preparedStarts != null || Object.keys(base?.composition.features ?? {}).length;
   task(deriving ? 'Save derived preset' : 'Save as preset', [
     p('Based on ' + presetName(base) + (draft.scheduling ? ' · Includes built-in Scheduling' : '')),
+    draft.hostMapping ? p('Host mapping · ' + draft.hostMapping.id + '@' + draft.hostMapping.version, 'hint') : null,
     draft.capabilities?.length ? p('Local capabilities · ' + draft.capabilities.map(c => c.title + ' ' + c.version).join(', '), 'hint') : null,
     label('Preset name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)),
     label('Description (optional)', description),
@@ -38,7 +40,7 @@ export function savePreset(ui, draft, base, deriving) {
 export function importPreset(ui) {
   const { node, label, p, api, task, navigate } = ui;
   const file = node('input', { type: 'file', required: true, accept: '.json,application/json' });
-  const preview = p('Choose a preset JSON file. Base versions and referenced local capabilities will be imported with it.', 'hint');
+  const preview = p('Choose a preset JSON file. Base versions and referenced local capabilities and host mappings will be imported with it.', 'hint');
   async function read() {
     const selected = file.files[0];
     if (!selected || selected.size > 2 * 1024 * 1024) throw new Error('Choose a preset file up to 2 MiB.');
@@ -74,6 +76,7 @@ export function localCard(ui, entry) {
     p('Based on ' + parent + (composition.scheduling ? ' · Includes built-in Scheduling' : '') +
       (composition.package != null || composition.preparedStarts != null || Object.keys(composition.features).length
         ? ' · Advanced settings' : ''), 'hint'),
+    composition.hostMapping ? p('Host mapping · ' + composition.hostMapping.id + '@' + composition.hostMapping.version, 'hint') : null,
     composition.capabilities?.length ? p(composition.capabilities.map(c => c.title + ' ' + c.version).join(' · '), 'hint') : null,
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?preset=' + encoded(key)),
       inspect, link('Derive preset', deriveLink(key), 'button'), link('Export', '/api/presets/' + encoded(key) + '/export', 'button')));

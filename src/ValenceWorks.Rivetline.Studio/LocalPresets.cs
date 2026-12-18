@@ -9,7 +9,9 @@ internal sealed record SavePreset(string Id, string Version, string Name, string
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record LocalPreset(string Id, string Version, string Name, string? Description, string PilotSha256,
     string? Parent, bool? Scheduling, string? Package, string? PreparedStarts, SortedDictionary<string, bool?> Features,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ResetHostMapping = false)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
@@ -45,6 +47,8 @@ internal sealed partial class Workspace
     {
         if (preset is null) throw new ArgumentException("Missing preset definition.");
         CheckIdentity(preset.Id, preset.Version);
+        if (preset.ResetHostMapping && preset.HostMapping is not null)
+            throw new ArgumentException("Choose either the built-in mapping or a local mapping.");
         if (Label(preset.Name, "preset") != preset.Name || preset.Description?.Length > 300 ||
             preset.PilotSha256 is not { Length: 64 } || !preset.PilotSha256.All(char.IsAsciiHexDigitLower) ||
             preset.Features is null || preset.Features.Count > 128 ||
@@ -87,7 +91,8 @@ internal sealed partial class Workspace
             foreach (var (feature, enabled) in layer.Features)
                 if (enabled is bool value) intent.Features![feature] = value;
                 else intent.Features!.Remove(feature);
-            intent = intent with { Capabilities = layer.Capabilities ?? intent.Capabilities, Scheduling = layer.Scheduling ?? intent.Scheduling,
+            intent = intent with { HostMapping = layer.ResetHostMapping ? null : layer.HostMapping ?? intent.HostMapping,
+                Capabilities = layer.Capabilities ?? intent.Capabilities, Scheduling = layer.Scheduling ?? intent.Scheduling,
                 Package = Apply(layer.Package, intent.Package), PreparedStarts = Apply(layer.PreparedStarts, intent.PreparedStarts) };
             ValidateComposition(intent);
         }
@@ -111,6 +116,8 @@ internal sealed partial class Workspace
 
     private void CheckReference(Composition intent)
     {
+        if (intent.HostMapping is { } mapping)
+            MergeMappings([mapping], m => throw new ArgumentException($"Missing local mapping {m.Key}."));
         if (intent.Capabilities is { Length: > 0 } selected)
             MergeCapabilities(selected, c => throw new ArgumentException($"Missing local capability {c.Key}."));
         if (intent.LocalPreset is { } key && ExportPreset(key).Presets[^1].PilotSha256 != PilotPin())
@@ -132,7 +139,9 @@ internal sealed partial class Workspace
         var item = new LocalPreset(request.Id, request.Version, Label(request.Name, "preset"), request.Description?.Trim(),
             PilotPin(), parent, previous.Scheduling == current.Scheduling ? null : current.Scheduling,
             Change(previous.Package, current.Package), Change(previous.PreparedStarts, current.PreparedStarts), changes,
-            SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? []);
+            SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? [],
+            SameBackupRecord(previous.HostMapping, current.HostMapping) ? null : current.HostMapping,
+            previous.HostMapping is not null && current.HostMapping is null);
         CheckDefinition(item);
         await ReviewCompositionAsync(current with { Approval = null }, token);
         lock (edits)
@@ -193,6 +202,7 @@ internal sealed partial class Workspace
                     writes.Add(new(path, Path.GetRelativePath(root, destination)));
                 }
                 var catalog = MergePresets(bundle.Presets, item => Stage(PresetPath(item), item));
+                MergeMappings(bundle.Presets.Select(p => p.HostMapping).OfType<LocalHostMapping>(), m => Stage(MappingPath(m), m));
                 MergeCapabilities(bundle.Presets.SelectMany(p => p.Capabilities ?? []), c => Stage(CapabilityPath(c), c));
                 PublishImport(staging, writes);
                 return ResolvePreset(parent!, catalog);

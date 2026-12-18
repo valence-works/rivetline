@@ -97,6 +97,14 @@ internal sealed partial class Workspace
             PlanJson(PresetPath(item), item);
             presetCount++;
         });
+        var mappingCount = 0;
+        MergeMappings((backup.HostMappings ?? [])
+            .Concat((backup.Presets ?? []).Select(p => p.HostMapping).OfType<LocalHostMapping>())
+            .Concat(backup.Recipes.Select(r => r.Composition?.HostMapping).OfType<LocalHostMapping>()), item =>
+        {
+            PlanJson(MappingPath(item), item);
+            mappingCount++;
+        });
         var capabilityCount = 0;
         MergeCapabilities((backup.Capabilities ?? [])
             .Concat((backup.Presets ?? []).SelectMany(p => p.Capabilities ?? []))
@@ -127,7 +135,7 @@ internal sealed partial class Workspace
 
         PublishImport(staging, writes);
         var credentialsRequired = sourceMap.Values.Count(id => sources[id].Authenticated && !secrets.Exists(id));
-        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount);
+        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount);
 
         void PlanJson<T>(string destination, T value)
         {

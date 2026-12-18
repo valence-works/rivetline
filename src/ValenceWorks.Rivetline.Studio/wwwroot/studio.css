@@ -343,3 +343,10 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 }
 .capability-editor .notice { margin-bottom: 0; }
 .capability-editor .stack { grid-template-columns: minmax(0, 1fr); }
+
+.mapping-feature { display: flex; align-items: center; gap: .75rem; cursor: pointer; padding: .55rem 0; }
+.mapping-feature input { width: 1.05rem; height: 1.05rem; flex-shrink: 0; }
+.mapping-feature small { display: block; }
+.capability-editor h3 { margin: 1rem 0 .25rem; }
+.capability-editor details { margin: .65rem 0; font-size: .88rem; }
+.capability-editor details input[type=search] { margin-top: .65rem; }

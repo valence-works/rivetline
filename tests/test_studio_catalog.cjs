@@ -30,6 +30,19 @@ async function verify(page, origin) {
 
   await capabilities.click();
   const query = page.getByRole('searchbox', { name: 'Search capabilities' });
+  await page.getByRole('link', { name: 'Host mappings' }).click();
+  await page.getByRole('link', { name: 'Recreate Scheduling' }).click();
+  const matches = page.getByText('Matches built-in Scheduling on both targets.');
+  await matches.waitFor();
+  const prepared = page.getByLabel(/Enable PreparedStandaloneStarts/);
+  await prepared.uncheck();
+  await page.getByText(/Enable prepared starts for recurring starts/).waitFor();
+  assert.equal(await button('Save mapping').isDisabled(), true);
+  await prepared.check();
+  await matches.waitFor();
+  await page.getByText('Generated host mapping').click();
+  await page.locator('pre').filter({ hasText: 'local/scheduling-core' }).waitFor();
+  await capabilities.click();
   await query.fill('WorkflowsRuntimeScheduleCalculation');
   const builtIn = page.locator('.catalog-entry').filter({ has: page.locator('a[href="#/inspect/scheduling"]') });
   await builtIn.getByRole('link', { name: 'Recreate Scheduling' }).click();

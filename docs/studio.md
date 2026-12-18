@@ -59,6 +59,15 @@ The pilot composes the two existing contributions using the worker's pinned Elsa
 
 **Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
 
+### Recreate the Scheduling host mapping
+
+1. Open **Capabilities → Host mappings**. Choose **Recreate Scheduling** to start with the built-in choices or **Create mapping** for a blank form. Set a name, identifier and exact version.
+2. Select the pinned Scheduling package for both contributions. For recurring starts, select the three required features and enable `PreparedStandaloneStarts`. For Timer, select `KernelActivitiesScheduling` and include the Timer assembly. **Other Server features** lists additional features by name and owning package.
+3. Review the generated mapping and dependencies. Keelchart plans both targets. Studio compares the rules as well as both targets with built-in Scheduling, so a misplaced feature cannot pass just because the combined plan looks right.
+4. **Save mapping** creates an immutable workspace version. Choose **Create recipe** beside it or select it under **Advanced → Host mapping** in a Core recipe. Inspect the capability to see the selected rules. Presets can inherit or override the selection. Preset exports and workspace backups include the mapping.
+
+This pilot supports the two Scheduling contributions on Elsa Core Server. The staged inventory supplies the package and feature identities. Studio verifies the package and reads the activity hash from its assembly. Only the supported setting and activity destination are available. The built-in mapping remains the default.
+
 ### Save and reuse a local preset
 
 1. Open a new or existing Elsa Core recipe, choose capabilities and select **Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
@@ -70,7 +79,7 @@ Versions are immutable. Derive a new one to revise a preset. Existing recipes ke
 
 ### Inspect Core and Scheduling
 
-Select **Inspect** beside **Elsa Core** or **Run on a schedule** while editing or reviewing a recipe. You can inspect Scheduling before selecting it. The drawer previews the effect of adding or removing it with your current overrides. The implementation details describe the original preset and its Scheduling mapping.
+Select **Inspect** beside **Elsa Core** or **Run on a schedule** while editing or reviewing a recipe. You can inspect Scheduling before selecting it. The drawer previews the effect of adding or removing it with your current overrides. The implementation details describe the original preset and the selected Scheduling mapping.
 
 Expand **Features** or **Packages** under Server or Elsa Studio to search the inventory. Select an item to see why it is included. Follow **Requires** or **What depends on this?** to explore the declared feature relationships in either direction. A package lists the active features it supplies. This pilot inventory has no NuGet dependency graph.
 
@@ -95,6 +104,7 @@ To check persistence, inheritance, conflicts and cross-workspace import, use two
 ```bash
 python3 -B tests/test_studio_presets.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 python3 -B tests/test_studio_capabilities.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
+python3 -B tests/test_studio_mappings.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 ```
 
 The capability check also runs Keelchart directly from the exported plan. Use `--planner /path/to/keelchart.dll` if you staged the CLI outside the default directory.
