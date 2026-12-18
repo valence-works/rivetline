@@ -368,11 +368,27 @@ async function showTrashDeletion(control, all, rows = []) {
     task(all ? 'Empty Trash' : 'Permanently delete selected items?', [
       p(all ? 'This checks every item in Trash, including items hidden by search.' : 'Review the selected items and what will be removed.'),
       ready.length ? p('Items listed for deletion cannot be restored from Trash.', 'hint') : p('There are no items ready for permanent deletion.', 'hint'),
+      blocked.length ? p(blocked.length + (blocked.length === 1 ? ' item will stay in Trash.' : ' items will stay in Trash.'), 'hint') : null,
       node('div', { class: 'purge-preview stack', tabindex: 0, 'aria-label': 'Permanent deletion preview' },
         ready.length ? node('section', {}, node('h3', {}, 'Will be deleted (' + ready.length + ')'), itemList(ready)) : null,
         blocked.length ? node('section', {}, node('h3', {}, 'Will stay in Trash (' + blocked.length + ')'), itemList(blocked)) : null)
     ], 'Delete ' + ready.length + (ready.length === 1 ? ' item' : ' items') + ' permanently', async () => {
-      const result = await api('/trash/delete', { ...request, fingerprint: preview.fingerprint });
+      const dialog = element('task-dialog');
+      const cancel = element('close-dialog');
+      const submit = element('dialog-submit');
+      const label = submit.textContent;
+      const preventCancel = event => event.preventDefault();
+      cancel.disabled = true;
+      submit.textContent = 'Deleting…';
+      dialog.addEventListener('cancel', preventCancel);
+      let result;
+      try {
+        result = await api('/trash/delete', { ...request, fingerprint: preview.fingerprint });
+      } finally {
+        dialog.removeEventListener('cancel', preventCancel);
+        cancel.disabled = false;
+        submit.textContent = label;
+      }
       for (const item of result.deleted) saved.selected.delete(trashItemKey(item));
       if (listState !== saved) return;
       await route();
