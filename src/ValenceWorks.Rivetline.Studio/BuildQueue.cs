@@ -15,11 +15,7 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
 
     internal StudioBuild Enqueue(Guid edition)
     {
-        var recipe = workspace.GetEdition(edition);
-        if (recipe.Archived)
-            throw new ArgumentException("Restore this recipe before starting a build.");
-        var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
-        workspace.Save(build);
+        var build = workspace.QueueBuild(edition);
         jobs.Writer.TryWrite(build);
         return build;
     }

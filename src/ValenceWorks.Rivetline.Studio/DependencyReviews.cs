@@ -26,10 +26,12 @@ internal sealed partial class Workspace
         if (normalized.Any(rule => !ValidPattern(rule.Pattern)) ||
             normalized.Select(rule => rule.Pattern).Distinct(StringComparer.OrdinalIgnoreCase).Count() != normalized.Length)
             throw new ArgumentException("Assign each package ID or prefix to one source. Use patterns like Contoso.Contracts, Contoso.*, or *.");
-        if (normalized.Any(rule => GetSource(rule.SourceId).Archived))
-            throw new ArgumentException("Choose active package sources for dependency resolution.");
         lock (edits)
+        {
+            if (normalized.Any(rule => GetSource(rule.SourceId).Archived))
+                throw new ArgumentException("Choose active package sources for dependency resolution.");
             Write(SourceRulesPath, normalized);
+        }
         return normalized;
     }
 

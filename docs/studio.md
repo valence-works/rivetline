@@ -43,6 +43,8 @@ Existing recipes retain the inputs they already reference, including approved pa
 
 In **Trash**, select any combination of items and choose **Restore selected**. The header checkbox selects matching rows and changing the search keeps your selections. Use **Restore** on a row to bring back just that item. If the source of a deleted package version is also in Trash, select both to make the version available for new recipes.
 
+In the local Studio, select items in **Trash** and choose **Delete permanently**, or choose **Empty Trash** to review every item, including items hidden by search. The confirmation lists the items and their stored contents, along with anything that will stay in Trash and why. Items in use by remaining recipes, queued or running builds, or dependency rules stay available to those references. Permanent deletion applies to the local workspace. Copies you've already exported and packages in remote or mounted feeds are managed separately.
+
 ## Connect a package source
 
 | What you have | Select in Package sources | How to connect |

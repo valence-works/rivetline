@@ -121,6 +121,19 @@ if (workerMode)
         Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));
     api.MapPost("/trash/restore", (RestoreTrashInput input, Workspace workspace, CancellationToken token) =>
         workspace.RestoreTrashAsync(input, token));
+    api.MapPost("/trash/delete-preview", (PlanTrashDeletion input, Workspace workspace) => workspace.PreviewTrashDeletion(input));
+    api.MapPost("/trash/delete", (ConfirmTrashDeletion input, Workspace workspace) =>
+    {
+        try
+        {
+            return Results.Ok(workspace.DeleteTrash(input));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return Results.Json(new { error = "Studio could not access the workspace storage. Review Trash before trying again." },
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    });
     api.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid id, string kind, Workspace workspace) =>
         workspace.Download(id, kind) is { } download
             ? Results.File(download.Path, download.ContentType, download.Name, enableRangeProcessing: true)
@@ -165,7 +178,8 @@ else
 
         try
         {
-            var clientName = workspaceBackup ? "workspace-backup" : request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
+            var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
+                request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;
