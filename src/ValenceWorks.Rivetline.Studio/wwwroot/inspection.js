@@ -6,7 +6,7 @@ const contributionName = id => ({
   'example.scheduling/timer-activity': 'Timer activity'
 })[id] ?? id;
 
-export async function inspectComposition(ui, scope, { draft, review, params }) {
+export async function inspectComposition(ui, scope, { draft, review, params, snapshot }) {
   const { node, p, button, definitions, view, api } = ui;
   const capability = scope === 'scheduling';
   const rootName = capability ? 'Run on a schedule' : 'Elsa Core';
@@ -70,7 +70,7 @@ export async function inspectComposition(ui, scope, { draft, review, params }) {
 
   let data, plan, rules;
   try {
-    data = await api('/composition-inspection');
+    data = snapshot ?? await api('/composition-inspection');
     if (!shell.isConnected) return;
     plan = data[scope];
     rules = JSON.parse(data.mappings).rules;

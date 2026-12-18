@@ -40,6 +40,14 @@ The script publishes the pinned Keelchart CLI, checks both reference recipes and
 
 In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
 
+### Browse the local catalog
+
+Open **Catalog → Application presets** to explore Elsa Core or **Catalog → Capabilities** to explore Scheduling. Search by name, identifier, package or feature. Select an entry's name for its full page or **Inspect** for the drawer. The related entry links let you check compatibility without leaving your search.
+
+**Create recipe** starts with Core. Starting from the capability page also selects **Run on a schedule**. If you have an active Core recipe without Scheduling, **Add to existing recipe** opens a preview with its existing overrides. Review any conflicts in **Advanced**. Nothing is saved until you choose **Save draft** or **Approve and build**.
+
+The pilot lists the worker's pinned local definitions. Hello remains available from **Recipes**. Without the pilot, both catalog pages offer setup guidance and a link back to the editor.
+
 ### Inspect Core and Scheduling
 
 Select **Inspect** beside **Elsa Core** or **Run on a schedule** while editing or reviewing a recipe. You can inspect Scheduling before selecting it. The drawer previews the effect of adding or removing it with your current overrides. The implementation details describe the original preset and its Scheduling mapping.
@@ -59,6 +67,8 @@ To compare both builds with the headless controls, use an isolated Studio worksp
 ```bash
 python3 -B tests/test_studio_keelchart.py http://127.0.0.1:5187 "$EVIDENCE" --build
 ```
+
+For a read-only browser check, run `node tests/test_studio_catalog.cjs http://127.0.0.1:5187` with Playwright and Chromium available. Set `CHROME_PATH` to use an existing Chrome executable. To exercise the existing-recipe picker, include a saved Core recipe without Scheduling in the test workspace.
 
 ## Start with the Hello sample
 

@@ -1,10 +1,14 @@
 import { inspectComposition } from './inspection.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function coreEditor(ui, recipe, current) {
+export function coreEditor(ui, recipe, current, addScheduling = false) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
-    duplicate, archiveTask, startBuild, formatTime, status } = ui;
+    duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
   const draft = structuredClone(recipe?.composition ?? { preset: 'elsa-core', scheduling: false });
+  if (addScheduling && state.settings.corePilot && !draft.scheduling) {
+    draft.scheduling = true;
+    if (recipe) notice('Scheduling is selected for review. Your saved recipe is unchanged.');
+  }
   draft.features ??= {};
   const previous = draft.approval;
   delete draft.approval;

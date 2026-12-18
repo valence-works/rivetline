@@ -1,10 +1,12 @@
 import { coreEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
+import { catalogPage } from './catalog.js';
 
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { recipes: 'Recipes', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
+const sections = { recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities',
+  bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
   PackageResolution: 'Verifying baked packages',
@@ -92,7 +94,7 @@ function breadcrumbs(section, detail) {
   const list = detail ? [main, node('span', { 'aria-hidden': 'true' }, '/'), node('span', { 'aria-current': 'page' }, detail)]
     : [node('span', { 'aria-current': 'page' }, sections[section])];
   element('breadcrumbs').replaceChildren(...list);
-  for (const item of element('navigation').children) {
+  for (const item of element('navigation').querySelectorAll('a')) {
     if (item.dataset.section === section) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
@@ -809,7 +811,8 @@ async function recipePage(id, query, token) {
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
-      duplicate, archiveTask, startBuild, formatTime, status, notice }, recipe, () => pageChange === token);
+      duplicate, archiveTask, startBuild, formatTime, status, notice }, recipe, () => pageChange === token,
+      query.get('add') === 'scheduling');
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1385,7 +1388,7 @@ async function route() {
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
     if (requested === 'inspect' && (id === 'core' || id === 'scheduling')) {
-      breadcrumbs('recipes', id === 'core' ? 'Elsa Core' : 'Run on a schedule');
+      breadcrumbs(id === 'core' ? 'presets' : 'capabilities', id === 'core' ? 'Elsa Core' : 'Run on a schedule');
       return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
     }
     const detail = id === 'new' ? 'Create recipe' : id && (
@@ -1394,6 +1397,9 @@ async function route() {
         : section === 'sources' ? sourceById(id)?.name : null
     );
     breadcrumbs(section, detail);
+    if (section === 'presets' || section === 'capabilities')
+      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state },
+        section, sections[section]);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);

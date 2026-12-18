@@ -300,3 +300,36 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
   .inspect-bar:has(.text-action:not([hidden])) > span { display: none; }
   .inspect-bar .text-action { margin-right: auto; }
 }
+
+.sidebar { overflow-y: auto; }
+#navigation .nav-label:not(:first-child) { margin-top: 1.15rem; }
+.nav-icon { flex-shrink: 0; }
+.preset-icon { box-shadow: -3px 3px 0 -1px #182531, -3px 3px currentColor; }
+.capability-icon { border: 0; background: linear-gradient(currentColor, currentColor) 0 0 / 42% 42% no-repeat,
+  linear-gradient(currentColor, currentColor) 100% 0 / 42% 42% no-repeat,
+  linear-gradient(currentColor, currentColor) 0 100% / 42% 42% no-repeat,
+  linear-gradient(currentColor, currentColor) 100% 100% / 42% 42% no-repeat; }
+.catalog { max-width: 48rem; }
+.catalog > input { width: min(100%, 25rem); margin-bottom: 1rem; }
+.catalog-entry { display: grid; gap: 1.05rem; overflow-wrap: anywhere; }
+.catalog-entry > p { font-size: .92rem; }
+.catalog-identity { display: flex; align-items: center; gap: .85rem; }
+.catalog-identity .status { margin-left: auto; }
+.catalog-name { text-decoration: none; }
+.catalog-name:hover { text-decoration: underline; }
+.catalog-clock { position: relative; width: 1.22rem; height: 1.22rem; border: 2px solid currentColor; border-radius: 50%; }
+.catalog-clock::after { content: ''; position: absolute; left: 44%; top: 16%; width: 24%; height: 30%;
+  border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; }
+.catalog-facts { grid-template-columns: repeat(3, 1fr); gap: 1rem; border-block: 1px solid var(--line); padding-block: .9rem; }
+.catalog-facts dd { margin-top: .2rem; font-size: .85rem; }
+.catalog-related { padding: 0; min-height: 0; border: 0; color: var(--accent-text); text-decoration: underline;
+  text-underline-offset: .18em; text-decoration-color: var(--control-line); text-align: left; }
+@media (max-width: 920px) {
+  .catalog-facts { grid-template-columns: 1fr; gap: .55rem; }
+  .catalog-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .7rem; }
+  #navigation a { padding-inline: .35rem; gap: .45rem; }
+}
+@media (max-width: 480px) {
+  .catalog-identity { flex-wrap: wrap; gap: .65rem; }
+  .catalog-identity .status { margin-left: 0; }
+}
