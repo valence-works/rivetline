@@ -1,0 +1,60 @@
+name: Build Rivetline distribution
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  distribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+
+      - name: Build locked OCI archives
+        shell: bash
+        env:
+          RIVETLINE_TOOL_FEED: ${{ vars.RIVETLINE_TOOL_FEED }}
+        run: bash ci/build.sh "$RUNNER_TEMP/rivetline-distribution"
+
+      - name: Save OCI archives and build evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rivetline-distribution
+          path: ${{ runner.temp }}/rivetline-distribution
+          if-no-files-found: error
+
+      - name: Publish verified OCI archives
+        if: github.ref == 'refs/heads/main' && vars.RIVETLINE_REGISTRY_PREFIX != ''
+        shell: bash
+        env:
+          REGISTRY_PREFIX: ${{ vars.RIVETLINE_REGISTRY_PREFIX }}
+          REGISTRY_USERNAME: ${{ secrets.RIVETLINE_REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.RIVETLINE_REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${REGISTRY_USERNAME:?Set RIVETLINE_REGISTRY_USERNAME}"
+          : "${REGISTRY_PASSWORD:?Set RIVETLINE_REGISTRY_PASSWORD}"
+          export REGISTRY_DOCKER_CONFIG
+          REGISTRY_DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/rivetline-registry.XXXXXX")
+          trap 'rm -rf "$REGISTRY_DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_PASSWORD" | docker --config "$REGISTRY_DOCKER_CONFIG" login \
+            --username "$REGISTRY_USERNAME" --password-stdin "${REGISTRY_PREFIX%%/*}"
+          bash ci/publish.sh "$RUNNER_TEMP/rivetline-distribution" "$REGISTRY_PREFIX" \
+            "sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | tee "$RUNNER_TEMP/published-images.txt"
+
+      - name: Save the published digests
+        if: github.ref == 'refs/heads/main' && vars.RIVETLINE_REGISTRY_PREFIX != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-image-digests
+          path: ${{ runner.temp }}/published-images.txt
+          if-no-files-found: error
