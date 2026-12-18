@@ -46,7 +46,7 @@ for target in receipt["targets"]:
 PY
 
 image=ghcr.io/regclient/regctl:v0.12.0@sha256:bca3e56b307cc7eaae19b9d804a32254f00a042aaa9eabca9b786ac137494100
-docker_options=(--rm --mount "type=bind,source=$output,target=/artifacts,readonly")
+docker_options=(--rm --user "$(id -u):$(id -g)" --mount "type=bind,source=$output,target=/artifacts,readonly")
 regctl_options=()
 auth_directory=${REGISTRY_DOCKER_CONFIG:-${DOCKER_CONFIG:-$HOME/.docker}}
 if [[ -f $auth_directory/config.json ]]; then
