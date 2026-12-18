@@ -360,6 +360,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             if (input.Composition is { } intent)
             {
                 ValidateComposition(intent);
+                CheckReference(intent);
                 if (input.Platform != "linux/arm64" || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
                     input.Startup is not null || input.DependencyReviewId is not null)

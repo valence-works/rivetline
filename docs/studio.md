@@ -48,6 +48,15 @@ Open **Catalog → Application presets** to explore Elsa Core or **Catalog → C
 
 The pilot lists the worker's pinned local definitions. Hello remains available from **Recipes**. Without the pilot, both catalog pages offer setup guidance and a link back to the editor.
 
+### Save and reuse a local preset
+
+1. Open a new or existing Elsa Core recipe, choose capabilities and select **Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
+2. In **Application presets**, choose **Create recipe** on the saved version. Edits belong to the new recipe. Review and approve it as usual before building.
+3. Choose **Derive preset** on Elsa Core or a local version. Make changes in the same editor and select **Save preset**. For example, uncheck **Run on a schedule** to remove inherited Scheduling. The child records its exact parent and the changes. Clearing an inherited Advanced override returns it to Automatic. Use **Inspect** to see the chain, resulting choices and original definitions.
+4. Choose **Export** on a local preset, then **Import preset** in another Studio workspace using the same staged Core pilot. The JSON file contains the selected version and its ancestors. Studio validates them before adding any. Identical versions are reused. Different contents at the same identifier and version stop the import.
+
+Versions are immutable. Derive a new one to revise a preset. Existing recipes keep their selections. The local JSON format (`rivetline/local-preset-1`) is scoped to the Core pilot. The file contains metadata and composition choices only. It carries no build approvals, credentials, package archives, images or planner binaries. Use the description for non-sensitive text. Workspace backups also include local presets.
+
 ### Inspect Core and Scheduling
 
 Select **Inspect** beside **Elsa Core** or **Run on a schedule** while editing or reviewing a recipe. You can inspect Scheduling before selecting it. The drawer previews the effect of adding or removing it with your current overrides. The implementation details describe the original preset and its Scheduling mapping.
@@ -69,6 +78,12 @@ python3 -B tests/test_studio_keelchart.py http://127.0.0.1:5187 "$EVIDENCE" --bu
 ```
 
 For a read-only browser check, run `node tests/test_studio_catalog.cjs http://127.0.0.1:5187` with Playwright and Chromium available. Set `CHROME_PATH` to use an existing Chrome executable. To exercise the existing-recipe picker, include a saved Core recipe without Scheduling in the test workspace.
+
+To check persistence, inheritance, conflicts and cross-workspace import, use two isolated workspaces with the same pilot. The test creates presets and recipes and restores a backup. Include `--evidence` to build from the imported preset and compare the Scheduling lock.
+
+```bash
+python3 -B tests/test_studio_presets.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
+```
 
 ## Start with the Hello sample
 

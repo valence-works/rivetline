@@ -6,11 +6,11 @@ const contributionName = id => ({
   'example.scheduling/timer-activity': 'Timer activity'
 })[id] ?? id;
 
-export async function inspectComposition(ui, scope, { draft, review, params, snapshot }) {
+export async function inspectComposition(ui, scope, { draft, review, params, snapshot, local }) {
   const { node, p, button, definitions, view, api } = ui;
   const capability = scope === 'scheduling';
-  const rootName = capability ? 'Run on a schedule' : 'Elsa Core';
-  const base = '#/inspect/' + scope;
+  const rootName = local ? local.definition.name : capability ? 'Run on a schedule' : 'Elsa Core';
+  const base = '#/inspect/' + scope + (local ? '?key=' + encodeURIComponent(local.key) : '');
   const content = node('div', { class: 'inspect-content' }, p('Loading definitions…', 'hint'));
   const back = button('← Back', goBack, 'text-action');
   back.hidden = true;
@@ -51,7 +51,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   const title = text => node(drawer ? 'h2' : 'h1', { class: 'inspect-title', tabindex: -1 }, text);
   const hint = text => p(text, 'hint');
   function item(target, kind, id, note) {
-    const href = base + '?' + new URLSearchParams({ target: target.id, kind, id });
+    const href = base + (local ? '&' : '?') + new URLSearchParams({ target: target.id, kind, id });
     const children = [node('span', {}, id, note ? node('small', {}, note) : null),
       node('span', { 'aria-hidden': 'true' }, '›')];
     if (!drawer) return node('a', { href, class: 'inspect-item' }, children);
@@ -70,10 +70,14 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
 
   let data, plan, rules;
   try {
-    data = snapshot ?? await api('/composition-inspection');
+    if (local) {
+      const [result, bundle] = await Promise.all([api('/composition-reviews', local.composition),
+        api('/presets/' + encodeURIComponent(local.key) + '/export')]);
+      data = { local: result.plan, preset: bundle };
+    } else data = snapshot ?? await api('/composition-inspection');
     if (!shell.isConnected) return;
     plan = data[scope];
-    rules = JSON.parse(data.mappings).rules;
+    if (capability) rules = JSON.parse(data.mappings).rules;
     if (params?.has('id')) {
       const target = plan.targets.find(t => t.id === params.get('target'));
       back.hidden = false;
@@ -86,7 +90,12 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   }
 
   function showCore() {
-    content.replaceChildren(title(rootName), p('Workflow authoring, execution and JavaScript for Server and Elsa Studio.'),
+    if (local) {
+      content.replaceChildren(title(rootName), hint(local.key), p(local.definition.description || 'Local application preset'),
+        definitions([['Inheritance', ['Elsa Core', ...data.preset.presets.map(p => p.id + '@' + p.version)].join(' → ')],
+          ['Run on a schedule', local.composition.scheduling ? 'Enabled' : 'Disabled']]),
+        source('Effective choices', local.composition));
+    } else content.replaceChildren(title(rootName), p('Workflow authoring, execution and JavaScript for Server and Elsa Studio.'),
       hint('Core pins its packages and native features directly. Scheduling is optional.'));
     for (const target of plan.targets) {
       const { enabled, closure, disabled, packages } = target;
@@ -166,8 +175,10 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   function origins(target, kind, id, path = []) {
     const reasons = plan.reasons.filter(r => r.target === target.id && r.kind === kind && r.id === id);
     const direct = reasons.filter(r => r.sourceKind !== 'feature');
-    if (direct.length) return direct.map(r => [r.sourceKind === 'preset' ? 'Elsa Core'
-      : 'Run on a schedule → ' + contributionName(r.source), ...path].join(' → '));
+    if (direct.length) return direct.map(r => [r.sourceKind === 'preset'
+      ? local && kind === 'package' && local.composition.package && id === 'Elsa.Activities.Scheduling' ? rootName : 'Elsa Core'
+      : r.sourceKind === 'contribution' ? 'Run on a schedule → ' + contributionName(r.source)
+      : 'Advanced settings', ...path].join(' → '));
     return reasons.filter(r => !path.includes(r.source)).flatMap(r =>
       origins(target, 'feature', r.source, [r.source, ...path]));
   }
@@ -180,7 +191,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     const pkg = isFeature && target.packages.find(p => p.id === value.packageId);
     const why = origins(target, kind, id).map(origin => p(origin));
     content.replaceChildren(title(id), hint([isFeature ? 'Native feature' : 'Package ' + value.version,
-      componentName(target.id), capability ? 'Core + Scheduling' : 'Elsa Core'].join(' · ')),
+      componentName(target.id), capability ? 'Core + Scheduling' : rootName].join(' · ')),
       node('div', { class: 'inspect-group' }, node('h3', {}, 'Why is this included?'),
         why.length ? why : hint('No source was declared.')),
       isFeature ? section('Requires (' + value.requires.length + ')',

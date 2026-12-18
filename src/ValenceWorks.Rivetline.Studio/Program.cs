@@ -105,6 +105,14 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());
+    api.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
+        workspace.SavePresetAsync(request, token));
+    api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
+        Results.File(JsonSerializer.SerializeToUtf8Bytes(workspace.ExportPreset(key), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { WriteIndented = true }), "application/json", key + ".preset.json"));
+    api.MapPost("/presets/import", (PresetBundle bundle, Workspace workspace, CancellationToken token) =>
+        workspace.ImportPresetAsync(bundle, token));
     api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
         workspace.InspectCoreAsync(token));
     api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
@@ -184,7 +192,8 @@ else
         try
         {
             var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
-                request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
+                request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
+                request.Path.StartsWithSegments("/api/presets") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;

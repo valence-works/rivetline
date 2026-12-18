@@ -1,4 +1,5 @@
 import { inspectComposition } from './inspection.js';
+import { deriveLink, importPreset, localCard } from './presets.js';
 
 // Presentation for the two pilot entries. Identities, versions and contents come
 // from the same pinned declarations and plans that drive the inspectors.
@@ -37,7 +38,8 @@ export async function catalogPage(ui, section, title) {
   const presets = section === 'presets';
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
-    : 'Explore what you can add to an application.'), page);
+    : 'Explore what you can add to an application.', presets && state.settings.corePilot
+      ? [button('Import preset', () => importPreset(ui))] : []), page);
   if (!state.settings.corePilot) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'Set up the Core pilot'),
       p('To browse Elsa Core and Scheduling, stage the Keelchart inputs on the worker. See the Elsa Core pilot in docs/studio.md.'),
@@ -46,7 +48,7 @@ export async function catalogPage(ui, section, title) {
   }
   page.append(p('Loading the local catalog…', 'hint'));
   try {
-    const snapshot = await api('/composition-inspection');
+    const [snapshot, locals] = await Promise.all([api('/composition-inspection'), presets ? api('/presets') : []]);
     if (!page.isConnected) return;
     const entries = pilotEntries(snapshot);
     const entry = entries[section];
@@ -74,7 +76,8 @@ export async function catalogPage(ui, section, title) {
         .map(([term, value]) => node('div', {}, node('dt', {}, term), node('dd', {}, value)))),
       node('div', { class: 'actions' }, primaryLink('Create recipe',
         '#/recipes/new?preset=elsa-core' + (presets ? '' : '&add=scheduling')),
-        !presets && choices.length ? button('Add to existing recipe', chooseRecipe) : null, details),
+        !presets && choices.length ? button('Add to existing recipe', chooseRecipe) : null, details,
+        presets ? link('Derive preset', deriveLink(), 'button') : null),
       node('small', { class: 'hint' }, 'Local pilot · ' + entry.version));
     const prompt = 'Search ' + title.toLowerCase();
     const search = node('input', { type: 'search', placeholder: prompt, 'aria-label': prompt });
@@ -86,12 +89,18 @@ export async function catalogPage(ui, section, title) {
       }, 'text-action'));
     const index = [entry.name, entry.id, entry.version, entry.description, related.name, entries.platform,
       ...entry.terms].join(' ').toLowerCase();
+    const cards = [{ card, index }, ...locals.map(local => ({
+      card: localCard(ui, local), index: [local.key, local.definition.name, local.definition.description,
+        local.definition.parent, index, local.composition.scheduling ? 'scheduling' : '',
+        ...Object.keys(local.composition.features)].join(' ').toLowerCase()
+    }))];
     function filter() {
-      card.hidden = !index.includes(search.value.trim().toLowerCase());
-      empty.hidden = !card.hidden;
+      const query = search.value.trim().toLowerCase();
+      for (const item of cards) item.card.hidden = !item.index.includes(query);
+      empty.hidden = cards.some(item => !item.card.hidden);
     }
     search.oninput = filter;
-    page.replaceChildren(search, card, empty);
+    page.replaceChildren(search, ...cards.map(item => item.card), empty);
   } catch (error) {
     page.replaceChildren(p(error.message, 'form-error'), button('Try again', () => catalogPage(ui, section, title)));
   }

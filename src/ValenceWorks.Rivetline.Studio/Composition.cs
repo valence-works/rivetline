@@ -4,12 +4,14 @@ using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace ValenceWorks.Rivetline.Studio;
 
 // Authoring intent belongs to Studio. The distribution SDK only receives a normal paired recipe.
 internal sealed record Composition(string Preset, bool Scheduling, Dictionary<string, bool>? Features = null,
-    bool? Package = null, bool? PreparedStarts = null, string? Approval = null);
+    bool? Package = null, bool? PreparedStarts = null, string? Approval = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null);
 internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
     string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
     PackageArchive AddOn);
@@ -64,6 +66,7 @@ internal sealed partial class Workspace
         string? buildInput = null)
     {
         ValidateComposition(intent);
+        CheckReference(intent);
         if (!PilotReady)
             throw new ArgumentException("Install the Core pilot on the worker before reviewing this recipe.");
         var scratch = Directory.CreateTempSubdirectory("rivetline-core-");

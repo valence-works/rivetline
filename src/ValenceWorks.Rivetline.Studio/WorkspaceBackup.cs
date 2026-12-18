@@ -6,14 +6,15 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, PackageSelection Sample,
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
-    DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null);
+    DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null,
+    LocalPreset[]? Presets = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
     internal string EntryPath => $"{(Kind == BackupArchiveKind.Source ? "sources" : "reviews")}/{OwnerId:N}/{Package.FileName}";
 }
 internal sealed record WorkspaceImportResult(int Bases, int Sources, int Recipes, int Archives, int Copies, int CredentialsRequired,
-    bool KeptSourceRules);
+    bool KeptSourceRules, int Presets);
 
 internal sealed partial class Workspace
 {
@@ -59,7 +60,7 @@ internal sealed partial class Workspace
                 }
 
                 var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
-                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived);
+                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");

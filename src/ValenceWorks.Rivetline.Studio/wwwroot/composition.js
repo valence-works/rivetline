@@ -1,10 +1,12 @@
 import { inspectComposition } from './inspection.js';
+import { savePreset } from './presets.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function coreEditor(ui, recipe, current, addScheduling = false) {
+export function coreEditor(ui, recipe, current, { addScheduling, local, deriving }) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
     duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
-  const draft = structuredClone(recipe?.composition ?? { preset: 'elsa-core', scheduling: false });
+  const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: 'elsa-core', scheduling: false });
+  const baseName = local ? local.definition.name + ' · ' + local.definition.version : 'Elsa Core';
   if (addScheduling && state.settings.corePilot && !draft.scheduling) {
     draft.scheduling = true;
     if (recipe) notice('Scheduling is selected for review. Your saved recipe is unchanged.');
@@ -21,14 +23,19 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
     node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and settings')));
   const controls = node('div', { class: 'stack' });
   advanced.append(controls);
-  if (!recipe) advanced.append(link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1'));
+  if (!recipe && !deriving) advanced.append(link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1'));
   const save = button('Save draft', () => persist(false));
+  const author = button(deriving ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, deriving),
+    deriving ? 'primary' : '');
+  author.disabled = true;
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
   function inspect(scope) {
     if (!state.settings.corePilot) return null;
-    const action = button('Inspect', () => inspectComposition(ui, scope, { draft, review }), 'text-action inspect-action');
-    action.setAttribute('aria-label', scope === 'core' ? 'Inspect Elsa Core' : 'Inspect Run on a schedule');
+    const base = scope === 'core' && local;
+    const action = button('Inspect', () => inspectComposition(ui, base ? 'local' : scope,
+      base ? { local } : { draft, review }), 'text-action inspect-action');
+    action.setAttribute('aria-label', scope === 'core' ? 'Inspect ' + baseName : 'Inspect Run on a schedule');
     action.setAttribute('aria-haspopup', 'dialog');
     return action;
   }
@@ -36,25 +43,31 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
     node('span', {}, node('strong', {}, 'Run on a schedule'),
       p('Start workflows at recurring intervals or use a Timer in a workflow.', 'hint'))), inspect('scheduling'));
   const preset = node('div', { class: 'pilot-preset' },
-    node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' }, 'E'),
-    node('div', {}, node('strong', {}, 'Elsa Core'),
-      p('Workflow authoring, execution and JavaScript. Includes Server and Elsa Studio.', 'hint')),
+    node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' }, baseName.slice(0, 1).toUpperCase()),
+    node('div', {}, node('strong', {}, baseName),
+      p(local ? local.definition.description || 'Local preset based on Elsa Core.' :
+        'Workflow authoring, execution and JavaScript. Includes Server and Elsa Studio.', 'hint')),
     status('Selected'), inspect('core'));
-  const choices = panel('Application preset', preset,
-    !recipe && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
+  const choices = panel(deriving ? 'Base preset' : 'Application preset', preset,
+    !recipe && !deriving ? link('Browse application presets', '#/presets') : null,
+    !recipe && !deriving && !local && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
       ? link('Use the Hello sample instead', '#/recipes/new?preset=hello') : null);
   const recent = state.builds.filter(b => b.edition.id === recipe?.id && !b.archived).slice(0, 5);
   const content = node('div', { class: 'detail-grid pilot' }, node('div', {}, choices,
     panel('Capabilities', capability),
-    advanced, panel('Recipe', label('Recipe name', name))),
-    node('aside', {}, panel('Your application', summary, error,
-      node('div', { class: 'actions action-foot' }, next, save)),
+    advanced, deriving ? null : panel('Recipe', label('Recipe name', name))),
+    node('aside', {}, panel(deriving ? 'Derived preset' : 'Your application', summary, error,
+      node('div', { class: 'actions action-foot' }, deriving ? [author, link('Cancel', '#/presets', 'button')] : [next, save])),
       recent.length ? panel('Build history', recent.map(b => node('div', { class: 'pills action-foot' },
         link(formatTime(b.createdAt), directions('builds', b.id)), status(b.status)))) : null));
   function edit() {
+    if (deriving) {
+      view.replaceChildren(heading('Derive preset', 'Change the inherited selections and save a new version. The base stays unchanged.'), content);
+      return;
+    }
     view.replaceChildren(heading(recipe?.name ?? 'Create a recipe', 'Start with a preset, then choose what your application can do.',
-      recipe ? [button('Create variant', () => duplicate(recipe)),
-        button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))] : []), content);
+      recipe ? [author, button('Create variant', () => duplicate(recipe)),
+        button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))] : [author]), content);
   }
 
   function override(value, options, update) {
@@ -116,7 +129,7 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
     const turn = ++revision;
     review = null;
     error.textContent = '';
-    next.disabled = true;
+    author.disabled = next.disabled = true;
     for (const badge of controls.querySelectorAll('[data-feature]')) badge.textContent = '';
     summary.replaceChildren(p('Checking the composition…', 'hint'));
     try {
@@ -130,12 +143,14 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
         const id = badge.dataset.feature;
         badge.textContent = server.enabled.includes(id) ? 'Enabled' : closure.has(id) ? 'Required dependency' : 'Off';
       }
-      summary.replaceChildren(installation(data),
+      summary.replaceChildren(installation(data), local && local.composition.scheduling !== draft.scheduling
+        ? p(draft.scheduling ? 'Adds Scheduling to the base preset.' : 'Removes inherited Scheduling.', 'hint') : '',
         previous && previous !== data.digest ? p('This plan needs a new review.', 'hint') : '');
-      next.disabled = busy;
+      author.disabled = next.disabled = busy;
     } catch (failure) {
       if (turn !== revision || !current()) return;
-      summary.replaceChildren(p('Resolve the conflict before building. You can still save this draft.', 'hint'));
+      summary.replaceChildren(p(deriving ? 'Resolve the conflict before saving this preset.' :
+        'Resolve the conflict before building. You can still save this draft.', 'hint'));
       error.textContent = failure.message;
       if (!initialized) {
         advancedFields(null);
@@ -175,7 +190,7 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
       edit();
     });
     const approve = button('Approve and build', () => persist(true, approve, back), 'primary');
-    const included = panel('Elsa Core', inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
+    const included = panel(baseName, inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
       node('div', { class: 'stack' }, installation(review)));
     const changes = panel('Changes to Core', node('div', { class: 'stack' },
       draft.scheduling ? [node('div', { class: 'actions' }, node('strong', {}, 'Run on a schedule'), inspect('scheduling')),
@@ -194,7 +209,7 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
     if (busy || (!build && !name.reportValidity()) || (build && !review)) return;
     busy = true;
     error.textContent = '';
-    for (const b of [save, next, ...buttons]) b.disabled = true;
+    for (const b of [author, save, next, ...buttons]) b.disabled = true;
     const intent = { ...draft, approval: build ? review.digest : null };
     let saved;
     try {
@@ -212,7 +227,7 @@ export function coreEditor(ui, recipe, current, addScheduling = false) {
     } finally {
       busy = false;
       for (const b of [save, next, ...buttons]) b.disabled = false;
-      next.disabled = !review;
+      author.disabled = next.disabled = !review;
     }
   }
 

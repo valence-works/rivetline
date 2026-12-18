@@ -235,6 +235,10 @@ dialog::backdrop { background: #17293687; }
 .pilot .hint { margin-top: .22rem; }
 .pilot .field { margin-top: .75rem; }
 .pilot .panel > .entity { font-size: .85rem; }
+.pilot .panel > .entity + .entity { display: inline-block; margin-left: .85rem; }
+.catalog-entry .catalog-identity > div { min-width: 0; }
+.catalog-entry .catalog-identity .hint, #dialog-body .hint { overflow-wrap: anywhere; }
+#dialog-body input[type=file] { min-width: 0; max-width: 100%; }
 .pilot-advanced > summary { font-weight: 600; }
 .pilot-advanced > summary .hint { margin-left: .7rem; }
 summary { cursor: pointer; overflow-wrap: anywhere; }

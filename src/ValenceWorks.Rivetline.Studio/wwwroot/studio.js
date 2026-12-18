@@ -280,7 +280,8 @@ function recipesPage() {
   const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
   const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
-    const base = recipe.composition ? { name: 'Elsa Core' + (recipe.composition.scheduling ? ' + Scheduling' : '') } : baseById(recipe.baseId);
+    const base = recipe.composition ? { name: (recipe.composition.localPreset ?? 'Elsa Core') +
+      (recipe.composition.scheduling ? ' + Scheduling' : '') } : baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
@@ -787,7 +788,7 @@ function startupPackages(recipe) {
   };
 }
 
-async function recipePage(id, query, token) {
+async function recipePage(id, query, token, deriving = false) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
   if (recipe?.archived) {
@@ -810,9 +811,17 @@ async function recipePage(id, query, token) {
   }
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
+    const key = recipe ? recipe.composition.localPreset : query.get('preset');
+    const local = key && key !== 'elsa-core' ? (await api('/presets')).find(p => p.key === key) : null;
+    if (pageChange !== token) return;
+    if (local === undefined) {
+      view.replaceChildren(heading('Preset unavailable', 'Import this preset version or choose another starting point.',
+        [link('Application presets', '#/presets', 'button')]));
+      return;
+    }
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
-      duplicate, archiveTask, startBuild, formatTime, status, notice }, recipe, () => pageChange === token,
-      query.get('add') === 'scheduling');
+      duplicate, archiveTask, startBuild, formatTime, status, notice, task }, recipe, () => pageChange === token,
+      { addScheduling: query.get('add') === 'scheduling', local, deriving });
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1342,6 +1351,7 @@ function backupsPage() {
       const imported = await api('/workspace-backup', backup);
       file.value = '';
       const counts = [
+        [imported.presets, 'local preset'],
         [imported.recipes, 'recipe'],
         [imported.sources, 'package source'],
         [imported.bases, 'base image'],
@@ -1366,10 +1376,10 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
-    panel('Import a workspace backup', p('Studio keeps your existing items and adds a copy when it finds a conflict. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
+    panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
 }
 
 async function route() {
@@ -1387,6 +1397,17 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
+    if (requested === 'inspect' && id === 'local') {
+      const local = (await api('/presets')).find(p => p.key === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('presets', local?.definition.name);
+      if (!local) return view.replaceChildren(heading('Preset unavailable', 'Import this version in Application presets.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'local', { params: locationUrl.searchParams, local });
+    }
+    if (section === 'presets' && id === 'derive') {
+      breadcrumbs('presets', 'Derive preset');
+      return await recipePage('new', locationUrl.searchParams, token, true);
+    }
     if (requested === 'inspect' && (id === 'core' || id === 'scheduling')) {
       breadcrumbs(id === 'core' ? 'presets' : 'capabilities', id === 'core' ? 'Elsa Core' : 'Run on a schedule');
       return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
@@ -1398,7 +1419,7 @@ async function route() {
     );
     breadcrumbs(section, detail);
     if (section === 'presets' || section === 'capabilities')
-      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state },
+      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();

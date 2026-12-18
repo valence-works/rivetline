@@ -14,7 +14,8 @@ async function verify(page, origin) {
   await page.goto(origin + '/#/presets');
   const search = page.getByRole('searchbox', { name: 'Search application presets' });
   await search.fill('ActivitiesControlFlow');
-  await button('Inspect').click();
+  const core = page.locator('.catalog-entry').filter({ has: page.getByRole('link', { name: 'Elsa Core', exact: true }) });
+  await core.getByRole('button', { name: 'Inspect' }).click();
   await drawer.getByText('Features (45)').waitFor();
   await page.keyboard.press('Escape');
   await search.fill('not-in-the-pilot');
@@ -22,7 +23,7 @@ async function verify(page, origin) {
   await button('Run on a schedule').click();
   await drawer.getByText('Timer activity', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
-  await page.getByRole('link', { name: 'Create recipe' }).click();
+  await core.getByRole('link', { name: 'Create recipe' }).click();
   await page.getByText('157 packages', { exact: false }).first().waitFor();
   assert.equal(await page.locator('.pilot-choice input').isChecked(), false);
 

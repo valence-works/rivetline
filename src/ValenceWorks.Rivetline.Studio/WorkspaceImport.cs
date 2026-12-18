@@ -91,8 +91,15 @@ internal sealed partial class Workspace
                 keptRules = !incomingRules.SequenceEqual(SourceRules().OrderBy(rule => rule.Pattern, StringComparer.OrdinalIgnoreCase));
         }
 
+        var presetCount = 0;
+        var catalog = MergePresets(backup.Presets ?? [], item =>
+        {
+            PlanJson(PresetPath(item), item);
+            presetCount++;
+        });
         foreach (var original in backup.Recipes)
         {
+            if (original.Composition?.LocalPreset is { } key) ResolvePreset(key, catalog);
             var remapped = original with
             {
                 BaseId = baseMap[original.BaseId],
@@ -112,7 +119,7 @@ internal sealed partial class Workspace
 
         PublishImport(staging, writes);
         var credentialsRequired = sourceMap.Values.Count(id => sources[id].Authenticated && !secrets.Exists(id));
-        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules);
+        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount);
 
         void PlanJson<T>(string destination, T value)
         {
