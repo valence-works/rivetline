@@ -3,12 +3,14 @@ import { savePreset } from './presets.js';
 import { capabilityKey, provides } from './capabilities.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function coreEditor(ui, recipe, current, { addScheduling, local, deriving, capabilities, add, mappings, mapping }) {
+export function coreEditor(ui, recipe, current, { addScheduling, local, deriving, capabilities, add, mappings, mapping, pair }) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
     duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
   const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: 'elsa-core', scheduling: false });
+  if (pair) draft.hostPair = pair.id;
   if (mapping) draft.hostMapping = mapping;
-  const baseName = local ? local.definition.name + ' · ' + local.definition.version : 'Elsa Core';
+  const backendName = pair ? 'Foundation Backend' : 'Server';
+  const baseName = local ? local.definition.name + ' · ' + local.definition.version : pair?.name ?? 'Elsa Core';
   if (add && !draft.capabilities?.some(c => capabilityKey(c) === add)) {
     const item = capabilities.find(c => capabilityKey(c) === add);
     draft.capabilities = [...(draft.capabilities ?? []), item];
@@ -76,11 +78,13 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
   const preset = node('div', { class: 'pilot-preset' },
     node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' }, baseName.slice(0, 1).toUpperCase()),
     node('div', {}, node('strong', {}, baseName),
-      p(local ? local.definition.description || 'Local preset based on Elsa Core.' :
+      p(local ? local.definition.description || 'Local preset based on Elsa Core.' : pair ?
+        'Foundation Backend and Elsa Studio built from the same recipe.' :
         'Workflow authoring, execution and JavaScript. Includes Server and Elsa Studio.', 'hint')),
     status('Selected'), inspect('core'));
   const choices = panel(deriving ? 'Base preset' : 'Application preset', preset,
     !recipe && !deriving ? link('Browse application presets', '#/presets') : null,
+    !recipe && !deriving ? link('Browse host pairs', '#/pairs') : null,
     !recipe && !deriving && !local && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
       ? link('Use the Hello sample instead', '#/recipes/new?preset=hello') : null);
   const recent = state.builds.filter(b => b.edition.id === recipe?.id && !b.archived).slice(0, 5);
@@ -148,8 +152,9 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     const added = data.addOn && server.packages.some(a => a.id === data.addOn.id);
     return definitions([
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
-      ['Server', server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
-      ['Elsa Studio', studio.packages.length + ' packages · Unchanged'],
+      [backendName, server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
+      ['Elsa Studio', studio.packages.length + ' packages · ' + studio.closure.length + ' features'],
+      ...(pair && draft.scheduling ? [['Scheduling mapping', 'Recurring starts and Timer → ' + backendName]] : []),
       ['Platform', server.platform],
       ['Added to Core', server.packages.filter(pkg => data.plan.reasons.some(r => r.kind === 'package' && r.sourceKind === 'contribution' && r.id === pkg.id))
         .map(pkg => pkg.id + ' ' + pkg.version).join(', ') || (added ? data.addOn.id + ' ' + data.addOn.version : 'No additional packages')],
@@ -203,7 +208,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
         ['Activity files', names(server.assets.map(a => a.destination))], ['Review digest', node('code', {}, data.digest)]]));
     for (const target of plan.targets) {
       technical.append(node('details', { class: 'action-foot' },
-        node('summary', {}, target.id === 'server' ? 'Server inventory and features' : 'Elsa Studio inventory and features'),
+        node('summary', {}, target.id === 'server' ? backendName + ' inventory and features' : 'Elsa Studio inventory and features'),
         definitions([['Base', target.baseImage], ['Package source', target.packageSource], ['Context', data.contexts[target.id]]]),
         node('div', { class: 'pilot-list' }, target.packages.map(a => node('details', {},
           node('summary', {}, a.id + ' ' + a.version), node('code', {}, 'SHA-512 ' + a.sha512))),
@@ -223,12 +228,12 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
       edit();
     });
     const approve = button('Approve and build', () => persist(true, approve, back), 'primary');
-    const included = panel(baseName, inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
+    const included = panel(baseName, inspect('core'), p(backendName + ' and Elsa Studio on ' + review.plan.targets[0].platform, 'hint'),
       node('div', { class: 'stack' }, installation(review)));
     const changes = panel('Changes to Core', node('div', { class: 'stack' },
       draft.scheduling ? [node('div', { class: 'actions' }, node('strong', {}, 'Run on a schedule'), inspect('scheduling')),
         p('Recurring starts and the Timer activity share one Scheduling package.'),
-        p('The Server will enable scheduled triggers and stage the activity. Elsa Studio stays unchanged.', 'hint')]
+        p(backendName + ' enables scheduled triggers and stages the activity. Elsa Studio keeps its reviewed inventory.', 'hint')]
         : draft.capabilities?.length ? null : p('Run on a schedule is off.'),
       ...(draft.capabilities ?? []).map(item => node('div', {}, node('div', { class: 'actions' },
         node('strong', {}, item.title + ' · ' + item.version), inspect('authored', item)), p(provides(item), 'hint'))),
@@ -249,7 +254,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     let saved;
     try {
       saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
-        name: name.value, platform: 'linux/arm64', composition: intent
+        name: name.value, platform: review?.plan.targets[0].platform ?? pair?.platform ?? 'linux/arm64', composition: intent
       });
       if (build) await startBuild(saved);
       else {

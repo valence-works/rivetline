@@ -4,12 +4,14 @@ import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { coreEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
 import { catalogPage } from './catalog.js';
+import { hostPairsPage } from './host-pairs.js';
+import { repositoriesPage } from './repositories.js';
 
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
 const sections = { recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
-  bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
+  repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
   PackageResolution: 'Verifying baked packages',
@@ -823,8 +825,15 @@ async function recipePage(id, query, token, deriving = false) {
         [link('Application presets', '#/presets', 'button')]));
       return;
     }
-    const [capabilities, mappings] = await Promise.all([api('/capabilities'), api('/host-mappings')]);
+    const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
+    const [capabilities, mappings, pairs] = await Promise.all([
+      pairId ? [] : api('/capabilities'), pairId ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
+    ]);
     if (pageChange !== token) return;
+    const pair = pairs.find(p => p.id === pairId && p.registered);
+    if (pairId && !pair)
+      return view.replaceChildren(heading('Host pair unavailable', 'Mount and register the pinned pair before opening this recipe.',
+        [link('Host pairs', '#/pairs', 'button')]));
     const mapped = query.get('mapping');
     const mapping = mappings.find(m => m.id + '@' + m.version === mapped);
     if (mapped && !mapping)
@@ -834,7 +843,7 @@ async function recipePage(id, query, token, deriving = false) {
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task }, recipe, () => pageChange === token,
-      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add, mappings, mapping });
+      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add, mappings, mapping, pair });
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1274,9 +1283,10 @@ function buildPage(id, token) {
   const phase = phases[build.phase];
   const targets = build.receipt?.targets ?? [];
   const image = targets[0];
+  const backend = build.edition.composition?.hostPair ? 'Foundation Backend' : 'Server';
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
-    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : (target.name === 'server' ? 'Server OCI' : 'Elsa Studio OCI'),
+    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : (target.name === 'server' ? backend + ' OCI' : 'Elsa Studio OCI'),
       '/api/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
   actions.push(button(build.archived ? 'Restore build' : 'Delete build',
@@ -1290,7 +1300,7 @@ function buildPage(id, token) {
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
-      (target.name === 'server' ? 'Server image' : 'Elsa Studio image'),
+      (target.name === 'server' ? backend + ' image' : 'Elsa Studio image'),
       definitions([['Archive', target.archive], ['Platform', target.platform],
         ['Manifest digest', node('code', {}, target.imageManifestDigest)],
         ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
@@ -1308,6 +1318,7 @@ function buildPage(id, token) {
       }))) : null,
     image && !build.archived ? panel('Replay in CI',
       p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
+      build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
       node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
   ].filter(Boolean));
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
@@ -1459,6 +1470,11 @@ async function route() {
     if (section === 'presets' || section === 'capabilities')
       return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
+    if (section === 'repositories') return await repositoriesPage(
+      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
+      id, () => pageChange === token);
+    if (section === 'pairs') return await hostPairsPage(
+      { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);

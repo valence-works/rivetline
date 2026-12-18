@@ -166,11 +166,11 @@ internal sealed partial class Workspace
         return selected.Order(StringComparer.Ordinal).Select(id => available[id]).ToArray();
     }
 
-    private string ArchivePath(PackageArchive package, IEnumerable<LocalContribution> items)
+    private string ArchivePath(PackageArchive package, IEnumerable<LocalContribution> items, string? pair = null)
     {
         var file = new PackageSelection(package.Id, package.Version).FileName;
         if (Path.GetFileName(file) != file) throw new ArgumentException("Invalid package identity.");
-        var staged = Path.Combine(pilot, ServerFeed, file);
+        var staged = Path.Combine(pair ?? pilot, ServerFeed, file);
         if (File.Exists(staged)) return staged;
         foreach (var m in items.Select(i => i.Mapping).OfType<CoreBinding>().Where(m => m.ReviewId.HasValue))
         {

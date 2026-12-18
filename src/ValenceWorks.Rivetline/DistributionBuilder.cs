@@ -289,7 +289,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             archive, await DistributionFiles.HashAsync(outputPath, token), target.Lock.Packages);
     }
 
-    private static void ValidateRecipe(DistributionRecipe recipe)
+    internal static void ValidateRecipe(DistributionRecipe recipe)
     {
         if (recipe.SchemaVersion != Version || recipe.Source is null ||
             !Uri.TryCreate(recipe.Source.Repository, UriKind.Absolute, out var source) || source.Scheme != "https" ||

@@ -47,6 +47,11 @@ if (workerMode)
         {
             await next(context);
         }
+        catch (GitBranchChangedException error)
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            await context.Response.WriteAsJsonAsync(new { error = error.Message });
+        }
         catch (Exception error) when (error is ArgumentException or BadHttpRequestException or JsonException)
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -133,10 +138,27 @@ if (workerMode)
             { WriteIndented = true }), "application/json", key + ".preset.json"));
     api.MapPost("/presets/import", (PresetBundle bundle, Workspace workspace, CancellationToken token) =>
         workspace.ImportPresetAsync(bundle, token));
-    api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
-        workspace.InspectCoreAsync(token));
+    api.MapGet("/host-pairs", (Workspace workspace) => workspace.HostPairs());
+    api.MapPost("/host-pairs", (RegisterHostPair request, Workspace workspace, CancellationToken token) =>
+        workspace.RegisterPairAsync(request, token));
+    api.MapGet("/composition-inspection", (string? hostPair, Workspace workspace, CancellationToken token) =>
+        workspace.InspectCoreAsync(hostPair, token));
     api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
         workspace.ReviewCompositionAsync(intent, token));
+    api.MapGet("/git-repositories", (Workspace workspace) => workspace.GitLinks());
+    api.MapPost("/git-repositories", (GitLinkInput input, Workspace workspace, CancellationToken token) =>
+        workspace.LinkGitAsync(input, token));
+    api.MapPost("/git-repositories/{id:guid}/unlink", (Guid id, Workspace workspace) =>
+    {
+        workspace.UnlinkGit(id);
+        return Results.Ok(new { unlinked = true });
+    });
+    api.MapGet("/git-repositories/{id:guid}/recipes", (Guid id, Workspace workspace, CancellationToken token) =>
+        workspace.ReadGitFolderAsync(id, token));
+    api.MapGet("/git-repositories/{id:guid}/recipe", (Guid id, string path, Workspace workspace, CancellationToken token) =>
+        workspace.ReadGitRecipeAsync(id, path, token));
+    api.MapPost("/git-repositories/{id:guid}/recipe", (Guid id, GitRecipeChange change, Workspace workspace, CancellationToken token) =>
+        workspace.PushGitRecipeAsync(id, change, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());
     api.MapPost("/editions", (EditionInput input, Workspace workspace) => workspace.Create(input));
     api.MapPost("/editions/{id:guid}", (Guid id, EditionInput input, Workspace workspace) => workspace.Save(id, input));
@@ -213,7 +235,8 @@ else
         {
             var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
                 request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
-                request.Path.StartsWithSegments("/api/presets") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
+                request.Path.StartsWithSegments("/api/presets") || request.Path == "/api/host-pairs" ||
+                request.Path.StartsWithSegments("/api/git-repositories") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;

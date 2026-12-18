@@ -117,7 +117,7 @@ internal sealed partial class Workspace
             var intent = new Composition("elsa-core", false, Capabilities: [item]);
             var (plan, _, _, _) = await PlanCoreAsync(intent, docs, token);
             var baseline = Directory.CreateDirectory(Path.Combine(docs, "reference")).FullName;
-            await CopyDeclarationsAsync(baseline, token);
+            await CopyDeclarationsAsync(pilot, baseline, token);
             var scheduled = await InvokePlannerAsync(baseline, "scheduling.json", token);
             var result = new CapabilityPreview(item, plan, JsonNode.DeepEquals(plan["targets"], scheduled["targets"]),
                 File.ReadAllText(Path.Combine(docs, "catalog.json")), File.ReadAllText(Path.Combine(docs, "mappings.json")));

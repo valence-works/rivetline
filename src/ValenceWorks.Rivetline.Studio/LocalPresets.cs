@@ -11,7 +11,8 @@ internal sealed record LocalPreset(string Id, string Version, string Name, strin
     string? Parent, bool? Scheduling, string? Package, string? PreparedStarts, SortedDictionary<string, bool?> Features,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ResetHostMapping = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ResetHostMapping = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
@@ -28,9 +29,15 @@ internal sealed partial class Workspace
     private LocalPreset[] Definitions() => ReadDirectory<LocalPreset>(PresetFolder).ToArray();
 
     // The pinned intents reference the exact host, inventory, catalog and mapping documents.
-    private string PilotPin()
+    private string PilotPin(string? pair = null)
     {
         if (!PilotReady) throw new ArgumentException("Set up the Core pilot to use local presets.");
+        if (pair is not null)
+        {
+            var registered = ReadHostPair(pair);
+            if (!registered.Registered) throw new ArgumentException("Register the required host pair before using this preset.");
+            return registered.Fingerprint;
+        }
         return Fingerprint([.. File.ReadAllBytes(Path.Combine(pilot, "core.json")),
             .. File.ReadAllBytes(Path.Combine(pilot, "scheduling.json"))]);
     }
@@ -47,6 +54,7 @@ internal sealed partial class Workspace
     {
         if (preset is null) throw new ArgumentException("Missing preset definition.");
         CheckIdentity(preset.Id, preset.Version);
+        if (preset.HostPair is not null) CheckPairId(preset.HostPair);
         if (preset.ResetHostMapping && preset.HostMapping is not null)
             throw new ArgumentException("Choose either the built-in mapping or a local mapping.");
         if (Label(preset.Name, "preset") != preset.Name || preset.Description?.Length > 300 ||
@@ -73,7 +81,7 @@ internal sealed partial class Workspace
         {
             if (!catalog.TryGetValue(key, out var item))
                 throw new ArgumentException($"Missing preset {key}. Import its definition first.");
-            if (path.Count >= 32 || path.Any(p => p.Key == key || p.PilotSha256 != item.PilotSha256))
+            if (path.Count >= 32 || path.Any(p => p.Key == key || p.PilotSha256 != item.PilotSha256 || p.HostPair != item.HostPair))
                 throw new ArgumentException("The preset chain is cyclic, too deep or mixes Core revisions.");
             path.Add(item);
             if (item.Parent is null) break;
@@ -85,7 +93,7 @@ internal sealed partial class Workspace
 
     private static PresetEntry ResolvePreset(string key, IReadOnlyDictionary<string, LocalPreset> catalog)
     {
-        var intent = new Composition("elsa-core", false, new(), LocalPreset: key);
+        var intent = new Composition("elsa-core", false, new(), LocalPreset: key, HostPair: catalog.GetValueOrDefault(key)?.HostPair);
         foreach (var layer in Lineage(key, catalog))
         {
             foreach (var (feature, enabled) in layer.Features)
@@ -120,8 +128,13 @@ internal sealed partial class Workspace
             MergeMappings([mapping], m => throw new ArgumentException($"Missing local mapping {m.Key}."));
         if (intent.Capabilities is { Length: > 0 } selected)
             MergeCapabilities(selected, c => throw new ArgumentException($"Missing local capability {c.Key}."));
-        if (intent.LocalPreset is { } key && ExportPreset(key).Presets[^1].PilotSha256 != PilotPin())
-            throw new ArgumentException("This preset requires a different Core pilot revision.");
+        if (intent.HostPair is { } pair) CompositionDirectory(pair);
+        if (intent.LocalPreset is { } key)
+        {
+            var definition = ExportPreset(key).Presets[^1];
+            if (definition.HostPair != intent.HostPair || definition.PilotSha256 != PilotPin(intent.HostPair))
+                throw new ArgumentException("This preset requires a different pinned host pair or Core pilot revision.");
+        }
     }
 
     internal async Task<PresetEntry> SavePresetAsync(SavePreset request, CancellationToken token)
@@ -137,11 +150,11 @@ internal sealed partial class Workspace
             if (!features.TryGetValue(key, out var value)) changes[key] = null;
             else if (!previous.Features.TryGetValue(key, out var old) || old != value) changes[key] = value;
         var item = new LocalPreset(request.Id, request.Version, Label(request.Name, "preset"), request.Description?.Trim(),
-            PilotPin(), parent, previous.Scheduling == current.Scheduling ? null : current.Scheduling,
+            PilotPin(current.HostPair), parent, previous.Scheduling == current.Scheduling ? null : current.Scheduling,
             Change(previous.Package, current.Package), Change(previous.PreparedStarts, current.PreparedStarts), changes,
             SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? [],
             SameBackupRecord(previous.HostMapping, current.HostMapping) ? null : current.HostMapping,
-            previous.HostMapping is not null && current.HostMapping is null);
+            previous.HostMapping is not null && current.HostMapping is null, current.HostPair);
         CheckDefinition(item);
         await ReviewCompositionAsync(current with { Approval = null }, token);
         lock (edits)
@@ -175,7 +188,7 @@ internal sealed partial class Workspace
             throw new ArgumentException("Choose a local preset JSON export with its base presets.");
         var chain = new Dictionary<string, LocalPreset>();
         string? parent = null;
-        var pin = PilotPin();
+        var pin = PilotPin(bundle.Presets[0]?.HostPair);
         foreach (var item in bundle.Presets)
         {
             CheckDefinition(item);

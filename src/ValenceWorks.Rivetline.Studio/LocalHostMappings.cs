@@ -133,7 +133,7 @@ internal sealed partial class Workspace
             var docs = folder.FullName;
             var (plan, _, _, _) = await PlanCoreAsync(new Composition("elsa-core", true, HostMapping: item), docs, token);
             var reference = Directory.CreateDirectory(Path.Combine(docs, "reference")).FullName;
-            await CopyDeclarationsAsync(reference, token);
+            await CopyDeclarationsAsync(pilot, reference, token);
             var scheduled = await InvokePlannerAsync(reference, "scheduling.json", token);
             var mappings = JsonNode.Parse(File.ReadAllBytes(Path.Combine(docs, "mappings.json")))!;
             var original = JsonNode.Parse(File.ReadAllBytes(Path.Combine(reference, "mappings.json")))!;

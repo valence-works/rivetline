@@ -21,6 +21,44 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Build the published Elsa Foundation hosts together
+
+The **Host pairs** page registers a reviewed set of ACS declarations, pinned base images, context files and package archives mounted by the worker operator. Use the existing Keelchart pilot for its planner and Scheduling declarations, and the [Foundation Core + Scheduling example](https://github.com/elsa-workflows/elsa-recipes) for the published package and base pins. Prepare the example's `archives/`, `inputs/` and `backend/profile-activities/` before staging.
+
+```bash
+python3 tools/stage-foundation-pair.py \
+  .artifacts/keelchart \
+  /path/to/elsa-recipes/examples/foundation-core-scheduling \
+  .artifacts/composition-pairs/elsa-foundation
+docker compose up --build -d
+```
+
+1. Open **Host pairs**. Verify the Backend and Studio digests and choose **Register host pair**. Studio checks the existing ACS Scheduling mapping against these exact inputs.
+2. Select **Run on a schedule**. Choose **Save as preset**, supply a name and version, and save it. Reopen the preset from **Application presets** to make a recipe from it.
+3. Choose **Review build** to inspect both hosts. Backend receives the Scheduled starts and Timer features, mapped package, and assembly. Studio keeps its own pinned package inventory.
+4. Choose **Approve and build**. A successful build has two OCI archives (`server.oci.tar` for Backend and `studio.oci.tar` for Studio), one lock and one receipt.
+
+The example targets Linux ARM64. Its CI bundle includes the baked archives, reviewed contexts and lock. CI needs registry access for the remote base digests. A reviewed pair can also specify local OCI layouts. Preset exports reference the pair by ID and fingerprint. On another worker, mount and register the same pair before importing its preset. Workspace backups include the registration record. The receiving worker needs the same mounted inputs to review or build it.
+
+## Work with recipes in Git
+
+Enable Git sync on a local Compose worker.
+
+```bash
+RIVETLINE_GIT_SYNC=true docker compose up --build -d
+```
+
+1. Open **Git repositories → Link repository**. Paste the HTTPS clone URL, choose an existing branch and enter the recipe folder. For Azure DevOps, use the HTTPS URL form without the `user@` portion. The folder defaults to `recipes`. Clear it to browse the repository root.
+2. For a private repository, expand **Access token** and supply the Git username and a repository-scoped token. Use read access to browse and write access to push. Studio stores the credential with its local Data Protection keys.
+3. Open an existing `*.recipe.json` or select **New recipe file**. **Use as template** copies a recipe into a new draft. The editor works with the same Rivetline JSON your pipeline reads.
+4. Select **Review and commit**, confirm the branch and file, and choose **Commit and push**. A push updates only that file. Use a working branch if your repository requires a pull request before merging.
+5. If the branch advances, Studio keeps your draft in the editor. Close the commit dialog, select **Compare with latest**, incorporate the remote changes and choose **Use latest as editing base** before committing again.
+
+Studio reads the branch when you open or reload it. Your repository remains the source of truth. GitHub Actions or Azure DevOps can run on pushes using the existing pipeline. Check the recipe's lock after modifying build inputs. The Git editor works on standalone recipe files. The repository still supplies the referenced contexts, inputs, and CI configuration. Use the Studio build bundle to obtain those files for a composed host pair.
+
+The Compose worker accepts HTTPS clone URLs on `github.com`, `gitlab.com`, `bitbucket.org` and `dev.azure.com` by default. Set `RIVETLINE_GIT_HOSTS` to a comma-separated list of trusted hosts or host-and-port endpoints for self-hosted Git. This milestone covers the local worker. To replace a token, unlink and reconnect the repository. Workspace backups omit Git connections and tokens. Reconnect them on the receiving worker. A future local-clone mode can use a folder explicitly mounted into Studio running on your own machine.
+
+
 ## Elsa Core pilot
 
 The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../tools/stage-keelchart.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.

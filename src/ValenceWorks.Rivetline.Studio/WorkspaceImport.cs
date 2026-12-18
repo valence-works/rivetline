@@ -91,6 +91,19 @@ internal sealed partial class Workspace
                 keptRules = !incomingRules.SequenceEqual(SourceRules().OrderBy(rule => rule.Pattern, StringComparer.OrdinalIgnoreCase));
         }
 
+        var pairs = ReadDirectory<RegisterHostPair>(RegisteredPairs).ToDictionary(pair => pair.Id);
+        foreach (var registration in backup.HostPairs ?? [])
+        {
+            if (registration is null || registration.Fingerprint is not { Length: 64 } ||
+                !registration.Fingerprint.All(char.IsAsciiHexDigitLower))
+                throw new ArgumentException("The backup contains an invalid host pair fingerprint.");
+            CheckPairId(registration.Id);
+            if (pairs.TryAdd(registration.Id, registration))
+                PlanJson(PairRegistration(registration.Id), registration);
+            else if (pairs[registration.Id] != registration)
+                throw new ArgumentException($"Host pair '{registration.Id}' is already registered with different inputs.");
+        }
+
         var presetCount = 0;
         var catalog = MergePresets(backup.Presets ?? [], item =>
         {

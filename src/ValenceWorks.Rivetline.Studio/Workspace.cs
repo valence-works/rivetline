@@ -37,6 +37,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     internal object Settings => new
     {
         corePilot = PilotReady,
+        gitRecipes = GitEnabled,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
@@ -365,7 +366,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             {
                 ValidateComposition(intent);
                 CheckReference(intent);
-                if (input.Platform != "linux/arm64" || input.HelloEnabled || input.BaseId is not null ||
+                if (input.Platform != (intent.HostPair is { } pair ? ReadHostPair(pair).Platform : "linux/arm64") || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
                     input.Startup is not null || input.DependencyReviewId is not null)
                     throw new ArgumentException("Use only Core composition inputs for this preset.");

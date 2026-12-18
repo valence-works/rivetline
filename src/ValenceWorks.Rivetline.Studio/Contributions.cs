@@ -122,7 +122,7 @@ internal sealed partial class Workspace
         return new { definition = item, plan };
     }
 
-    private JsonNode PilotDocument(string name) => JsonNode.Parse(File.ReadAllBytes(Path.Combine(pilot, name + ".json")))!;
+    private JsonNode PilotDocument(string name, string? pair = null) => JsonNode.Parse(File.ReadAllBytes(Path.Combine(pair ?? pilot, name + ".json")))!;
 
     private static IEnumerable<LocalContribution> Entries(Composition intent) =>
         (intent.Capabilities ?? []).SelectMany(c => c.Definitions ?? []);

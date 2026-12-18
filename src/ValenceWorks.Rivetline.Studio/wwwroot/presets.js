@@ -28,7 +28,7 @@ export function savePreset(ui, draft, base, deriving) {
     advanced ? node('label', { class: 'check' }, include, 'Include changes to Advanced settings') : null,
     p('Saved versions are fixed. Use another version or derive a preset to make changes.', 'hint')
   ], 'Save preset', async () => {
-    const composition = include.checked ? draft : { ...base?.composition, preset: 'elsa-core', scheduling: draft.scheduling, capabilities: draft.capabilities };
+    const composition = include.checked ? draft : { ...base?.composition, preset: 'elsa-core', scheduling: draft.scheduling, capabilities: draft.capabilities, hostPair: draft.hostPair };
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';
@@ -76,6 +76,7 @@ export function localCard(ui, entry) {
     p('Based on ' + parent + (composition.scheduling ? ' · Includes built-in Scheduling' : '') +
       (composition.package != null || composition.preparedStarts != null || Object.keys(composition.features).length
         ? ' · Advanced settings' : ''), 'hint'),
+    composition.hostPair ? p('Host pair · ' + composition.hostPair, 'hint') : null,
     composition.hostMapping ? p('Host mapping · ' + composition.hostMapping.id + '@' + composition.hostMapping.version, 'hint') : null,
     composition.capabilities?.length ? p(composition.capabilities.map(c => c.title + ' ' + c.version).join(' · '), 'hint') : null,
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?preset=' + encoded(key)),

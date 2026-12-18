@@ -16,8 +16,10 @@ internal sealed record FeedCredentials(string Username, string Secret);
 internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null);
 internal sealed class FeedConnectionException(string message) : ArgumentException(message);
 
-internal sealed class FeedSecrets(string root, IDataProtectionProvider protection)
+internal sealed class FeedSecrets(string root, IDataProtectionProvider protection, string purpose = "NuGet feed credential v1")
 {
+    internal FeedSecrets ForGit() => new(Path.Combine(root, "git"), protection, "Git repository credential v1");
+
     internal FeedCredentials Read(Guid id)
     {
         try
@@ -63,7 +65,7 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
     }
 
     private string TrashPath(Guid id, string operation) => SecretPath(id) + "." + operation + ".purge";
-    private IDataProtector Protector(Guid id) => protection.CreateProtector("NuGet feed credential v1", id.ToString("N"));
+    private IDataProtector Protector(Guid id) => protection.CreateProtector(purpose, id.ToString("N"));
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }
 

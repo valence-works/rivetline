@@ -7,7 +7,8 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, PackageSelection Sample,
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
     DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null,
-    LocalPreset[]? Presets = null, LocalCapability[]? Capabilities = null, LocalHostMapping[]? HostMappings = null, LocalContribution[]? Contributions = null);
+    LocalPreset[]? Presets = null, LocalCapability[]? Capabilities = null, LocalHostMapping[]? HostMappings = null, LocalContribution[]? Contributions = null,
+    RegisterHostPair[]? HostPairs = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
@@ -60,7 +61,7 @@ internal sealed partial class Workspace
                 }
 
                 var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
-                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions());
+                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");
@@ -237,7 +238,7 @@ internal sealed partial class Workspace
             if (recipe.Composition is { } intent)
             {
                 ValidateComposition(intent);
-                if (recipe.Platform != "linux/arm64" || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
+                if ((intent.HostPair is null ? recipe.Platform != "linux/arm64" : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
                     recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
                     recipe.ShellsJson is not null || recipe.Startup is not null)
                     throw new ArgumentException("Invalid Core recipe in backup.");

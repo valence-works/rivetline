@@ -13,7 +13,8 @@ internal sealed record Composition(string Preset, bool Scheduling, Dictionary<st
     bool? Package = null, bool? PreparedStarts = null, string? Approval = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null);
 internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
     string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
     PackageArchive? AddOn, string? Mappings);
@@ -36,6 +37,12 @@ internal sealed partial class Workspace
 
     private static void ValidateComposition(Composition intent)
     {
+        if (intent.HostPair is { } pair)
+        {
+            CheckPairId(pair);
+            if (intent.HostMapping is not null || intent.Capabilities is { Length: > 0 })
+                throw new ArgumentException("This host pair uses the ACS mappings reviewed with it.");
+        }
         if (intent.HostMapping is { } mapping) CheckMapping(mapping);
         foreach (var item in intent.Capabilities ?? []) CheckCapability(item);
         if (intent.Capabilities is { } selected && selected.Select(c => c.Id).Distinct().Count() != selected.Length)
@@ -71,27 +78,28 @@ internal sealed partial class Workspace
     }
 
     internal async Task<CompositionReview> ReviewCompositionAsync(Composition intent, CancellationToken token,
-        string? buildInput = null)
+        string? buildInput = null, string? candidate = null)
     {
         ValidateComposition(intent);
         CheckReference(intent);
         if (!PilotReady)
             throw new ArgumentException("Install the Core pilot on the worker before reviewing this recipe.");
+        var pair = candidate ?? CompositionDirectory(intent.HostPair);
         var scratch = Directory.CreateTempSubdirectory("rivetline-core-");
         try
         {
             var input = buildInput ?? Path.Combine(scratch.FullName, "preview");
             var docs = Directory.CreateDirectory(Path.Combine(input, "composition")).FullName;
-            var (plan, stock, available, addon) = await PlanCoreAsync(intent, docs, token);
+            var (plan, stock, available, addon) = await PlanCoreAsync(intent, docs, token, pair);
             var server = plan["targets"]![0]!;
             var studio = plan["targets"]![1]!;
-            var recipeBytes = await File.ReadAllBytesAsync(Path.Combine(pilot, "recipe.json"), token);
+            var recipeBytes = await File.ReadAllBytesAsync(Path.Combine(pair, "recipe.json"), token);
             var recipe = DistributionFiles.ReadSnapshot<DistributionRecipe>(recipeBytes).Model;
             if (recipe.Targets.Count != 2 || recipe.Source.Revision != (string?)plan["intent"]!["preset"]!["revision"])
                 throw new ArgumentException("The Core recipe and preset revisions differ.");
             var contexts = new Dictionary<string, string>();
             foreach (var (target, spec) in new[] { server, studio }.Zip(recipe.Targets))
-                contexts[spec.Name] = await ProjectTargetAsync(target, spec, input, scratch.FullName, buildInput != null, intent, token);
+                contexts[spec.Name] = await ProjectTargetAsync(target, spec, input, scratch.FullName, buildInput != null, intent, pair, token);
             await File.WriteAllBytesAsync(Path.Combine(input, "recipe.json"), recipeBytes, token);
             Write(Path.Combine(docs, "plan.json"), plan);
             var approval = new { intent = intent with { Approval = null }, plan, contexts,
@@ -113,21 +121,22 @@ internal sealed partial class Workspace
         finally { DistributionFiles.TryCleanup(() => scratch.Delete(true)); }
     }
 
-    private async Task CopyDeclarationsAsync(string docs, CancellationToken token)
+    private async Task CopyDeclarationsAsync(string pair, string docs, CancellationToken token)
     {
-        foreach (var file in new[] { "catalog", "mappings", "inventory", "preset", "core", "scheduling" })
-            await DistributionFiles.CopyAsync(Path.Combine(pilot, file + ".json"), Path.Combine(docs, file + ".json"), token);
+        foreach (var file in PairDeclarations)
+            await DistributionFiles.CopyAsync(Path.Combine(pair, file + ".json"), Path.Combine(docs, file + ".json"), token);
     }
 
     // Keep the original declarations separate from both resolved plans and any draft overrides.
-    internal async Task<object> InspectCoreAsync(CancellationToken token)
+    internal async Task<object> InspectCoreAsync(string? hostPair, CancellationToken token)
     {
         if (!PilotReady)
             throw new ArgumentException("Install the Core pilot on the worker to inspect this preset.");
+        var pair = CompositionDirectory(hostPair);
         var folder = Directory.CreateTempSubdirectory("rivetline-inspect-");
         try
         {
-            await CopyDeclarationsAsync(folder.FullName, token);
+            await CopyDeclarationsAsync(pair, folder.FullName, token);
             var core = await InvokePlannerAsync(folder.FullName, "core.json", token);
             var scheduling = await InvokePlannerAsync(folder.FullName, "scheduling.json", token);
             Task<string> Source(string name) => File.ReadAllTextAsync(Path.Combine(folder.FullName, name + ".json"), token);
@@ -144,9 +153,10 @@ internal sealed partial class Workspace
     }
 
     private async Task<(JsonNode Plan, JsonNode Stock, string[] Available, PackageArchive? AddOn)> PlanCoreAsync(
-        Composition intent, string docs, CancellationToken token)
+        Composition intent, string docs, CancellationToken token, string? pair = null)
     {
-        await CopyDeclarationsAsync(docs, token);
+        pair ??= CompositionDirectory(intent.HostPair);
+        await CopyDeclarationsAsync(pair, docs, token);
         JsonNode Document(string file) => JsonNode.Parse(File.ReadAllBytes(Path.Combine(docs, file + ".json")))!;
         var baseline = await InvokePlannerAsync(docs, "core.json", token);
         var stock = baseline["targets"]![0]!;
@@ -216,24 +226,24 @@ internal sealed partial class Workspace
         if (retain && addon is not null)
         {
             // Retaining the package explicitly also retains its mapped profile files.
-            foreach (var asset in PilotDocument("mappings")["rules"]!.AsArray().SelectMany(rule => rule!["assets"]!.AsArray()))
+            foreach (var asset in PilotDocument("mappings", pair)["rules"]!.AsArray().SelectMany(rule => rule!["assets"]!.AsArray()))
                 if ((string?)asset!["packageId"] == addon.Id) server["assets"]!.AsArray().Add(asset.DeepClone());
         }
         return (plan, stock, available, addon);
     }
 
     private async Task<string> ProjectTargetAsync(JsonNode target, TargetRecipe spec, string input,
-        string scratch, bool stage, Composition intent, CancellationToken token)
+        string scratch, bool stage, Composition intent, string pair, CancellationToken token)
     {
         var key = (string)target["id"]!;
         var profile = key == "server" ? "app" : "profile";
         var feed = key == "server" ? ServerFeed : "archives/studio/profile/packages";
-        if (spec.Name != key || spec.Platform != "linux/arm64" || spec.Platform != (string?)target["platform"] ||
-            spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || spec.BaseLayout != "bases/" + key ||
+        if (spec.Name != key || spec.Platform != (string?)target["platform"] ||
+            spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || (spec.BaseLayout is not null && spec.BaseLayout != "bases/" + key) ||
             spec.PackageFeed != feed || spec.PackageInventory != $"{key}/{profile}/nuplane.lock.json")
             throw new ArgumentException("The paired recipe does not match the reviewed platform and inputs.");
         var context = Path.Combine(input, key);
-        var hash = await DistributionFiles.SnapshotAsync(Path.Combine(pilot, key), context, token);
+        var hash = await DistributionFiles.SnapshotAsync(Path.Combine(pair, key), context, token);
         if (hash != "sha256:" + (string?)target["baselineContextSha256"])
             throw new ArgumentException($"The {key} context changed. Restore the pinned Core inputs.");
         var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
@@ -242,7 +252,7 @@ internal sealed partial class Workspace
             token.ThrowIfCancellationRequested();
             var name = new PackageSelection(package.Id, package.Version).FileName;
             if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
-            var path = key == "server" ? ArchivePath(package, Entries(intent)) : Path.Combine(pilot, feed, name);
+            var path = key == "server" ? ArchivePath(package, Entries(intent), pair) : Path.Combine(pair, feed, name);
             if (stage)
             {
                 var dest = Path.Combine(Directory.CreateDirectory(Path.Combine(input, feed)).FullName, name);
@@ -252,27 +262,30 @@ internal sealed partial class Workspace
             if (HashPackage(path) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
         }
-        var layout = Path.Combine(pilot, "bases", key);
-        if (stage)
-        {
-            var copy = Path.Combine(input, "bases", key);
-            await DistributionFiles.SnapshotAsync(layout, copy, token);
-            layout = copy;
-        }
         var digest = spec.BaseImage.Split("@sha256:").Last();
         if (digest.Length != 64 || !digest.All(char.IsAsciiHexDigitLower))
             throw new ArgumentException("Invalid Core base image pin.");
-        if (await DistributionFiles.HashAsync(Path.Combine(layout, "blobs/sha256", digest), token) != "sha256:" + digest)
-            throw new ArgumentException($"The {key} base index changed.");
+        if (spec.BaseLayout is { } relativeLayout)
+        {
+            var layout = Path.Combine(pair, relativeLayout);
+            if (stage)
+            {
+                var copy = Path.Combine(input, relativeLayout);
+                await DistributionFiles.SnapshotAsync(layout, copy, token);
+                layout = copy;
+            }
+            if (await DistributionFiles.HashAsync(Path.Combine(layout, "blobs/sha256", digest), token) != "sha256:" + digest)
+                throw new ArgumentException($"The {key} base index changed.");
+        }
         if (key == "server")
         {
-            ProjectCore(context, stage ? Path.Combine(input, feed) : null, target, packages, intent);
+            ProjectCore(context, stage ? Path.Combine(input, feed) : null, target, packages, intent, pair);
             hash = await DistributionFiles.SnapshotAsync(context, Path.Combine(scratch, "checked"), token);
         }
         return hash;
     }
 
-    private void ProjectCore(string context, string? feed, JsonNode target, PackageArchive[] packages, Composition intent)
+    private void ProjectCore(string context, string? feed, JsonNode target, PackageArchive[] packages, Composition intent, string pair)
     {
         const string epoch = "1970-01-01T00:00:00Z";
         void Profile(string path, object value) => File.WriteAllText(Path.Combine(context, path),
@@ -289,11 +302,12 @@ internal sealed partial class Workspace
         foreach (var asset in target["assets"]!.AsArray())
         {
             var package = packages.Single(p => p.Id == (string?)asset!["packageId"]);
-            using var zip = ZipFile.OpenRead(feed is null ? ArchivePath(package, Entries(intent)) : Path.Combine(feed, new PackageSelection(package.Id, package.Version).FileName));
+            using var zip = ZipFile.OpenRead(feed is null ? ArchivePath(package, Entries(intent), pair) : Path.Combine(feed, new PackageSelection(package.Id, package.Version).FileName));
             var destination = (string)asset!["destination"]!;
             if (destination != "app/profile-activities/" + Path.GetFileName(destination))
                 throw new ArgumentException("Unsupported Core activity path.");
             var path = Path.Combine(context, destination);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var entry = zip.GetEntry((string)asset["entry"]!) ?? throw new ArgumentException("Missing activity assembly.");
             entry.ExtractToFile(path);
             if (!OperatingSystem.IsWindows())

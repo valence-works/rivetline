@@ -13,6 +13,9 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   const mappingKey = capability && (draft?.hostMapping
     ? draft.hostMapping.id + '@' + draft.hostMapping.version : params?.get('mapping'));
   const query = new URLSearchParams();
+  const hostPair = draft?.hostPair ?? local?.composition.hostPair ?? params?.get('pair');
+  const inspection = '/composition-inspection' + (hostPair ? '?hostPair=' + encodeURIComponent(hostPair) : '');
+  if (hostPair) query.set('pair', hostPair);
   if (key) query.set('key', key);
   if (mappingKey) query.set('mapping', mappingKey);
   const base = '#/inspect/' + scope + (query.size ? '?' + query : '');
@@ -76,14 +79,14 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   let data, plan, rules;
   try {
     if (authored) {
-      const [reference, preview] = await Promise.all([snapshot ?? api('/composition-inspection'),
+      const [reference, preview] = await Promise.all([snapshot ?? api(inspection),
         api('/capabilities/preview', authored)]);
       data = { ...reference, authored: preview.plan, catalog: preview.catalog, mappings: preview.mappings };
     } else if (local) {
       const [result, bundle] = await Promise.all([api('/composition-reviews', local.composition),
         api('/presets/' + encodeURIComponent(local.key) + '/export')]);
       data = { local: result.plan, preset: bundle };
-    } else data = snapshot ?? await api('/composition-inspection');
+    } else data = snapshot ?? await api(inspection);
     if (!shell.isConnected) return;
     if (mappingKey) {
       const hostMapping = draft?.hostMapping ?? (await api('/host-mappings')).find(m => m.id + '@' + m.version === mappingKey);
