@@ -139,7 +139,10 @@ function table(headers, rows, searchLabel, section) {
       updateSelection();
     }
   });
-  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action);
+  const purge = restoringTrash && state.settings.permanentTrash
+    ? button('Delete permanently', event => showTrashDeletion(event.currentTarget, false, rows.filter(row => saved.selected.has(row.id))))
+    : null;
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action, purge);
   const boxes = new Map();
   let visible = [];
   let restoring = false;
@@ -154,6 +157,7 @@ function table(headers, rows, searchLabel, section) {
     count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
     clear.hidden = saved.selected.size === 0;
     action.disabled = clear.hidden || restoring;
+    if (purge) purge.disabled = action.disabled;
     if (restoringTrash) action.textContent = restoring ? 'Restoring…' : 'Restore selected';
   }
 
@@ -206,6 +210,7 @@ function task(title, contents, action, callback) {
   element('dialog-body').replaceChildren(node('div', { class: 'stack' }, contents));
   element('dialog-error').textContent = '';
   element('dialog-submit').textContent = action;
+  element('dialog-submit').hidden = false;
   element('dialog-submit').classList.remove('danger');
   submitTask = callback;
   element('task-dialog').showModal();
@@ -347,6 +352,44 @@ async function restoreSelected(rows, saved) {
   view.querySelector('input[type="search"]')?.focus();
 }
 
+async function showTrashDeletion(control, all, rows = []) {
+  const saved = listState;
+  control.disabled = true;
+  const request = { all, items: rows.map(row => row.item) };
+  try {
+    const preview = await api('/trash/delete-preview', request);
+    if (listState !== saved || element('task-dialog').open) return;
+    const ready = preview.entries.filter(entry => !entry.blockedBy);
+    const blocked = preview.entries.filter(entry => entry.blockedBy);
+    const types = { Recipe: 'Recipe', BaseImage: 'Base image', PackageSource: 'Package source', Build: 'Build', PackageVersion: 'Package version' };
+    const itemList = entries => node('ul', { class: 'purge-list' }, entries.map(entry => node('li', {},
+      node('div', {}, entry.name, node('small', { class: 'hint' }, ' · ' + types[entry.item.kind])),
+      entry.blockedBy ? p(entry.blockedBy, 'hint') : node('ul', { class: 'hint' }, entry.details.map(detail => node('li', {}, detail))))));
+    task(all ? 'Empty Trash' : 'Permanently delete selected items?', [
+      p(all ? 'This checks every item in Trash, including items hidden by search.' : 'Review the selected items and what will be removed.'),
+      ready.length ? p('Items listed for deletion cannot be restored from Trash.', 'hint') : p('There are no items ready for permanent deletion.', 'hint'),
+      node('div', { class: 'purge-preview stack', tabindex: 0, 'aria-label': 'Permanent deletion preview' },
+        ready.length ? node('section', {}, node('h3', {}, 'Will be deleted (' + ready.length + ')'), itemList(ready)) : null,
+        blocked.length ? node('section', {}, node('h3', {}, 'Will stay in Trash (' + blocked.length + ')'), itemList(blocked)) : null)
+    ], 'Delete ' + ready.length + (ready.length === 1 ? ' item' : ' items') + ' permanently', async () => {
+      const result = await api('/trash/delete', { ...request, fingerprint: preview.fingerprint });
+      for (const item of result.deleted) saved.selected.delete(trashItemKey(item));
+      if (listState !== saved) return;
+      await route();
+      if (listState !== saved) return;
+      const count = result.deleted.length;
+      const message = 'Permanently deleted ' + count + (count === 1 ? ' item.' : ' items.');
+      notice(result.cleanupPending ? message + ' Studio will retry clearing its local storage.' : message, result.cleanupPending);
+    });
+    element('dialog-submit').hidden = ready.length === 0;
+    confirmTrash();
+  } catch (error) {
+    if (listState === saved) showError(error);
+  } finally {
+    control.disabled = !all && !saved.selected.size;
+  }
+}
+
 function archiveTask(section, id, name, isArchived, packageVersion) {
   const [type, endpoint, effect] = trashTypes[section];
   const action = isArchived ? 'Restore' : 'Move to Trash';
@@ -391,7 +434,10 @@ function trashPage() {
   const contents = rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash', 'trash')
     : node('section', { class: 'empty' }, node('h2', {}, 'Trash is empty'));
   contents.classList.add('trash-items');
-  view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.'), contents);
+  const empty = rows.length && state.settings.permanentTrash
+    ? button('Empty Trash', event => showTrashDeletion(event.currentTarget, true))
+    : null;
+  view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.', [empty]), contents);
 }
 
 function browsePackages(source, selection = null, onSelectionChange = () => {}) {
@@ -1171,7 +1217,8 @@ function buildPage(id, token) {
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
-    node('div', { class: 'actions action-foot' }, link('Open recipe', directions('recipes', build.edition.id)))),
+    node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
+      ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     image ? panel('Verified OCI image',
       definitions([['Archive', image.archive], ['Platform', image.platform], ['Manifest digest', node('code', {}, image.imageManifestDigest)],
         ['Baked packages', image.packages.map(item => item.id + ' ' + item.version).join(', ')]]),

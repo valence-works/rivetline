@@ -58,6 +58,19 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
 
     public void Remove(Guid id) => File.Delete(SecretPath(id));
     public bool Exists(Guid id) => File.Exists(SecretPath(id));
+    internal void StageTrashDelete(Guid id, string operation) =>
+        File.Move(SecretPath(id), TrashPath(id, operation));
+
+    internal void FinishTrashDelete(Guid id, string operation, bool committed)
+    {
+        var path = TrashPath(id, operation);
+        if (committed)
+            File.Delete(path);
+        else if (File.Exists(path))
+            File.Move(path, SecretPath(id));
+    }
+
+    private string TrashPath(Guid id, string operation) => SecretPath(id) + "." + operation + ".purge";
     private IDataProtector Protector(Guid id) => protection.CreateProtector("NuGet feed credential v1", id.ToString("N"));
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }

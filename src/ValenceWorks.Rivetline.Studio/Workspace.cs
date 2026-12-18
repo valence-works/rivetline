@@ -40,6 +40,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
         defaultPlatform = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
+        permanentTrash = config.GetValue("RIVETLINE_STUDIO_WORKER", false),
         sampleSource = GetSource(Guid.Empty),
         package = new { id = PackageId, version = PackageVersion, source = "Bundled Hello sample" }
     };
@@ -84,6 +85,19 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     }
 
     internal StudioBuild Build(Guid id) => Read<StudioBuild>(BuildPath(id));
+
+    internal StudioBuild QueueBuild(Guid edition)
+    {
+        lock (edits)
+        {
+            var recipe = GetEdition(edition);
+            if (recipe.Archived)
+                throw new ArgumentException("Restore this recipe before starting a build.");
+            var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
+            Save(build);
+            return build;
+        }
+    }
 
     internal void Save(StudioBuild build)
     {
@@ -185,6 +199,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
 
     internal void Recover()
     {
+        RecoverTrashDeletes();
         RecoverWorkspaceImports();
         foreach (var build in AllBuilds().Where(build => build.Status is BuildStatus.Queued or BuildStatus.Running))
         {
@@ -338,6 +353,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             var review = saved.DependencyReviewId is { } reviewId ? GetDependencyReview(reviewId) : null;
             if (review is not null && !ReviewMatches(review, image.Id, source.Id, input.Platform, requested))
                 throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
+            if (review is not null)
+                foreach (var reviewSource in review.Packages.Select(package => package.SourceId).Distinct())
+                    GetSource(reviewSource);
             var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup, current?.Startup);
             if (startup is not null)
                 ValidateStartup(image, startup, review?.Packages.Select(package => package.Id) ?? requested.Select(package => package.Id));

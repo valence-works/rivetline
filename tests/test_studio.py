@@ -98,6 +98,53 @@ def verify_deleted_dependency(origin, settings, source, source_path, archive_pat
         api(origin, "/dependency-source-rules", rules)
 
 
+def verify_trash_deletion(origin, settings, package_bytes, build):
+    preview = "/trash/delete-preview"
+    delete = "/trash/delete"
+    source = api(origin, "/package-sources", {"name": "Temporary purge source"})
+    source_path = "/package-sources/" + source["id"]
+    package = api(origin, source_path + "/packages", package_bytes)
+    recipe = api(origin, "/editions", {"name": "Temporary purge recipe", "platform": settings["defaultPlatform"],
+                                     "sourceId": source["id"], "packages": [package]})
+    source_item = {"kind": "PackageSource", "id": source["id"]}
+    recipe_item = {"kind": "Recipe", "id": recipe["id"]}
+    version_item = {"kind": "PackageVersion", "id": source["id"], "package": package}
+    build_item = {"kind": "Build", "id": build["id"]}
+    expect_error(origin, preview, {"items": [source_item]}, "Trash changed")
+
+    api(origin, source_path + "/packages/archive", {"package": package, "archived": True})
+    api(origin, source_path + "/archive", {"archived": True})
+    blocked = api(origin, preview, {"items": [source_item, version_item]})
+    assert len(blocked["entries"]) == 2
+    assert all(recipe["name"] in entry["blockedBy"] for entry in blocked["entries"])
+    expect_error(origin, delete, {"items": [source_item, version_item], "fingerprint": blocked["fingerprint"]},
+                 "no items ready")
+
+    api(origin, "/editions/" + recipe["id"] + "/archive", {"archived": True})
+    api(origin, "/builds/" + build["id"] + "/archive", {"archived": True})
+    selected = {"items": [source_item, recipe_item, build_item]}
+    plan = api(origin, preview, selected)
+    assert {entry["item"]["kind"] for entry in plan["entries"]} == {"Recipe", "PackageSource", "Build"}
+    assert all(entry["blockedBy"] is None for entry in plan["entries"])
+    assert any("Studio package archive" in detail for entry in plan["entries"] for detail in entry["details"])
+
+    api(origin, "/editions/" + recipe["id"] + "/archive", {"archived": False})
+    expect_error(origin, delete, selected | {"fingerprint": plan["fingerprint"]}, "Trash changed")
+    assert any(item["id"] == source["id"] for item in api(origin, "/package-sources"))
+    assert api(origin, "/builds/" + build["id"])["archived"]
+
+    api(origin, "/editions/" + recipe["id"] + "/archive", {"archived": True})
+    whole_trash = api(origin, preview, {"all": True})
+    assert len(whole_trash["entries"]) > len(selected["items"])
+    plan = api(origin, preview, selected)
+    result = api(origin, delete, selected | {"fingerprint": plan["fingerprint"]})
+    assert {item["id"] for item in result["deleted"]} == {source["id"], recipe["id"], build["id"]}
+    assert not result["cleanupPending"]
+    expect_error(origin, "/builds/" + build["id"], None, "HTTP 404")
+    expect_error(origin, source_path + "/packages", None, "HTTP 404")
+    assert all(item["id"] != recipe["id"] for item in api(origin, "/editions"))
+
+
 def download(origin, job, kind, output):
     with request(origin, f"/api/builds/{job['id']}/downloads/{kind}") as response, output.open("wb") as stream:
         shutil.copyfileobj(response, stream)
@@ -264,6 +311,7 @@ def verify(origin, cli, proof):
     for field in ("basePlatformDigest", "packages", "platform"):
         assert receipt["targets"][0][field] == edition["receipt"]["targets"][0][field]
     run_image(replay_receipt, replay / receipt["targets"][0]["archive"], 404, proof)
+    verify_trash_deletion(origin, settings, package_bytes, original)
     (proof / "result.txt").write_text(
         "Hello returned HTTP 200. The second edition's exported lock replayed unchanged outside Studio.\n"
         "Hello Base retained its inputs after deletion. Fresh dependency resolution skipped deleted versions.\n"
