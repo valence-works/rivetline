@@ -3,13 +3,15 @@ trigger:
     include:
       - '*'
 
+pr: none
+
 parameters:
   - name: nugetAuthenticate
     type: boolean
     default: false
   - name: registryServiceConnection
     type: string
-    default: ''
+    default: disabled
 
 pool:
   vmImage: ubuntu-24.04
@@ -41,7 +43,7 @@ jobs:
         artifact: rivetline-distribution
         displayName: Save OCI archives and build evidence
 
-      - ${{ if ne(parameters.registryServiceConnection, '') }}:
+      - ${{ if ne(parameters.registryServiceConnection, 'disabled') }}:
           - task: Docker@2
             displayName: Authenticate to the registry
             condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))

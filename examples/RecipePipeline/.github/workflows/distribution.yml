@@ -23,6 +23,7 @@ jobs:
         shell: bash
         env:
           RIVETLINE_TOOL_FEED: ${{ vars.RIVETLINE_TOOL_FEED }}
+          NuGetPackageSourceCredentials_rivetline: ${{ secrets.RIVETLINE_TOOL_FEED_CREDENTIALS }}
         run: bash ci/build.sh "$RUNNER_TEMP/rivetline-distribution"
 
       - name: Save OCI archives and build evidence

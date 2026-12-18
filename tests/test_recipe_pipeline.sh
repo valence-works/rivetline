@@ -45,7 +45,7 @@ docker run -d --name "$registry_container" --network "$RIVETLINE_REGISTRY_NETWOR
     docker.io/library/registry@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2 >/dev/null
 port=$(docker port "$registry_container" 5000/tcp)
 registry_url="http://$port"
-curl --silent --show-error --fail --retry 10 --retry-connrefused --retry-delay 1 "$registry_url/v2/" >/dev/null
+curl --silent --show-error --fail --retry 10 --retry-all-errors --retry-delay 1 "$registry_url/v2/" >/dev/null
 
 cat > "$PIPELINE_PROOF/hooks/post-receive" <<'HOOK'
 #!/usr/bin/env bash
