@@ -21,6 +21,8 @@ if (workerMode)
     builder.Services.AddSingleton<Workspace>();
     builder.Services.AddSingleton<BuildQueue>();
     builder.Services.AddHostedService(services => services.GetRequiredService<BuildQueue>());
+    builder.Services.AddSingleton<RuntimeValidator>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<RuntimeValidator>());
 }
 else
 {
@@ -149,6 +151,8 @@ if (workerMode)
         Results.Accepted(value: await queue.EnqueueAsync(id, approval, token)));
     api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
+    api.MapPost("/builds/{id:guid}/validate-runtime", (Guid id, RuntimeValidator validator) =>
+        Results.Accepted($"/api/builds/{id}", validator.Enqueue(id)));
     api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
     api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
         Workspace.MoveToTrash(input, id => workspace.ArchiveBuild(id, true)));

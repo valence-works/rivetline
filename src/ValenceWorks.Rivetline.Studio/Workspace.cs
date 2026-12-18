@@ -16,7 +16,7 @@ internal sealed record Edition(Guid Id, string Name, string Platform, bool Hello
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
-    DistributionBuildFailure? Failure = null, bool Archived = false);
+    DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, FeedSecrets secrets, RemoteNuGet remote)

@@ -138,6 +138,20 @@ python3 -B tests/test_studio_contributions.py http://127.0.0.1:5187 http://127.0
 
 The capability check also runs Keelchart directly from the exported plan. Use `--planner /path/to/keelchart.dll` if you staged the CLI outside the default directory.
 
+### Validate Server startup (optional)
+
+In a saved Core recipe, expand **Added to Core** to see multiple added packages and versions. Select a timestamp in **Build history** to open that build. On a verified build, choose **Validate runtime** to start a check or **Run again** to replace its last result. You can leave the page during a check.
+
+Only run images you trust. This executes the built Server code on the worker's Docker engine. The worker checks the archive hash, loads the image by digest and starts a temporary container without network access, published ports or host mounts. It generates disposable development credentials. The check requires a Docker image store that supports OCI import and manifest IDs. The image may stay in Docker's local cache after the container is removed.
+
+A pass means the Server returned HTTP 200 from `/health/ready` within 60 seconds of startup. It does not exercise workflows, Elsa Studio, production credentials or external services. A failed check leaves the verified artifacts, lock, receipt and downloads intact. Correct the recipe and build again for a different composition.
+
+To exercise the UI with trusted local builds, give the browser test a verified, ready Core build with multiple added packages and optionally a second build that fails activation. It runs the checks and updates their latest results.
+
+```sh
+node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING_BUILD_ID]
+```
+
 ## Start with the Hello sample
 
 1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.

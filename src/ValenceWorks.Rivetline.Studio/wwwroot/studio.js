@@ -18,7 +18,8 @@ const phases = {
   ArtifactVerification: 'Verifying the OCI archive',
   Completion: 'Receipt committed'
 };
-const activeBuild = build => ['Queued', 'Running'].includes(build.status);
+const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
+const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build);
 const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
 let pageChange = 0;
 let refreshTimer;
@@ -1255,15 +1256,37 @@ function sourcesPage(id) {
   })), 'Search package sources', 'sources'));
 }
 
+function runtimePanel(build, token) {
+  const check = build.runtimeValidation;
+  const run = button(check ? 'Run again' : 'Validate runtime', async () => {
+    run.disabled = true;
+    try {
+      await api('/builds/' + build.id + '/validate-runtime', {});
+      if (pageChange === token) await route();
+    } catch (error) {
+      if (pageChange === token) {
+        run.disabled = false;
+        showError(error);
+      }
+    }
+  });
+  return panel('Runtime validation', p('Optional. Run a trusted Server image without network access using temporary development settings. This checks startup and readiness only.', 'hint'),
+    check ? node('div', { class: 'pills action-foot', role: 'status' }, status(check.status),
+      p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking Server readiness…')),
+      p(formatTime(check.updatedAt), 'hint')) : null,
+    build.archived || validating(build) ? null : node('div', { class: 'actions action-foot' }, run));
+}
+
 function buildPage(id, token) {
   if (!id) {
     view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
       id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.edition.name, build.status, build.edition.platform].join(' '),
+      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status].join(' '),
       columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
-        build.edition.platform, status(build.status)]
+        build.edition.platform, [status(build.status), build.runtimeValidation
+          ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null]]
     })), 'Search builds', 'builds'));
     if (state.builds.some(build => !build.archived && activeBuild(build))) scheduleBuildRefresh(token);
     return;
@@ -1289,6 +1312,8 @@ function buildPage(id, token) {
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
+    build.status === 'Verified' && build.edition.composition?.preset === 'elsa-core' &&
+      targets.some(t => t.name === 'server') && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
     ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
       (target.name === 'server' ? 'Server image' : 'Elsa Studio image'),
       definitions([['Archive', target.archive], ['Platform', target.platform],
@@ -1332,7 +1357,7 @@ function scheduleBuildRefresh(token, id) {
 
 function buildSignature(id, builds) {
   return builds.filter(build => !id || build.id === id)
-    .map(build => [build.id, build.status, build.phase, build.target, build.archived].join('/')).join('|');
+    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status].join('/')).join('|');
 }
 
 function backupsPage() {

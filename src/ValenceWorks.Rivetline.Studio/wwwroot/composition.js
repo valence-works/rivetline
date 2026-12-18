@@ -89,8 +89,9 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     advanced, deriving ? null : panel('Recipe', label('Recipe name', name))),
     node('aside', {}, panel(deriving ? 'Derived preset' : 'Your application', summary, error,
       node('div', { class: 'actions action-foot' }, deriving ? [author, link('Cancel', '#/presets', 'button')] : [next, save])),
-      recent.length ? panel('Build history', recent.map(b => node('div', { class: 'pills action-foot' },
-        link(formatTime(b.createdAt), directions('builds', b.id)), status(b.status)))) : null));
+      recent.length ? panel('Build history', ...recent.map(b => node('div', { class: 'pills action-foot' },
+        link(formatTime(b.createdAt), directions('builds', b.id)), status(b.status),
+        b.runtimeValidation ? node('small', { class: 'hint' }, 'Runtime · ' + b.runtimeValidation.status) : null))) : null));
   function edit() {
     if (deriving) {
       view.replaceChildren(heading('Derive preset', 'Change the inherited selections and save a new version. The base stays unchanged.'), content);
@@ -145,14 +146,18 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
 
   function installation(data) {
     const [server, studio] = data.plan.targets;
-    const added = data.addOn && server.packages.some(a => a.id === data.addOn.id);
+    const contributed = new Set(data.plan.reasons
+      .filter(r => r.kind === 'package' && r.sourceKind === 'contribution').map(r => r.id));
+    const packages = server.packages.filter(pkg => contributed.has(pkg.id) || pkg.id === data.addOn?.id)
+      .map(pkg => pkg.id + ' ' + pkg.version);
     return definitions([
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
       ['Server', server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
       ['Elsa Studio', studio.packages.length + ' packages · Unchanged'],
       ['Platform', server.platform],
-      ['Added to Core', server.packages.filter(pkg => data.plan.reasons.some(r => r.kind === 'package' && r.sourceKind === 'contribution' && r.id === pkg.id))
-        .map(pkg => pkg.id + ' ' + pkg.version).join(', ') || (added ? data.addOn.id + ' ' + data.addOn.version : 'No additional packages')],
+      ['Added to Core', packages.length > 1 ? node('details', {},
+        node('summary', {}, packages.length + ' packages'),
+        node('div', { class: 'pilot-list' }, packages.map(item => p(item)))) : packages[0] ?? 'No additional packages'],
       ['Configuration', draft.scheduling ? 'Set the interval when authoring a workflow.' : 'No new connection required.']
     ]);
   }

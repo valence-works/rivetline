@@ -189,10 +189,11 @@ internal sealed partial class Workspace
             var item = new TrashItem(TrashItemKind.Build, build.Id);
             if (!Includes(item))
                 continue;
-            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running;
+            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running || build.RuntimeValidation?.Active == true;
             entries.Add(new TrashDeletionEntry(item, $"{build.Edition.Name} · {build.CreatedAt:u}",
                 ["Build record and any stored inputs, image archives, locks, receipts, and CI bundles"],
-                isActive ? "This build is queued or running." : null));
+                build.RuntimeValidation?.Active == true ? "Runtime validation is in progress." :
+                    isActive ? "This build is queued or running." : null));
             if (!isActive)
             {
                 AddMove(BuildPath(build.Id));
