@@ -1,3 +1,5 @@
+import { inspectComposition } from './inspection.js';
+
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
 export function coreEditor(ui, recipe, current) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
@@ -19,14 +21,21 @@ export function coreEditor(ui, recipe, current) {
   const save = button('Save draft', () => persist(false));
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
-  const capability = node('label', { class: 'pilot-choice' }, schedule,
+  function inspect(scope) {
+    if (!state.settings.corePilot) return null;
+    const action = button('Inspect', () => inspectComposition(ui, scope, { draft, review }), 'text-action inspect-action');
+    action.setAttribute('aria-label', scope === 'core' ? 'Inspect Elsa Core' : 'Inspect Run on a schedule');
+    action.setAttribute('aria-haspopup', 'dialog');
+    return action;
+  }
+  const capability = node('div', { class: 'pilot-choice' }, node('label', {}, schedule,
     node('span', {}, node('strong', {}, 'Run on a schedule'),
-      p('Start workflows at recurring intervals or use a Timer in a workflow.', 'hint')));
+      p('Start workflows at recurring intervals or use a Timer in a workflow.', 'hint'))), inspect('scheduling'));
   const preset = node('div', { class: 'pilot-preset' },
     node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' }, 'E'),
     node('div', {}, node('strong', {}, 'Elsa Core'),
       p('Workflow authoring, execution and JavaScript. Includes Server and Elsa Studio.', 'hint')),
-    status('Selected'));
+    status('Selected'), inspect('core'));
   const choices = panel('Application preset', preset,
     !recipe && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
       ? link('Use the Hello sample instead', '#/recipes/new?preset=hello') : null);
@@ -162,10 +171,10 @@ export function coreEditor(ui, recipe, current) {
       edit();
     });
     const approve = button('Approve and build', () => persist(true, approve, back), 'primary');
-    const included = panel('Elsa Core', p('Server and Elsa Studio on Linux ARM64', 'hint'),
+    const included = panel('Elsa Core', inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
       node('div', { class: 'stack' }, installation(review)));
     const changes = panel('Changes to Core', node('div', { class: 'stack' },
-      draft.scheduling ? [node('strong', {}, 'Run on a schedule'),
+      draft.scheduling ? [node('div', { class: 'actions' }, node('strong', {}, 'Run on a schedule'), inspect('scheduling')),
         p('Recurring starts and the Timer activity share one Scheduling package.'),
         p('The Server will enable scheduled triggers and stage the activity. Elsa Studio stays unchanged.', 'hint')]
         : p('Run on a schedule is off.'),

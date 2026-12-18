@@ -27,6 +27,21 @@ def verify(origin, evidence, build):
     endpoint = "/composition-reviews"
     stock = api(origin, endpoint, core)
     review = api(origin, endpoint, scheduled)
+    inspection = api(origin, "/composition-inspection")
+    assert inspection["core"] == stock["plan"]
+    assert inspection["scheduling"] == review["plan"]
+    for key in ("preset", "catalog", "mappings"):
+        source = inspection[key]
+        pin = review["plan"]["intent"][key]
+        assert hashlib.sha256(source.encode()).hexdigest() == pin["sha256"]
+        assert json.loads(source)["id"] == pin["id"]
+    server = inspection["scheduling"]["targets"][0]
+    reasons = inspection["scheduling"]["reasons"]
+    for feature in server["closure"]:
+        for required in feature["requires"]:
+            assert any(r["target"] == "server" and r["kind"] == r["sourceKind"] == "feature"
+                       and r["source"] == feature["id"] and r["id"] == required for r in reasons)
+    print("Both inspector plans, original declaration hashes and feature dependency links passed.")
     assert review["plan"]["targets"][1] == stock["plan"]["targets"][1]
     assert len(review["addedFeatures"]) == 4 and len(review["addedDependencies"]) == 4
     addon = review["addOn"]

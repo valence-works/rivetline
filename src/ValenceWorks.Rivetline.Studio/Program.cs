@@ -105,6 +105,8 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
+        workspace.InspectCoreAsync(token));
     api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
         workspace.ReviewCompositionAsync(intent, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());

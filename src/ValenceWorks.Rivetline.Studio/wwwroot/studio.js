@@ -1,4 +1,5 @@
 import { coreEditor } from './composition.js';
+import { inspectComposition } from './inspection.js';
 
 const element = id => document.getElementById(id);
 const view = element('view');
@@ -1383,6 +1384,10 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
+    if (requested === 'inspect' && (id === 'core' || id === 'scheduling')) {
+      breadcrumbs('recipes', id === 'core' ? 'Elsa Core' : 'Run on a schedule');
+      return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
+    }
     const detail = id === 'new' ? 'Create recipe' : id && (
       section === 'recipes' ? recipes.find(item => item.id === id)?.name
         : section === 'bases' ? baseById(id)?.name

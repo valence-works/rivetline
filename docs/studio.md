@@ -40,6 +40,14 @@ The script publishes the pinned Keelchart CLI, checks both reference recipes and
 
 In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
 
+### Inspect Core and Scheduling
+
+Select **Inspect** beside **Elsa Core** or **Run on a schedule** while editing or reviewing a recipe. You can inspect Scheduling before selecting it. The drawer previews the effect of adding or removing it with your current overrides. The implementation details describe the original preset and its Scheduling mapping.
+
+Expand **Features** or **Packages** under Server or Elsa Studio to search the inventory. Select an item to see why it is included. Follow **Requires** or **What depends on this?** to explore the declared feature relationships in either direction. A package lists the active features it supplies. This pilot inventory has no NuGet dependency graph.
+
+Use **Back** to retrace your steps, **Close** or Escape to resume editing, or **Open full page** to inspect the same item in a new tab. Standalone pages show the reference composition. Unsaved choices stay in the editor. Expand the definitions to see the original preset, capability catalog and host mapping.
+
 ### Review and verify the pilot
 
 Studio sends the choices to `POST /api/composition-reviews`. The worker runs Keelchart, applies the result to a copy of the Core inputs and returns a digest covering the choices, plan, target contexts, recipe and planner revision. Before queuing a build, Studio repeats the review against the staged inputs and checks that the saved recipe and approval still match. The existing builder receives a paired Rivetline recipe. Manual recipes retain their usual NuGet resolution and approval flow.

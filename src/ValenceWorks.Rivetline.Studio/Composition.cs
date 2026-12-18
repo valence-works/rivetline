@@ -101,12 +101,38 @@ internal sealed partial class Workspace
         finally { DistributionFiles.TryCleanup(() => scratch.Delete(true)); }
     }
 
-    private async Task<(JsonNode Plan, JsonNode Stock, string[] Available, PackageArchive AddOn)> PlanCoreAsync(
-        Composition intent, string docs, CancellationToken token)
+    private async Task CopyDeclarationsAsync(string docs, CancellationToken token)
     {
         foreach (var file in new[] { "catalog", "mappings", "inventory", "preset", "core", "scheduling" })
             await DistributionFiles.CopyAsync(Path.Combine(pilot, file + ".json"), Path.Combine(docs, file + ".json"), token);
+    }
 
+    // Keep the original declarations separate from both resolved plans and any draft overrides.
+    internal async Task<object> InspectCoreAsync(CancellationToken token)
+    {
+        if (!PilotReady)
+            throw new ArgumentException("Install the Core pilot on the worker to inspect this preset.");
+        var folder = Directory.CreateTempSubdirectory("rivetline-inspect-");
+        try
+        {
+            await CopyDeclarationsAsync(folder.FullName, token);
+            var core = await InvokePlannerAsync(folder.FullName, "core.json", token);
+            var scheduling = await InvokePlannerAsync(folder.FullName, "scheduling.json", token);
+            Task<string> Source(string name) => File.ReadAllTextAsync(Path.Combine(folder.FullName, name + ".json"), token);
+            return new { core, scheduling, preset = await Source("preset"),
+                catalog = await Source("catalog"), mappings = await Source("mappings") };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            throw new ArgumentException("Unable to read the Core declarations. Check the worker’s Keelchart mount.", e);
+        }
+        finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
+    }
+
+    private async Task<(JsonNode Plan, JsonNode Stock, string[] Available, PackageArchive AddOn)> PlanCoreAsync(
+        Composition intent, string docs, CancellationToken token)
+    {
+        await CopyDeclarationsAsync(docs, token);
         JsonNode Document(string file) => JsonNode.Parse(File.ReadAllBytes(Path.Combine(docs, file + ".json")))!;
         var baseline = await InvokePlannerAsync(docs, "core.json", token);
         var stock = baseline["targets"]![0]!;
