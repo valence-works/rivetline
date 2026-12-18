@@ -1,0 +1,139 @@
+using System.IO.Compression;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record LocalCapability(string Id, string Version, string Title, string[] Contributions, string? PilotSha256 = null)
+{
+    [JsonIgnore] public string Key => Id + "@" + Version;
+}
+
+internal sealed record CapabilityPreview(LocalCapability Definition, JsonNode Plan, bool MatchesScheduling,
+    string Catalog, string Mappings);
+
+internal sealed partial class Workspace
+{
+    private string CapabilityFolder => Path.Combine(root, "capabilities");
+    private string CapabilityPath(LocalCapability item) => Path.Combine(CapabilityFolder, item.Key + ".json");
+
+    internal LocalCapability[] LocalCapabilities()
+    {
+        lock (edits)
+            return ReadDirectory<LocalCapability>(CapabilityFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+                .ThenByDescending(c => Version.Parse(c.Version)).ToArray();
+    }
+
+    private static void CheckCapability(LocalCapability item)
+    {
+        if (item is null) throw new ArgumentException("Missing capability declaration.");
+        CheckIdentity(item.Id, item.Version);
+        if (Label(item.Title, "capability") != item.Title || item.PilotSha256 is not { Length: 64 } ||
+            !item.PilotSha256.All(char.IsAsciiHexDigitLower) || item.Contributions is not { Length: > 0 and <= 2 } ||
+            item.Contributions.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 200) ||
+            item.Contributions.Distinct().Count() != item.Contributions.Length)
+            throw new ArgumentException("Choose one or both Scheduling contributions and a valid capability name.");
+    }
+
+    private void MergeCapabilities(IEnumerable<LocalCapability> items, Action<LocalCapability> add)
+    {
+        var existing = LocalCapabilities().ToDictionary(c => c.Key);
+        foreach (var item in items)
+        {
+            CheckCapability(item);
+            if (existing.TryAdd(item.Key, item)) add(item);
+            else if (!SameBackupRecord(existing[item.Key], item))
+                throw new ArgumentException($"Capability {item.Key} already exists with different contents.");
+        }
+    }
+
+    // Only the catalog membership changes. Rebind the verified mapping to the derived
+    // catalog without accepting native rules, package paths or executable code from authors.
+    private void BindCapabilities(LocalCapability[] items, string docs, JsonNode request)
+    {
+        var catalogFile = Path.Combine(docs, "catalog.json");
+        var mappingFile = Path.Combine(docs, "mappings.json");
+        var catalog = JsonNode.Parse(File.ReadAllBytes(catalogFile))!;
+        var mappings = JsonNode.Parse(File.ReadAllBytes(mappingFile))!;
+        var available = catalog["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
+        var pin = PilotPin();
+        foreach (var item in items.OrderBy(c => c.Key, StringComparer.Ordinal))
+        {
+            if (item.PilotSha256 != pin || item.Contributions.Any(id => !available.Contains(id)))
+                throw new ArgumentException($"Capability {item.Key} needs a different contribution or pilot revision.");
+            catalog["capabilities"]!.AsArray().Add(new { id = item.Key, title = item.Title, contributions = item.Contributions });
+            request["capabilities"]!.AsArray().Add(item.Key);
+        }
+
+        var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(catalog, Json));
+        catalog["id"] = "local.core";
+        mappings["catalogId"] = "local.core";
+        catalog["revision"] = revision;
+        mappings["catalogRevision"] = revision;
+        mappings["id"] = "local.core/mappings";
+        mappings["revision"] = revision;
+        Pin("catalog", catalogFile, catalog);
+        Pin("mappings", mappingFile, mappings);
+
+        void Pin(string kind, string file, JsonNode document)
+        {
+            File.Move(file, Path.Combine(docs, "stock-" + kind + ".json"));
+            Write(file, document);
+            request[kind] = new JsonObject
+            {
+                ["id"] = (string)document["id"]!, ["revision"] = revision,
+                ["sha256"] = Fingerprint(File.ReadAllBytes(file))
+            };
+        }
+    }
+
+    internal async Task<CapabilityPreview> PreviewCapabilityAsync(LocalCapability input, CancellationToken token,
+        bool save = false, Stream? export = null)
+    {
+        var pin = PilotPin();
+        if (input.PilotSha256 is not null && input.PilotSha256 != pin)
+            throw new ArgumentException("This capability requires a different Core pilot revision.");
+        var item = input with { Title = Label(input.Title, "capability"), PilotSha256 = pin };
+        CheckCapability(item);
+        item = item with { Contributions = item.Contributions.Order(StringComparer.Ordinal).ToArray() };
+        var folder = Directory.CreateTempSubdirectory("rivetline-capability-");
+        try
+        {
+            var docs = folder.FullName;
+            var intent = new Composition("elsa-core", false, Capabilities: [item]);
+            var (plan, _, _, _) = await PlanCoreAsync(intent, docs, token);
+            var baseline = Directory.CreateDirectory(Path.Combine(docs, "reference")).FullName;
+            await CopyDeclarationsAsync(baseline, token);
+            var scheduled = await InvokePlannerAsync(baseline, "scheduling.json", token);
+            var result = new CapabilityPreview(item, plan, JsonNode.DeepEquals(plan["targets"], scheduled["targets"]),
+                File.ReadAllText(Path.Combine(docs, "catalog.json")), File.ReadAllText(Path.Combine(docs, "mappings.json")));
+            if (export is not null)
+            {
+                using var zip = new ZipArchive(export, ZipArchiveMode.Create, leaveOpen: true);
+                foreach (var file in new[] { "intent", "catalog", "mappings", "inventory", "preset" })
+                    zip.CreateEntryFromFile(Path.Combine(docs, file + ".json"), file + ".json");
+            }
+            if (save)
+            {
+                lock (edits)
+                {
+                    if (File.Exists(CapabilityPath(item)))
+                        throw new ArgumentException("This capability version already exists. Choose another version or identifier.");
+                    Write(CapabilityPath(item), item);
+                }
+            }
+            return result;
+        }
+        finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
+    }
+
+    internal async Task<IResult> ExportCapabilityAsync(string key, CancellationToken token)
+    {
+        var item = LocalCapabilities().SingleOrDefault(c => c.Key == key) ?? throw new FileNotFoundException();
+        using var buffer = new MemoryStream();
+        await PreviewCapabilityAsync(item, token, export: buffer);
+        return Results.File(buffer.ToArray(), "application/zip", item.Key + ".keelchart.zip");
+    }
+}

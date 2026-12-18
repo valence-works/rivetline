@@ -1,3 +1,4 @@
+import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { coreEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
 import { catalogPage } from './catalog.js';
@@ -281,7 +282,8 @@ function recipesPage() {
   const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? 'Elsa Core') +
-      (recipe.composition.scheduling ? ' + Scheduling' : '') } : baseById(recipe.baseId);
+      (recipe.composition.scheduling ? ' + Scheduling' : '') +
+      (recipe.composition.capabilities ?? []).map(c => ' + ' + c.title).join('') } : baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
@@ -819,9 +821,14 @@ async function recipePage(id, query, token, deriving = false) {
         [link('Application presets', '#/presets', 'button')]));
       return;
     }
+    const capabilities = await api('/capabilities');
+    if (pageChange !== token) return;
+    const add = query.get('capability');
+    if (add && !capabilities.some(c => capabilityKey(c) === add))
+      return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task }, recipe, () => pageChange === token,
-      { addScheduling: query.get('add') === 'scheduling', local, deriving });
+      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add });
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1352,11 +1359,12 @@ function backupsPage() {
       file.value = '';
       const counts = [
         [imported.presets, 'local preset'],
+        [imported.capabilities, 'local capability', 'local capabilities'],
         [imported.recipes, 'recipe'],
         [imported.sources, 'package source'],
         [imported.bases, 'base image'],
         [imported.archives, 'package archive']
-      ].filter(([count]) => count).map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`);
+      ].filter(([count]) => count).map(([count, label, plural]) => count + ' ' + (count === 1 ? label : plural ?? label + 's'));
       const messages = [node('h3', {}, 'Import complete'),
         p(counts.length ? `Added ${new Intl.ListFormat('en').format(counts)}.` : 'This backup added no new items.')];
       if (imported.copies) messages.push(p('Studio marked copies of conflicting items as imported.', 'hint'));
@@ -1376,7 +1384,7 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains local presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
@@ -1397,6 +1405,18 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
+    if (section === 'capabilities' && id === 'new') {
+      breadcrumbs('capabilities', 'Create capability');
+      return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },
+        locationUrl.searchParams.get('from') === 'scheduling');
+    }
+    if (requested === 'inspect' && id === 'authored') {
+      const authored = (await api('/capabilities')).find(c => capabilityKey(c) === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('capabilities', authored?.title);
+      if (!authored) return view.replaceChildren(heading('Capability unavailable', 'Choose a saved local version.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'authored', { params: locationUrl.searchParams, authored });
+    }
     if (requested === 'inspect' && id === 'local') {
       const local = (await api('/presets')).find(p => p.key === locationUrl.searchParams.get('key'));
       if (pageChange !== token) return;

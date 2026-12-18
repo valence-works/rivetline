@@ -48,6 +48,17 @@ Open **Catalog → Application presets** to explore Elsa Core or **Catalog → C
 
 The pilot lists the worker's pinned local definitions. Hello remains available from **Recipes**. Without the pilot, both catalog pages offer setup guidance and a link back to the editor.
 
+### Create a local capability
+
+1. In **Catalog → Capabilities**, choose **Create capability** to start blank, or **Recreate Scheduling** to start with both contributions selected.
+2. Set a name, check the suggested identifier and enter an exact version such as `1.0.0`. Choose **Recurring workflow starts**, **Timer activity** or both. Expand **Feature details** and **Capability declaration** to see how those choices affect the plan.
+3. When you select both, Keelchart should produce the same Server and Elsa Studio targets as built-in Scheduling. The preview compares those targets before building. The new capability keeps its own identity and inclusion reasons.
+4. Choose **Save capability**. In the catalog, inspect the saved version, start a recipe or preview the change on an existing Core recipe. Local capabilities are also available while deriving a preset. Select a different identifier or version to save another definition. A recipe can select one version of each identifier.
+
+The pilot composes the two existing contributions using the worker's pinned Elsa mapping. Each recipe pins its selected declarations. A preset export includes the local capabilities it needs. Importing it restores those capabilities on a compatible worker and rejects conflicts. Workspace backups include the entire local capability catalog.
+
+**Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
+
 ### Save and reuse a local preset
 
 1. Open a new or existing Elsa Core recipe, choose capabilities and select **Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
@@ -83,7 +94,10 @@ To check persistence, inheritance, conflicts and cross-workspace import, use two
 
 ```bash
 python3 -B tests/test_studio_presets.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
+python3 -B tests/test_studio_capabilities.py http://127.0.0.1:5187 http://127.0.0.1:5188 --evidence "$EVIDENCE"
 ```
+
+The capability check also runs Keelchart directly from the exported plan. Use `--planner /path/to/keelchart.dll` if you staged the CLI outside the default directory.
 
 ## Start with the Hello sample
 

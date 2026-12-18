@@ -12,6 +12,7 @@ async function verify(page, origin) {
   const eligible = original.filter(r => !r.archived && r.composition?.preset === 'elsa-core' && !r.composition.scheduling);
 
   await page.goto(origin + '/#/presets');
+  assert.equal(await page.locator('body').evaluate(body => getComputedStyle(body).display), 'grid');
   const search = page.getByRole('searchbox', { name: 'Search application presets' });
   await search.fill('ActivitiesControlFlow');
   const core = page.locator('.catalog-entry').filter({ has: page.getByRole('link', { name: 'Elsa Core', exact: true }) });
@@ -25,26 +26,35 @@ async function verify(page, origin) {
   await page.keyboard.press('Escape');
   await core.getByRole('link', { name: 'Create recipe' }).click();
   await page.getByText('157 packages', { exact: false }).first().waitFor();
-  assert.equal(await page.locator('.pilot-choice input').isChecked(), false);
+  assert.equal(await page.locator('.pilot-choice input').first().isChecked(), false);
 
   await capabilities.click();
   const query = page.getByRole('searchbox', { name: 'Search capabilities' });
   await query.fill('WorkflowsRuntimeScheduleCalculation');
-  await button('Inspect').click();
+  const builtIn = page.locator('.catalog-entry').filter({ has: page.locator('a[href="#/inspect/scheduling"]') });
+  await builtIn.getByRole('link', { name: 'Recreate Scheduling' }).click();
+  await page.getByText('Matches built-in Scheduling on both targets.').waitFor();
+  const contributions = page.locator('.capability-editor input[type=checkbox]');
+  assert.equal(await contributions.count(), 2);
+  await contributions.first().uncheck();
+  await page.getByText('Includes part of Scheduling.', { exact: false }).waitFor();
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  await query.fill('WorkflowsRuntimeScheduleCalculation');
+  await builtIn.getByRole('button', { name: 'Inspect' }).click();
   await drawer.getByText('Required dependencies (4)').click();
   await drawer.getByRole('button', { name: /WorkflowsRuntimeScheduleCalculation/ }).click();
   await drawer.getByText('Run on a schedule → Timer activity → KernelActivitiesScheduling').waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await query.inputValue(), 'WorkflowsRuntimeScheduleCalculation');
-  await page.getByRole('link', { name: 'Run on a schedule' }).click();
+  await builtIn.getByRole('link', { name: 'Run on a schedule' }).click();
   await page.locator('#breadcrumbs a[href="#/capabilities"]').click();
-  await page.getByRole('link', { name: 'Create recipe' }).click();
+  await builtIn.getByRole('link', { name: 'Create recipe' }).click();
   await page.getByText('158 packages', { exact: false }).first().waitFor();
-  assert.equal(await page.locator('.pilot-choice input').isChecked(), true);
+  assert.equal(await page.locator('.pilot-choice input').first().isChecked(), true);
 
   await capabilities.click();
   await query.waitFor();
-  const add = button('Add to existing recipe');
+  const add = builtIn.getByRole('button', { name: 'Add to existing recipe' });
   assert.equal(await add.isVisible(), eligible.length > 0);
   if (eligible.length) {
     await add.click();
@@ -53,7 +63,7 @@ async function verify(page, origin) {
     await picker.selectOption(eligible[0].id);
     await button('Open recipe').click();
     await page.getByText('Scheduling is selected for review.', { exact: false }).waitFor();
-    assert.equal(await page.locator('.pilot-choice input').isChecked(), true);
+    assert.equal(await page.locator('.pilot-choice input').first().isChecked(), true);
     assert.equal(await page.getByLabel('Recipe name').inputValue(), eligible[0].name);
   }
   assert.deepEqual(await editions(), original);

@@ -19,13 +19,14 @@ export function savePreset(ui, draft, base, deriving) {
   const advanced = draft.package != null || draft.preparedStarts != null || Object.keys(draft.features).length ||
     base?.composition.package != null || base?.composition.preparedStarts != null || Object.keys(base?.composition.features ?? {}).length;
   task(deriving ? 'Save derived preset' : 'Save as preset', [
-    p('Based on ' + presetName(base) + ' · Scheduling ' + (draft.scheduling ? 'on' : 'off')),
+    p('Based on ' + presetName(base) + (draft.scheduling ? ' · Includes built-in Scheduling' : '')),
+    draft.capabilities?.length ? p('Local capabilities · ' + draft.capabilities.map(c => c.title + ' ' + c.version).join(', '), 'hint') : null,
     label('Preset name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)),
     label('Description (optional)', description),
     advanced ? node('label', { class: 'check' }, include, 'Include changes to Advanced settings') : null,
     p('Saved versions are fixed. Use another version or derive a preset to make changes.', 'hint')
   ], 'Save preset', async () => {
-    const composition = include.checked ? draft : { ...base?.composition, preset: 'elsa-core', scheduling: draft.scheduling };
+    const composition = include.checked ? draft : { ...base?.composition, preset: 'elsa-core', scheduling: draft.scheduling, capabilities: draft.capabilities };
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';
@@ -37,7 +38,7 @@ export function savePreset(ui, draft, base, deriving) {
 export function importPreset(ui) {
   const { node, label, p, api, task, navigate } = ui;
   const file = node('input', { type: 'file', required: true, accept: '.json,application/json' });
-  const preview = p('Choose a preset JSON file. Its base versions will be imported with it.', 'hint');
+  const preview = p('Choose a preset JSON file. Base versions and referenced local capabilities will be imported with it.', 'hint');
   async function read() {
     const selected = file.files[0];
     if (!selected || selected.size > 2 * 1024 * 1024) throw new Error('Choose a preset file up to 2 MiB.');
@@ -70,9 +71,10 @@ export function localCard(ui, entry) {
       node('div', {}, node('h2', {}, link(info.name, '#/inspect/local?key=' + encoded(key), 'catalog-name')),
         p(key, 'hint')), node('span', { class: 'status' }, 'Local')),
     info.description ? p(info.description) : null,
-    p('Based on ' + parent + ' · Scheduling ' + (composition.scheduling ? 'on' : 'off') +
+    p('Based on ' + parent + (composition.scheduling ? ' · Includes built-in Scheduling' : '') +
       (composition.package != null || composition.preparedStarts != null || Object.keys(composition.features).length
         ? ' · Advanced settings' : ''), 'hint'),
+    composition.capabilities?.length ? p(composition.capabilities.map(c => c.title + ' ' + c.version).join(' · '), 'hint') : null,
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?preset=' + encoded(key)),
       inspect, link('Derive preset', deriveLink(key), 'button'), link('Export', '/api/presets/' + encoded(key) + '/export', 'button')));
 }

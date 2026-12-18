@@ -8,7 +8,8 @@ internal sealed record SavePreset(string Id, string Version, string Name, string
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record LocalPreset(string Id, string Version, string Name, string? Description, string PilotSha256,
-    string? Parent, bool? Scheduling, string? Package, string? PreparedStarts, SortedDictionary<string, bool?> Features)
+    string? Parent, bool? Scheduling, string? Package, string? PreparedStarts, SortedDictionary<string, bool?> Features,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
@@ -32,12 +33,18 @@ internal sealed partial class Workspace
             .. File.ReadAllBytes(Path.Combine(pilot, "scheduling.json"))]);
     }
 
+    private static void CheckIdentity(string id, string version)
+    {
+        if (id is not { Length: <= 64 } ||
+            !Regex.IsMatch(id, @"\A[a-z0-9]+([.-][a-z0-9]+)*\z") ||
+            version is not { Length: <= 32 } || !Regex.IsMatch(version, @"\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\z"))
+            throw new ArgumentException("Use a lowercase identifier such as team.orders and an exact version such as 1.0.0.");
+    }
+
     private static void CheckDefinition(LocalPreset preset)
     {
-        if (preset is null || preset.Id is not { Length: <= 64 } ||
-            !Regex.IsMatch(preset.Id, @"\A[a-z0-9]+([.-][a-z0-9]+)*\z") ||
-            preset.Version is not { Length: <= 32 } || !Regex.IsMatch(preset.Version, @"\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}\z"))
-            throw new ArgumentException("Use a lowercase identifier such as team.orders and an exact version such as 1.0.0.");
+        if (preset is null) throw new ArgumentException("Missing preset definition.");
+        CheckIdentity(preset.Id, preset.Version);
         if (Label(preset.Name, "preset") != preset.Name || preset.Description?.Length > 300 ||
             preset.PilotSha256 is not { Length: 64 } || !preset.PilotSha256.All(char.IsAsciiHexDigitLower) ||
             preset.Features is null || preset.Features.Count > 128 ||
@@ -80,7 +87,7 @@ internal sealed partial class Workspace
             foreach (var (feature, enabled) in layer.Features)
                 if (enabled is bool value) intent.Features![feature] = value;
                 else intent.Features!.Remove(feature);
-            intent = intent with { Scheduling = layer.Scheduling ?? intent.Scheduling,
+            intent = intent with { Capabilities = layer.Capabilities ?? intent.Capabilities, Scheduling = layer.Scheduling ?? intent.Scheduling,
                 Package = Apply(layer.Package, intent.Package), PreparedStarts = Apply(layer.PreparedStarts, intent.PreparedStarts) };
             ValidateComposition(intent);
         }
@@ -104,6 +111,8 @@ internal sealed partial class Workspace
 
     private void CheckReference(Composition intent)
     {
+        if (intent.Capabilities is { Length: > 0 } selected)
+            MergeCapabilities(selected, c => throw new ArgumentException($"Missing local capability {c.Key}."));
         if (intent.LocalPreset is { } key && ExportPreset(key).Presets[^1].PilotSha256 != PilotPin())
             throw new ArgumentException("This preset requires a different Core pilot revision.");
     }
@@ -122,7 +131,8 @@ internal sealed partial class Workspace
             else if (!previous.Features.TryGetValue(key, out var old) || old != value) changes[key] = value;
         var item = new LocalPreset(request.Id, request.Version, Label(request.Name, "preset"), request.Description?.Trim(),
             PilotPin(), parent, previous.Scheduling == current.Scheduling ? null : current.Scheduling,
-            Change(previous.Package, current.Package), Change(previous.PreparedStarts, current.PreparedStarts), changes);
+            Change(previous.Package, current.Package), Change(previous.PreparedStarts, current.PreparedStarts), changes,
+            SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? []);
         CheckDefinition(item);
         await ReviewCompositionAsync(current with { Approval = null }, token);
         lock (edits)
@@ -176,12 +186,14 @@ internal sealed partial class Workspace
             var writes = new List<ImportWrite>();
             try
             {
-                var catalog = MergePresets(bundle.Presets, item =>
+                void Stage<T>(string destination, T value)
                 {
                     var path = Guid.NewGuid().ToString("N") + ".json";
-                    Write(Path.Combine(staging, path), item);
-                    writes.Add(new(path, Path.GetRelativePath(root, PresetPath(item))));
-                });
+                    Write(Path.Combine(staging, path), value);
+                    writes.Add(new(path, Path.GetRelativePath(root, destination)));
+                }
+                var catalog = MergePresets(bundle.Presets, item => Stage(PresetPath(item), item));
+                MergeCapabilities(bundle.Presets.SelectMany(p => p.Capabilities ?? []), c => Stage(CapabilityPath(c), c));
                 PublishImport(staging, writes);
                 return ResolvePreset(parent!, catalog);
             }

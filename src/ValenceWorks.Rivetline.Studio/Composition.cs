@@ -11,7 +11,8 @@ namespace ValenceWorks.Rivetline.Studio;
 // Authoring intent belongs to Studio. The distribution SDK only receives a normal paired recipe.
 internal sealed record Composition(string Preset, bool Scheduling, Dictionary<string, bool>? Features = null,
     bool? Package = null, bool? PreparedStarts = null, string? Approval = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null);
 internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
     string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
     PackageArchive AddOn);
@@ -32,6 +33,9 @@ internal sealed partial class Workspace
 
     private static void ValidateComposition(Composition intent)
     {
+        foreach (var item in intent.Capabilities ?? []) CheckCapability(item);
+        if (intent.Capabilities is { } selected && selected.Select(c => c.Id).Distinct().Count() != selected.Length)
+            throw new ArgumentException("Select only one version of each local capability.");
         if (intent.Preset != "elsa-core" || intent.Features?.Count > 128 ||
             intent.Features?.Keys.Any(k => string.IsNullOrWhiteSpace(k) || k.Length > 200) == true)
             throw new ArgumentException("Choose Elsa Core and valid Server feature names.");
@@ -145,10 +149,13 @@ internal sealed partial class Workspace
         var edits = intent.Features ?? [];
         if (edits.Keys.Except(available).Any())
             throw new ArgumentException("One of the selected features is unavailable on this Server.");
-        if (intent.Package == false && intent.Scheduling)
-            throw new ArgumentException($"Run on a schedule requires {addon.Id}. Reset its package override or remove the capability.");
+        var requiresPackage = intent.Scheduling || intent.Capabilities is { Length: > 0 };
+        if (intent.Package == false && requiresPackage)
+            throw new ArgumentException($"Scheduling requires {addon.Id}. Reset its package override or remove the selected capabilities.");
 
         var request = Document(intent.Scheduling ? "scheduling" : "core");
+        if (intent.Capabilities is { Length: > 0 } selectedCapabilities)
+            BindCapabilities(selectedCapabilities, docs, request);
         foreach (var (feature, selected) in edits.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             request[selected ? "enable" : "remove"]!.AsArray().Add(new { target = "server", feature });
         if (intent.PreparedStarts is { } prepared)
@@ -157,7 +164,7 @@ internal sealed partial class Workspace
 
         // Keelchart pilot-1 accepts exact packages on presets. Preserve the stock pin and
         // materialize a derived preset for an independently retained Advanced package.
-        if (intent.Package == true && !intent.Scheduling)
+        if (intent.Package == true && !requiresPackage)
         {
             var preset = Document("preset");
             preset["targets"]![0]!["packages"]!.AsArray().Add(JsonSerializer.SerializeToNode(addon, Json));
@@ -173,7 +180,7 @@ internal sealed partial class Workspace
             plan["targets"]!.AsArray().Count != 2 || (string?)studio["id"] != "studio")
             throw new ArgumentException("The Core pilot must preserve the paired Elsa Studio target.");
 
-        if (intent.Package == true && !intent.Scheduling)
+        if (intent.Package == true && !requiresPackage)
         {
             // Retaining the package explicitly also retains its mapped profile files.
             foreach (var asset in Document("mappings")["rules"]!.AsArray().SelectMany(rule => rule!["assets"]!.AsArray()))

@@ -87,7 +87,11 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         return AllBuilds().Where(build => build.Edition.Id == edition).OrderByDescending(build => build.CreatedAt).ToArray();
     }
 
-    internal StudioBuild Build(Guid id) => Read<StudioBuild>(BuildPath(id));
+    internal StudioBuild Build(Guid id)
+    {
+        // A shared workspace mount can briefly hide a record during a progress update.
+        lock (edits) return Read<StudioBuild>(BuildPath(id));
+    }
 
     internal async Task<StudioBuild> QueueBuildAsync(Guid edition, string? approval, CancellationToken token)
     {
@@ -457,7 +461,10 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         }
     }
 
-    private IEnumerable<StudioBuild> AllBuilds() => ReadDirectory<StudioBuild>(Path.Combine(root, "builds"));
+    private IEnumerable<StudioBuild> AllBuilds()
+    {
+        lock (edits) return ReadDirectory<StudioBuild>(Path.Combine(root, "builds")).ToArray();
+    }
     private string EditionPath(Guid id) => Path.Combine(root, "editions", $"{id:N}.json");
     private string BuildPath(Guid id) => Path.Combine(root, "builds", $"{id:N}.json");
     private string BuildDirectory(Guid id) => Path.Combine(root, "builds", $"{id:N}");

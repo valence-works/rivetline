@@ -105,6 +105,13 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities());
+    api.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+        workspace.PreviewCapabilityAsync(input, token));
+    api.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+        workspace.PreviewCapabilityAsync(input, token, save: true));
+    api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
+        workspace.ExportCapabilityAsync(key, token));
     api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());
     api.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
         workspace.SavePresetAsync(request, token));
