@@ -31,6 +31,7 @@ try
     {
         Check(worker.Services.GetService<IStudioEntitlements>() is null, "Worker applied a plan");
         CheckWorkerFeatures(worker, false, true, true);
+        await CheckMountedFoldersAsync(worker);
         Check(HasRoute(worker, "/api/settings") && HasRoute(worker, "/api/capabilities/preview")
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
@@ -68,6 +69,7 @@ try
     await using (var production = StudioHosting.Build(Builder(cloud: true, production: true)))
     {
         CheckWorkerFeatures(production, false, false, false);
+        CheckNoFolderBrowser(production);
         Check(production.Services.GetRequiredService<IStudioEntitlements>() is PreviewEntitlements, "Production policy");
         _ = production.Services.GetRequiredService<CloudBuildJobs>();
         _ = production.Services.GetRequiredService<CloudWorkspaceFiles>();
@@ -91,6 +93,15 @@ try
         "Only cloud workspace owners can manage templates");
     Check(HasRoute(hosted, "/api/w/{workspaceId:guid}/recipe-templates/manage") && !HasRoute(hosted, "/api/recipe-templates/manage"),
         "Cloud templates must be scoped to a workspace");
+    CheckNoFolderBrowser(hosted);
+    var tenant = access.Open(workspaceId, null);
+    Reject<FeedConnectionException>(() => tenant.BrowseFolders(".", 0, default));
+    try
+    {
+        await tenant.CreateSourceAsync(new SourceInput("Folder", FeedKind.Folder, "."), default);
+        throw new InvalidOperationException("Hosted workspaces must reject direct folder connections");
+    }
+    catch (FeedConnectionException failure) when (failure.Message.Contains("self-hosted", StringComparison.Ordinal)) { }
     var policy = hosted.Services.GetRequiredService<IStudioEntitlements>();
     Check(policy is PreviewEntitlements && policy.BuildWindow == TimeSpan.FromHours(24), "Cloud Preview policy");
     policy.RequireWorkspaceCapacity(4);
@@ -154,6 +165,8 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
     config["RIVETLINE_RECIPE_TEMPLATES"] = null;
     config["RIVETLINE_WORKSPACE"] = root.FullName;
+    config["RIVETLINE_LOCAL_FEED_ROOT"] = Path.Combine(root.FullName, "mount");
+    config["RIVETLINE_FEED_MOUNT_LABEL"] = "/host/packages";
     config["Cloud:Issuer"] = "https://login.example.test";
     config["Cloud:PublicOrigin"] = "https://studio.example.test";
     config["Cloud:ClientId"] = "test";
@@ -271,6 +284,65 @@ static async Task CheckDisabledRestartAsync(WebApplication app, Workspace worksp
     {
         await app.StopAsync();
     }
+}
+
+static void CheckNoFolderBrowser(WebApplication app)
+{
+    Check(!HasRoute(app, "/api/mounted-folders") && !HasRoute(app, "/api/w/{workspaceId:guid}/mounted-folders"),
+        "Cloud must not expose the worker's directory browser");
+}
+
+static async Task CheckMountedFoldersAsync(WebApplication worker)
+{
+    Check(HasRoute(worker, "/api/mounted-folders"), "Worker directory browser");
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    var root = worker.Configuration["RIVETLINE_LOCAL_FEED_ROOT"]!;
+    var team = Directory.CreateDirectory(Path.Combine(root, "Team A")).FullName;
+    var packages = Directory.CreateDirectory(Path.Combine(team, "packages")).FullName;
+    var outside = Directory.CreateDirectory(Path.Combine(root, "..", "outside")).FullName;
+    File.WriteAllText(Path.Combine(root, "private.txt"), "not a folder");
+    if (!OperatingSystem.IsWindows())
+    {
+        Directory.CreateSymbolicLink(Path.Combine(root, "link"), outside);
+        Reject<FeedConnectionException>(() => workspace.BrowseFolders("link", 0, default));
+    }
+    foreach (var invalid in new[] { "../outside", root, "Team A/../../outside", "missing", @"..\outside" })
+        Reject<FeedConnectionException>(() => workspace.BrowseFolders(invalid, 0, default));
+    var listing = workspace.BrowseFolders(".", 0, default);
+    Check(listing.Children is ["Team A"] && listing.Folder.Location == ".", "Only usable child directories");
+    var child = workspace.BrowseFolders("Team A", 0, default);
+    Check(child.Children is ["packages"] && child.Folder.HostPath == "/host/packages/Team A"
+        && child.Folder.WorkerPath == team, "Worker and host paths");
+    for (var i = 0; i < 50; i++) Directory.CreateDirectory(Path.Combine(root, $"child-{i:00}"));
+    var first = workspace.BrowseFolders(".", 0, default);
+    Check(first.Children.Length == 50 && first.NextOffset == 50 &&
+        workspace.BrowseFolders(".", 50, default).Children is ["Team A"], "Paginated subfolders");
+
+    var source = await workspace.CreateSourceAsync(new SourceInput("Team", FeedKind.Folder, "Team A"), default);
+    Check(source.Location == "Team A", "Only the portable location is saved");
+    Task<PackagePage> Browse(string query = "", bool prerelease = false) =>
+        workspace.BrowseAsync(source.Id, query, prerelease, 0, default);
+    Check((await Browse()).Inventory is { Packages: 0, Versions: 0 }, "Empty connected folder");
+    void Package(string id, string version)
+    {
+        using var archive = ZipFile.Open(Path.Combine(packages, $"{id}.{version}.nupkg"), ZipArchiveMode.Create);
+        using var writer = new StreamWriter(archive.CreateEntry(id + ".nuspec").Open());
+        writer.Write($"<package><metadata><id>{id}</id><version>{version}</version></metadata></package>");
+    }
+    Package("Team.Scheduling", "1.0.0-preview");
+    File.WriteAllText(Path.Combine(packages, "invalid.nupkg"), "not an archive");
+    Check(await Browse() is { Packages.Count: 0, Inventory: { Packages: 1, Versions: 1, Prereleases: 1,
+        HasMatchingPrereleases: true } }, "Prerelease-only folder and skipped invalid archive");
+    Package("Team.Stable", "1.0.0");
+    Package("Team.Stable", "1.1.0-preview");
+    Check(await Browse() is { Packages: [{ Version: "1.0.0" }], Inventory: { Packages: 2, Versions: 3, Prereleases: 2 } },
+        "Whole-source totals and stable default");
+    Check((await Browse("team.sch*")).Inventory!.HasMatchingPrereleases &&
+        !(await Browse("unrelated")).Inventory!.HasMatchingPrereleases, "Search-specific prerelease hint");
+    Check((await Browse("team.sch*", true)).Packages is [{ Id: "Team.Scheduling" }], "Show matching prereleases");
+    Directory.Move(team, Path.Combine(root, "moved"));
+    Reject<FeedConnectionException>(() => workspace.Packages(source.Id));
+    Console.WriteLine("Passed mounted folder navigation, isolation, source totals and prerelease filtering.");
 }
 
 static bool HasRoute(WebApplication app, string path) =>
