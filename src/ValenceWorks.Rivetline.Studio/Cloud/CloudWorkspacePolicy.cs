@@ -24,6 +24,8 @@ internal sealed partial class Workspace
     internal Edition HostedBuildEdition(Guid id)
     {
         var edition = GetEdition(id);
+        if (edition.Composition is not null)
+            throw new ArgumentException("Application profiles require a local worker.");
         if (edition.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         if (edition.Platform != "linux/amd64")

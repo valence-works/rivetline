@@ -1,0 +1,26 @@
+services:
+  catalog:
+    build:
+      context: .
+      dockerfile: src/ValenceWorks.Rivetline.Studio/Dockerfile
+      target: studio
+    environment:
+      RIVETLINE_CATALOG_HOST: "true"
+    networks: [default, readers]
+    ports:
+      - "127.0.0.1:${RIVETLINE_CATALOG_PORT:-5188}:8080"
+    volumes:
+      - catalog-data:/catalog-data
+      - catalog-reader:/catalog-reader
+      - catalog-connections:/local-catalogs
+  worker:
+    depends_on:
+      - catalog
+    volumes:
+      - catalog-connections:/local-catalogs:ro
+networks:
+  readers:
+volumes:
+  catalog-reader:
+  catalog-data:
+  catalog-connections:

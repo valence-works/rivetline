@@ -1,0 +1,72 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+// Operator-owned data, never supplied by an imported preset or a browser.
+internal sealed record ReadinessProbe(string Target, int Port, string Path, string? FailureMarker,
+    Dictionary<string, string> Environment);
+
+internal sealed record ApplicationProfile(string Preset, string Name, string Description, string Primary,
+    Dictionary<string, string> Targets, string Baseline, string Reference, string Capability,
+    string DescriptionOfCapability, string Configuration, JsonObject Labels, string Manifest, string RuntimeKind,
+    string AssetDirectory, string LocalCatalog, ReadinessProbe? Readiness)
+{
+    internal static ApplicationProfile? Load(string root)
+    {
+        var path = Path.Combine(root, "application.json");
+        if (!File.Exists(path)) return null;
+        var app = JsonSerializer.Deserialize<ApplicationProfile>(File.ReadAllBytes(path), JsonSerializerOptions.Web)
+            ?? throw new InvalidDataException("Missing application profile.");
+        foreach (var id in app.Targets.Keys.Append(app.Baseline).Append(app.Reference).Append(app.Preset))
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z0-9][a-z0-9._-]*\z"))
+                throw new InvalidDataException("Invalid application identifier.");
+        if (!app.Targets.ContainsKey(app.Primary) || app.Baseline == app.Reference ||
+            app.Readiness is { } probe && (!app.Targets.ContainsKey(probe.Target) || probe.Port is < 1 or > 65535 ||
+                !probe.Path.StartsWith('/') || probe.Path.Any(char.IsControl) ||
+                probe.Environment.Any(p => p.Key.Contains('=') || p.Key.Any(char.IsControl) || p.Value.Any(char.IsControl))))
+            throw new InvalidDataException("Invalid application targets or readiness probe.");
+        Relative(app.AssetDirectory);
+        return app;
+    }
+
+    internal static string Relative(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || path.Contains('\\') || path.Contains(':') ||
+            path.Split('/').Any(s => s is "" or "." or ".."))
+            throw new ArgumentException("Expected a relative profile path.");
+        return path;
+    }
+}
+
+internal sealed partial class Workspace
+{
+    private readonly ApplicationProfile? application = config.GetValue("Cloud:Enabled", false) ? null : ApplicationProfile.Load(
+        Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart"));
+    internal ApplicationProfile App => application ?? throw new ArgumentException("Mount the application profile on the worker.");
+    private TargetRecipe? primaryRecipe;
+    private TargetRecipe PrimaryRecipe => primaryRecipe ??= DistributionFiles.ReadSnapshot<DistributionRecipe>(
+        File.ReadAllBytes(Path.Combine(pilot, "recipe.json"))).Model.Targets.Single(t => t.Name == App.Primary);
+    private string PrimaryFeed => ApplicationProfile.Relative(PrimaryRecipe.PackageFeed);
+    private JsonNode Primary(JsonNode document) =>
+        document["targets"]!.AsArray().Single(t => (string?)t!["id"] == App.Primary)!;
+
+    private object? Presentation()
+    {
+        if (!PilotReady) return null;
+        var primary = PrimaryRecipe;
+        var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
+        var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
+        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.Baseline, App.Reference,
+            App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
+            primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
+            setting = ReferenceSetting()?["name"] };
+    }
+
+    private JsonNode? ReferenceSetting(string? compositionRoot = null)
+    {
+        var settings = PilotDocument("mappings", compositionRoot)["rules"]!.AsArray()
+            .SelectMany(rule => rule!["settings"]!.AsArray()).ToArray();
+        return settings.Length == 1 ? settings[0] : null;
+    }
+}

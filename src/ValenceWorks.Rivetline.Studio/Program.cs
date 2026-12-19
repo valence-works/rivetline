@@ -24,6 +24,15 @@ var workerMode = builder.Configuration.GetValue("RIVETLINE_STUDIO_WORKER", false
 builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024 * 1024);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
+if (!cloudMode && builder.Configuration.GetValue("RIVETLINE_CATALOG_HOST", false))
+{
+    builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = CatalogClient.Limit);
+    var catalog = builder.Build();
+    CatalogHost.Map(catalog);
+    catalog.Run();
+    return;
+}
+
 if (cloudMode)
 {
     if (workerMode)
@@ -71,15 +80,25 @@ if (cloudMode)
 }
 else if (workerMode)
 {
+    builder.Services.AddHttpClient<CatalogClient>(client =>
+    {
+        client.MaxResponseContentBufferSize = CatalogClient.Limit;
+        client.Timeout = TimeSpan.FromSeconds(20);
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     var secretRoot = Path.GetFullPath(builder.Configuration["RIVETLINE_FEED_SECRETS"] ?? "/credentials");
     builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio")
         .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(secretRoot, "keys")));
     builder.Services.AddSingleton<IFeedSecrets>(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton(services => new RegistrySecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton<ImagePublisher>();
     builder.Services.AddSingleton<RemoteNuGet>();
     builder.Services.AddSingleton<IDistributionBuilder, DistributionBuilder>();
     builder.Services.AddSingleton<Workspace>();
     builder.Services.AddSingleton<BuildQueue>();
     builder.Services.AddHostedService(services => services.GetRequiredService<BuildQueue>());
+    builder.Services.AddHostedService(services => services.GetRequiredService<ImagePublisher>());
+    builder.Services.AddSingleton<RuntimeValidator>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<RuntimeValidator>());
 }
 else
 {
@@ -165,6 +184,11 @@ if (workerMode || cloudMode)
         {
             await next(context);
         }
+        catch (GitBranchChangedException error)
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            await context.Response.WriteAsJsonAsync(new { error = error.Message });
+        }
         catch (Exception error) when (error is ArgumentException or BadHttpRequestException or JsonException)
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -232,6 +256,77 @@ if (workerMode || cloudMode)
         Workspace.MoveToTrash(input, id => workspace.ArchiveEdition(id, true)));
     if (workerMode)
     {
+        api.MapGet("/catalogs", (CatalogClient client) => client.Sources());
+        api.MapGet("/catalogs/{source}", (string source, CatalogClient client, CancellationToken token) => client.ListAsync(source, token));
+        api.MapPost("/catalogs/{source}/{action}", (string source, string action, CatalogSelection selection,
+            CatalogClient client, Workspace workspace, CancellationToken token) =>
+            workspace.ShareAsync(client, source, action, selection, token));
+        api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions());
+        api.MapPost("/contributions/preview", (LocalContribution input, Workspace workspace, CancellationToken token) =>
+            workspace.ContributionAsync(input, false, token));
+        api.MapPost("/contributions", (LocalContribution input, Workspace workspace, CancellationToken token) =>
+            workspace.ContributionAsync(input, true, token));
+        api.MapGet("/discovery", (Guid? reviewId, Workspace workspace) => workspace.Discovery(reviewId));
+        api.MapPost("/discovery/inspect", (DiscoveryRequest input, Workspace workspace, CancellationToken token) =>
+            workspace.DiscoverPackageAsync(input, token));
+        api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings());
+        api.MapPost("/host-mappings/preview", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewMappingAsync(input, token));
+        api.MapPost("/host-mappings", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewMappingAsync(input, token, save: true));
+        api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities());
+        api.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewCapabilityAsync(input, token));
+        api.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewCapabilityAsync(input, token, save: true));
+        api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
+            workspace.ExportCapabilityAsync(key, token));
+        api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());
+        api.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
+            workspace.SavePresetAsync(request, token));
+        api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
+            Results.File(JsonSerializer.SerializeToUtf8Bytes(workspace.ExportPreset(key), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                { PropertyNamingPolicy = V1Names.Instance, WriteIndented = true }), "application/json", key + ".preset.json"));
+        api.MapPost("/presets/import", (JsonElement bundle, Workspace workspace, CancellationToken token) =>
+            workspace.ImportPresetAsync(bundle, token));
+        api.MapGet("/host-pairs", (Workspace workspace) => workspace.HostPairs());
+        api.MapPost("/host-pairs", (RegisterHostPair request, Workspace workspace, CancellationToken token) =>
+            workspace.RegisterPairAsync(request, token));
+        api.MapGet("/composition-inspection", (string? hostPair, Workspace workspace, CancellationToken token) =>
+            workspace.InspectCompositionAsync(hostPair, token));
+        api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
+            workspace.ReviewCompositionAsync(intent, token));
+        api.MapGet("/git-repositories", (Workspace workspace) => workspace.GitLinks());
+        api.MapPost("/git-repositories", (GitLinkInput input, Workspace workspace, CancellationToken token) =>
+            workspace.LinkGitAsync(input, token));
+        api.MapPost("/git-repositories/{id:guid}/unlink", (Guid id, Workspace workspace) =>
+        {
+            workspace.UnlinkGit(id);
+            return Results.Ok(new { unlinked = true });
+        });
+        api.MapGet("/git-repositories/{id:guid}/recipes", (Guid id, Workspace workspace, CancellationToken token) =>
+            workspace.ReadGitFolderAsync(id, token));
+        api.MapGet("/git-repositories/{id:guid}/recipe", (Guid id, string path, Workspace workspace, CancellationToken token) =>
+            workspace.ReadGitRecipeAsync(id, path, token));
+        api.MapPost("/git-repositories/{id:guid}/recipe", (Guid id, GitRecipeChange change, Workspace workspace, CancellationToken token) =>
+            workspace.PushGitRecipeAsync(id, change, token));
+        api.MapPost("/editions/{id:guid}/builds", async (Guid id, string? approval, BuildQueue queue, CancellationToken token) =>
+            Results.Accepted(value: await queue.EnqueueAsync(id, approval, token)));
+        api.MapGet("/registries", (Workspace workspace) => workspace.Registries());
+        api.MapPost("/registries", (RegisterRegistry input, Workspace workspace) => workspace.Register(input));
+        api.MapPost("/registries/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace) =>
+            workspace.ChangeRegistry(id, input));
+        api.MapPost("/registries/{id:guid}/remove", (Guid id, Workspace workspace) => workspace.ChangeRegistry(id, null));
+        api.MapPost("/editions/{id:guid}/build-and-push", async (Guid id, string? approval, PushRequest input, BuildQueue queue, CancellationToken token) =>
+            Results.Accepted(value: await queue.EnqueueAsync(id, approval, token, input)));
+        api.MapPost("/builds/{id:guid}/push", (Guid id, PushRequest input, Workspace workspace, ImagePublisher publisher) =>
+        {
+            var job = workspace.QueuePush(id, input);
+            publisher.Enqueue(job);
+            return Results.Accepted(value: job);
+        });
+        api.MapPost("/builds/{id:guid}/validate-runtime", (Guid id, RuntimeValidator validator) =>
+            Results.Accepted($"/api/builds/{id}", validator.Enqueue(id)));
         api.MapPost("/trash/delete-preview", (PlanTrashDeletion input, Workspace workspace) => workspace.PreviewTrashDeletion(input));
         api.MapPost("/trash/delete", (ConfirmTrashDeletion input, Workspace workspace) =>
         {
@@ -276,8 +371,6 @@ if (workerMode || cloudMode)
             {
                 error = "Hosted image builds are unavailable."
             }, statusCode: StatusCodes.Status503ServiceUnavailable));
-        else
-            api.MapPost("/editions/{id:guid}/builds", (Guid id, BuildQueue queue) => Results.Accepted(value: queue.Enqueue(id)));
         api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
         api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
         api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
@@ -331,7 +424,10 @@ else
         try
         {
             var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
-                request.Path == "/api/dependency-reviews" ? "dependency-review" : "worker";
+                request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
+                request.Path.StartsWithSegments("/api/catalogs") || request.Path.StartsWithSegments("/api/presets") ||
+                request.Path == "/api/host-pairs" ||
+                request.Path.StartsWithSegments("/api/git-repositories") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;

@@ -91,8 +91,54 @@ internal sealed partial class Workspace
                 keptRules = !incomingRules.SequenceEqual(SourceRules().OrderBy(rule => rule.Pattern, StringComparer.OrdinalIgnoreCase));
         }
 
+        var pairs = ReadDirectory<RegisterHostPair>(RegisteredPairs).ToDictionary(pair => pair.Id);
+        foreach (var registration in backup.HostPairs ?? [])
+        {
+            if (registration is null || registration.Fingerprint is not { Length: 64 } ||
+                !registration.Fingerprint.All(char.IsAsciiHexDigitLower))
+                throw new ArgumentException("The backup contains an invalid host pair fingerprint.");
+            CheckPairId(registration.Id);
+            if (pairs.TryAdd(registration.Id, registration))
+                PlanJson(PairRegistration(registration.Id), registration);
+            else if (pairs[registration.Id] != registration)
+                throw new ArgumentException($"Host pair '{registration.Id}' is already registered with different inputs.");
+        }
+
+        var presetCount = 0;
+        var catalog = MergePresets(backup.Presets ?? [], item =>
+        {
+            PlanJson(PresetPath(item), item);
+            presetCount++;
+        });
+        var contributionCount = 0;
+        var contributions = (backup.Contributions ?? []).Concat((backup.Capabilities ?? []).SelectMany(c => c.Definitions ?? [])).ToArray();
+        foreach (var c in contributions)
+            if (c?.Mapping?.ReviewId is { } id && (!reviewMap.TryGetValue(id, out var mapped) || mapped != id))
+                throw new ArgumentException("A contribution package review is missing or conflicts with this workspace.");
+        MergeContributions(contributions, item =>
+        {
+            PlanJson(ContributionPath(item), item);
+            contributionCount++;
+        });
+        var mappingCount = 0;
+        MergeMappings((backup.HostMappings ?? [])
+            .Concat((backup.Presets ?? []).Select(p => p.HostMapping).OfType<LocalHostMapping>())
+            .Concat(backup.Recipes.Select(r => r.Composition?.HostMapping).OfType<LocalHostMapping>()), item =>
+        {
+            PlanJson(MappingPath(item), item);
+            mappingCount++;
+        });
+        var capabilityCount = 0;
+        MergeCapabilities((backup.Capabilities ?? [])
+            .Concat((backup.Presets ?? []).SelectMany(p => p.Capabilities ?? []))
+            .Concat(backup.Recipes.SelectMany(r => r.Composition?.Capabilities ?? [])), item =>
+        {
+            PlanJson(CapabilityPath(item), item);
+            capabilityCount++;
+        });
         foreach (var original in backup.Recipes)
         {
+            if (original.Composition?.LocalPreset is { } key) ResolvePreset(key, catalog);
             var remapped = original with
             {
                 BaseId = baseMap[original.BaseId],
@@ -112,7 +158,7 @@ internal sealed partial class Workspace
 
         PublishImport(staging, writes);
         var credentialsRequired = sourceMap.Values.Count(id => sources[id].Authenticated && !secrets.Exists(id));
-        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules);
+        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount, contributionCount);
 
         void PlanJson<T>(string destination, T value)
         {

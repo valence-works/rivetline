@@ -24,8 +24,10 @@ internal interface IFeedSecrets
     bool Exists(Guid id);
 }
 
-internal sealed class FeedSecrets(string root, IDataProtectionProvider protection) : IFeedSecrets
+internal sealed class FeedSecrets(string root, IDataProtectionProvider protection, string purpose = "NuGet feed credential v1") : IFeedSecrets
 {
+    internal FeedSecrets ForGit() => new(Path.Combine(root, "git"), protection, "Git repository credential v1");
+
     public FeedCredentials Read(Guid id)
     {
         try
@@ -71,7 +73,7 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
     }
 
     private string TrashPath(Guid id, string operation) => SecretPath(id) + "." + operation + ".purge";
-    private IDataProtector Protector(Guid id) => protection.CreateProtector("NuGet feed credential v1", id.ToString("N"));
+    private IDataProtector Protector(Guid id) => protection.CreateProtector(purpose, id.ToString("N"));
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }
 
