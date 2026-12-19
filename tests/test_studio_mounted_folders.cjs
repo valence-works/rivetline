@@ -60,7 +60,10 @@ async function verify(browser, origin) {
   await page.route('**/api/w/test/**', async r => {
     const path = new URL(r.request().url()).pathname.split('/api/w/test/')[1];
     calls.push(path);
-    if (path === 'settings') return r.fulfill({ json: { platforms: ['linux/amd64'], defaultPlatform: 'linux/amd64' } });
+    if (path === 'settings') return r.fulfill({ json: {
+      platforms: ['linux/amd64'], defaultPlatform: 'linux/amd64',
+      templates: { canManage: true, canAdd: true, manual: true, hello: false }
+    } });
     return r.fulfill({ json: [] });
   });
   await page.goto(origin + '/?workspace=test#/explore/packages');
