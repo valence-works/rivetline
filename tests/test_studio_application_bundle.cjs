@@ -35,6 +35,13 @@ const assert = require('node:assert/strict');
     assert.ok(await button('Install application').isDisabled());
     assert.equal((await api('settings')).application, null);
     assert.deepEqual(await api('presets'), []);
+    const { pending } = await api('application-bundles');
+    const invalid = await page.request.post(url + '/api/application-bundles/install', {
+      headers: { 'X-Rivetline-Studio': '1' }, data: { ...pending.confirmation, sha256: 'changed' }
+    });
+    assert.equal(invalid.status(), 400);
+    await page.reload();
+    await button('Install application').waitFor();
     await screenshot('review');
     await page.locator('.bundle-hosts summary').first().click();
     await page.getByText(/elsa-foundation-host@sha256/).first().waitFor();

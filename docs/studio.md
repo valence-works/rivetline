@@ -48,7 +48,8 @@ Set the following variables in the Compose project’s `.env` file. The local wo
 | --- | --- | --- | --- |
 | `Studio.GitSync` | `RIVETLINE_GIT_SYNC` | `false` | [Link a Git repository](#work-with-recipes-in-git), read recipes and commit edits |
 | `Studio.RegistryPublishing` | `RIVETLINE_REGISTRY_PUBLISHING` | `true` | Connect and browse registries, push verified images and use **Build & Push** |
-| `Studio.RuntimeValidation` | `RIVETLINE_RUNTIME_VALIDATION` | `true` | Run an optional readiness check when the mounted application profile defines one |
+| `Studio.ApplicationBundles` | `RIVETLINE_APPLICATION_BUNDLES` | `true` | [Review and install application bundles](#application-bundles) |
+| `Studio.RuntimeValidation` | `RIVETLINE_RUNTIME_VALIDATION` | `true` | Run an optional readiness check when the active application profile defines one |
 
 For example, to work from Git and leave image publishing and runtime checks to CI, use these settings in `.env`.
 
@@ -60,7 +61,7 @@ RIVETLINE_RUNTIME_VALIDATION=false
 
 Finish any active jobs before applying changes. Run `docker compose up --build -d` and refresh Studio. Disabled features have no worker endpoints, and Studio hides their actions. Saved connections and previous build results remain available on disk. A restart marks unfinished pushes and checks as interrupted and never retries a push automatically.
 
-You can still create recipes, register base images by digest, build locally and download OCI archives, receipts, locks and CI bundles with all three features disabled.
+You can still create recipes, register base images by digest, build locally and download OCI archives, receipts, locks and CI bundles with all four features disabled.
 
 ## Recipe templates
 
@@ -78,7 +79,7 @@ Changes save immediately. If another administrator changes the list, reload befo
 
 ### Configure templates on the host
 
-A fresh installation offers Hello and manual creation. An application-specific installation can supply its own [application profile](#application-profiles). With no `items` setting, Studio discovers the active profile, registered host pairs and saved presets. Set `items` to an ordered array for a curated list. The Hello sample is controlled separately.
+A fresh installation offers Hello and manual creation. An application-specific installation can supply its own [application profile](#application-profiles). With no `items` setting, Studio uses the installed bundle’s templates or discovers the mounted profile, registered host pairs and saved presets. Set `items` to an ordered array for a curated list. The Hello sample is controlled separately.
 
 For example, save this as `templates.json` to start with the stock CShells host and your own packages. Connect a package source before creating a recipe.
 
@@ -127,9 +128,64 @@ Set `includeSamples` to `false` to remove Hello from the new-recipe choices and 
 
 On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
 
+## Application bundles
+
+Use **Administration → Application** to add an application to a generic local Studio. An application ZIP carries its own templates, presets, capabilities, contributions, host mappings, package archives and build contexts. A base can travel inside the ZIP as an OCI layout or be referenced by an immutable registry digest. Installing leaves your manual recipes, connections and build history in place.
+
+### Import and try a bundle
+
+1. Choose an application ZIP from a trusted publisher and select **Review bundle**. A new workspace also has an import link under **Recipes → Create recipe**.
+2. Check the templates and contributions. Expand each host group to see the platforms, package counts, base digests and source revision. **Bases included** means that the bundle contains local OCI layouts. **Registry access needed** means that the builder will fetch the pinned bases at build time.
+3. Compare the ZIP digest in **Bundle details** with the digest you received from the publisher. A checksum detects changes to the archive. It cannot authenticate the publisher. The bundle can contain Dockerfiles, packages, startup configuration and readiness settings. Only install inputs you trust.
+4. Choose **Discard** to leave the workspace unchanged, or confirm that you trust the publisher and choose **Install application**. You can reopen a pending review until the worker restarts. Installation activates the whole application in one step. It does not start a build or publish an image.
+5. Choose **Create recipe**, select a template, customize it, review each host and save. Choose **Review build → Approve and build** to produce the OCI archives, distribution lock and receipt. **Recipe templates** lets you change labels, order and visibility. An explicit host template list takes precedence over bundle defaults.
+
+A worker supports one application. A mounted profile or existing application definitions prevent replacement. Use another clean workspace for a different application. Keep the application ZIP alongside your workspace backups. To move workspaces, install the same application first, then import the backup. The backup carries user selections and definitions separately from the application files.
+
+### Prepare a generic local worker
+
+The operator supplies the trusted Keelchart planner once. Use a published CLI from a reviewed ACS checkout matching the revision required by the publisher. The planner mount contains only `cli/` and `revision`. The application ZIP cannot install or replace the planner. The local worker uses the same planner for imported and mounted profiles.
+
+If you have the reviewed planner directory from a publisher or from staging a profile, set `TRUSTED` to that directory. Use fresh folders for this example.
+
+```bash
+export RIVETLINE_KEELCHART="$PWD/.artifacts/planner"
+export RIVETLINE_WORKSPACE="$PWD/.artifacts/application-workspace"
+export RIVETLINE_COMPOSITION_PAIRS="$PWD/.artifacts/application-pairs"
+mkdir -p "$RIVETLINE_KEELCHART" "$RIVETLINE_WORKSPACE" "$RIVETLINE_COMPOSITION_PAIRS"
+cp -R "$TRUSTED/cli" "$TRUSTED/revision" "$RIVETLINE_KEELCHART/"
+docker compose -p rivetline-applications up --build -d
+```
+
+Open [Application](http://127.0.0.1:5187/#/applications). Keep these settings for subsequent Compose runs. Set `RIVETLINE_APPLICATION_BUNDLES=false` to disable the local installation UI and endpoints. Existing installations remain usable. Cloud Studio has no application installation endpoint.
+
+### Package an application
+
+The [packaging tool](../examples/pack-application.py) accepts a descriptor, a prepared profile, a new output path and optional `--pair` directories. The [Elsa descriptor](../examples/elsa-core/bundle.json) uses the existing Studio preset and template contracts. Each preset supplies the same composition choices as **Save as preset**. Template references use the profile preset ID, an exact saved preset key or the name of a pair directory. Keep the capability model in the application's ACS declarations.
+
+For the Elsa 4 Linux ARM64 reference, prepare the [Core inputs](#elsa-core-pilot) and [Foundation pair](#build-the-published-elsa-foundation-hosts-together) in a publisher checkout. You can skip the Compose startup steps there. The example uses Keelchart revision `4a983cc25de987364993d1dc23cd019b575ccc88`. Keep private conformance evidence and package archives within their distribution permissions.
+
+```bash
+python3 examples/pack-application.py \
+  examples/elsa-core/bundle.json .artifacts/keelchart \
+  .artifacts/elsa-4-arm64.rivetline.zip \
+  --pair .artifacts/composition-pairs/elsa-foundation
+shasum -a 256 .artifacts/elsa-4-arm64.rivetline.zip
+```
+
+The example supplies **Elsa Core** and **Elsa Core + Scheduling** with embedded bases. The **Elsa Foundation · Backend and Studio** template uses a separate pair pinned to published registry images. Scheduling adds recurring starts and the Timer activity to the Backend. The Studio target retains its own package inventory.
+
+The packer includes the declared contexts, local package directories, optional layouts and composition declarations. Check those directories for secrets before packaging. The worker limits both transfer and expanded contents to 2 GiB and accepts up to 10,000 ZIP entries. It checks declared file hashes, the planner revision, ACS plans, package hashes, contexts and embedded base images in a temporary directory. Each template must refer to an included preset or host pair. The current profile supports one editable target and one reference capability. The remaining targets keep their pinned inputs.
+
+To exercise the Elsa import with Playwright, use a **disposable** generic worker. The test installs the bundle and saves a recipe. Append `--build` to build both images locally.
+
+```bash
+node tests/test_studio_application_bundle.cjs http://127.0.0.1:5187 .artifacts/elsa-4-arm64.rivetline.zip
+```
+
 ## Application profiles
 
-Studio loads one optional, operator-supplied `application.json` alongside the mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
+Studio loads one optional `application.json` from an [installed bundle](#application-bundles) or from the operator’s mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
 
 The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the editable target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Additional targets are matched by ID and must remain unchanged. This first adapter supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
 
@@ -317,7 +373,7 @@ Use **Back** to retrace your steps, **Close** or Escape to resume editing, or **
 
 Studio sends the choices to `POST /api/composition-reviews`. The worker runs Keelchart, applies the result to a copy of the Core inputs and returns a digest covering the choices, plan, target contexts, recipe and planner revision. Before queuing a build, Studio repeats the review against the staged inputs and checks that the saved recipe and approval still match. The existing builder receives a paired Rivetline recipe. Manual recipes retain their usual NuGet resolution and approval flow.
 
-The CI bundle includes the composition inputs, plan and review under `composition/`. Keep the bundle private with the source packages. Workspace backups preserve the choices. To review or build an imported Core recipe, stage the pilot on the destination worker.
+The CI bundle includes the composition inputs, plan and review under `composition/`. Keep the bundle private with the source packages. Workspace backups preserve the choices. To review or build an imported Core recipe, install the matching application bundle or mount the same profile on the destination worker.
 
 To compare both builds with the headless controls, use an isolated Studio workspace. This opt-in test creates recipes and builds, compares both target contexts and the exact lock bytes, and verifies the downloads. Omit `--build` for the authoring and validation checks alone.
 

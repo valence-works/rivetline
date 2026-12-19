@@ -877,7 +877,7 @@ async function recipePage(id, query, token, deriving = false) {
   async function chooseStart(resume) {
     const catalog = await api('/recipe-templates');
     if (pageChange === token)
-      startingPoints({ node, heading, view, link, p, navigate }, { catalog, profile: app, resume, query });
+      startingPoints({ node, heading, view, link, p, navigate, bundles: state.settings.applicationBundles }, { catalog, profile: app, resume, query });
   }
   const { manual, hello: offerHello } = state.settings.templates;
   if (!recipe && !deriving && !query.size) return chooseStart();
@@ -1651,7 +1651,7 @@ async function route() {
       return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,
         connectFeed, connectFolder, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
     }
-    if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
+    if (!app && (['inspect', 'contributions', 'mappings', 'catalogs', 'pairs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
         settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));

@@ -44,10 +44,10 @@ If a profile pins different bytes for the same package version, check the select
 
 ## Start from a capability
 
-With an application profile mounted, open **Capabilities** and search by feature, host, contribution or package. Inspect the profile's reference capability, registered pairs and saved capabilities. For an unmapped contribution, choose **Map to host**. For a mapped one, choose **Use in capability**. **Shared catalogs** lets you review imports from other publishers.
+With an application profile installed or mounted, open **Capabilities** and search by feature, host, contribution or package. Inspect the profile's reference capability, registered pairs and saved capabilities. For an unmapped contribution, choose **Map to host**. For a mapped one, choose **Use in capability**. **Shared catalogs** lets you review imports from other publishers.
 
 For the Foundation example, search for `Scheduling`, find **Run on a schedule** for the registered pair and select **Create recipe**. Name the recipe and review the plan for both Backend and Studio. Approve the reviewed composition, build and check both images in the receipt. Download the bundle to replay its lock with the [CLI](quickstart.md).
 
 ## Availability
 
-The local worker supports registry browsing and package inspection. Host feature discovery and capability authoring require a mounted profile. In Cloud Preview, Explore uses the workspace's available bases and package sources. Registry discovery and application profile authoring remain local.
+The local worker supports registry browsing and package inspection. Host feature discovery and capability authoring require an [installed application bundle](studio.md#application-bundles) or mounted profile. In Cloud Preview, Explore uses the workspace's available bases and package sources. Registry discovery and application profile authoring remain local.

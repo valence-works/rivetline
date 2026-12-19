@@ -10,8 +10,12 @@ export async function applicationBundles(ui, current) {
   const error = node('p', { class: 'form-error', role: 'alert' });
   const steps = () => actions(primaryLink('Create recipe', '#/recipes/new'), link('Recipe templates', '#/templates', 'button'),
     link('Explore capabilities', '#/explore/capabilities', 'button'));
-  const setup = () => panel('Connect the planner', p('Ask your operator to mount the matching Keelchart CLI and its revision on the worker. Studio only runs the planner supplied by the host.'),
-    link('Planner setup ↗', 'https://github.com/valence-works/rivetline/blob/main/docs/studio.md#application-bundles'));
+  const setup = () => panel('Connect the planner', p('This worker needs a matching Keelchart planner before it can review an application.'),
+    node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Set up the worker in Docker Compose'),
+      node('div', { class: 'stack' },
+        p('Set RIVETLINE_KEELCHART to a trusted directory containing the published cli/ folder and a revision file. Leave application.json out of that directory for a generic worker.'),
+        p('Recreate the worker, then refresh this page. Studio only runs the planner supplied by the host.'),
+        info.installed ? node('code', {}, info.installed.plannerRevision) : null)));
 
   function describe(bundle, installed) {
     const field = (label, value) => node('div', {}, node('dt', {}, label), node('dd', {}, value));
