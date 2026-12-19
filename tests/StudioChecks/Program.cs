@@ -33,17 +33,22 @@ try
         CheckWorkerFeatures(worker, false, true, true);
         await CheckMountedFoldersAsync(worker);
         Check(HasRoute(worker, "/api/settings") && HasRoute(worker, "/api/capabilities/preview")
+            && HasRoute(worker, "/api/application-bundles/review")
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
 
+    await CheckApplicationBundlesAsync();
+    Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
     await CheckTemplatesAsync();
     Console.WriteLine("Passed recipe template defaults, policy, persistence, backup and stale edits.");
 
     foreach (var git in new[] { false, true })
     foreach (var registry in new[] { false, true })
     foreach (var validation in new[] { false, true })
+    foreach (var bundles in new[] { false, true })
     {
         var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_APPLICATION_BUNDLES"] = bundles.ToString();
         builder.Configuration["RIVETLINE_GIT_SYNC"] = git.ToString();
         builder.Configuration["RIVETLINE_REGISTRY_PUBLISHING"] = registry.ToString();
         builder.Configuration["RIVETLINE_RUNTIME_VALIDATION"] = validation.ToString();
@@ -51,15 +56,20 @@ try
         CheckWorkerFeatures(app, git, registry, validation);
         var workspace = app.Services.GetRequiredService<Workspace>();
         var settings = JsonSerializer.SerializeToElement(workspace.Settings);
+        Check(settings.GetProperty("applicationBundles").GetBoolean() == bundles &&
+              HasRoute(app, "/api/application-bundles") == bundles &&
+              HasRoute(app, "/api/application-bundles/review") == bundles &&
+              HasRoute(app, "/api/application-bundles/install") == bundles &&
+              HasRoute(app, "/api/application-bundles/discard") == bundles, "Application bundle composition");
         Check(settings.GetProperty("gitRecipes").GetBoolean() == git &&
               settings.GetProperty("registryPublishing").GetBoolean() == registry &&
               settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
         Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
         _ = app.Services.GetRequiredService<BuildQueue>();
-        if (!git && !registry && !validation)
+        if (!git && !registry && !validation && !bundles)
             await CheckDisabledRestartAsync(app, workspace);
     }
-    Console.WriteLine("Passed all eight worker feature combinations and recovery with features disabled.");
+    Console.WriteLine("Passed all sixteen worker feature combinations and recovery with features disabled.");
 
     Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(worker: true, cloud: true)));
     Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(catalog: true, cloud: true)));
@@ -85,6 +95,7 @@ try
 
     await using var hosted = StudioHosting.Build(Builder(cloud: true));
     Check(HasRoute(hosted, "/cloud") && HasRoute(hosted, "/api/w/{workspaceId:guid}/settings")
+        && !HasRoute(hosted, "/api/application-bundles/review") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/application-bundles/install")
         && !HasRoute(hosted, "/api/settings") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/capabilities/preview"),
         "Cloud must expose only workspace-scoped shared operations");
     var access = hosted.Services.GetRequiredService<CloudWorkspaceAccess>();
@@ -156,6 +167,7 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["RIVETLINE_STUDIO_WORKER"] = worker.ToString();
     config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
     // Confirm worker-only settings cannot activate features on another host.
+    config["RIVETLINE_APPLICATION_BUNDLES"] = worker ? null : "true";
     config["RIVETLINE_GIT_SYNC"] = worker ? null : "true";
     config["RIVETLINE_REGISTRY_PUBLISHING"] = worker ? null : "true";
     config["RIVETLINE_RUNTIME_VALIDATION"] = worker ? null : "true";
@@ -181,6 +193,60 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["Cloud:BatchEndpoint"] = "https://batch.example.test";
     config["Cloud:BatchVmSize"] = "test";
     return builder;
+}
+
+async Task CheckApplicationBundlesAsync()
+{
+    var builder = Builder(worker: true);
+    var folder = Path.Combine(root.FullName, "application-test");
+    var planner = Path.Combine(root.FullName, "test-planner");
+    builder.Configuration["RIVETLINE_WORKSPACE"] = folder;
+    builder.Configuration["RIVETLINE_KEELCHART"] = planner;
+    await using var worker = StudioHosting.Build(builder);
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    Check(JsonSerializer.SerializeToElement(workspace.BundleStatus()).GetProperty("plannerRevision").ValueKind == JsonValueKind.Null,
+        "An empty worker should explain the missing planner");
+    // All rejected inputs must fail before invoking the planner.
+    Directory.CreateDirectory(Path.Combine(planner, "cli"));
+    File.WriteAllText(Path.Combine(planner, "cli", "keelchart.dll"), "");
+    File.WriteAllText(Path.Combine(planner, "revision"), "trusted");
+    var review = Path.Combine(folder, ".application-review");
+    Directory.CreateDirectory(review);
+    await workspace.RecoverAsync();
+    Check(!Directory.Exists(review), "Abandoned application review survived restart");
+    foreach (var (path, revision, message) in new[]
+    {
+        ("profile/application.json", "other", "matching Keelchart"),
+        ("profile/application.json", "trusted", "SHA-256"),
+        ("profile/../file", "trusted", "relative profile path"),
+        ("profile/cli/keelchart.dll", "trusted", "regular application files"),
+        ("workspace.json", "trusted", "regular application files")
+    })
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+        {
+            using (var entry = zip.CreateEntry("bundle.json").Open())
+                JsonSerializer.Serialize(entry, new ApplicationBundle("rivetline/application-1", "reports", "1.0.0",
+                    "Reports", revision, [new(Preset: "reports")], [], [new(path, new string('0', 64), 420)]), JsonSerializerOptions.Web);
+            zip.CreateEntry(path);
+        }
+        buffer.Position = 0;
+        try
+        {
+            await workspace.ReviewApplicationAsync(buffer, default);
+            throw new Exception("Invalid application passed review");
+        }
+        catch (ArgumentException ex) when (ex.Message.Contains(message, StringComparison.Ordinal)) { }
+        Check(!Directory.Exists(review) && !Directory.Exists(Path.Combine(folder, "application")) &&
+            workspace.TemplateEditor().Rows is [{ Choice.Key: "sample:hello" }], "Rejected bundle changed the workspace");
+    }
+    try
+    {
+        await workspace.FinishApplicationAsync(new(Guid.NewGuid(), "unreviewed"), true, default);
+        throw new Exception("Installed an unreviewed application");
+    }
+    catch (ArgumentException ex) when (ex.Message.Contains("review", StringComparison.Ordinal)) { }
 }
 
 async Task CheckTemplatesAsync()

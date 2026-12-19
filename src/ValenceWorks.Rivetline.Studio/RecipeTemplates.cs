@@ -44,9 +44,15 @@ internal sealed class RecipeTemplatePolicy
                 ?? throw new InvalidDataException("Expected a recipeTemplates object in the template configuration.");
         }
         configuration.GetSection("RecipeTemplates").Bind(policy, o => o.ErrorOnUnknownConfiguration = true);
+        ValidateItems(policy.Items ?? []);
+        return policy;
+    }
+
+    internal static void ValidateItems(HostTemplate[] items)
+    {
         var keys = new HashSet<string>();
         var recommended = false;
-        foreach (var item in policy.Items ?? [])
+        foreach (var item in items)
         {
             if (item is null || new[] { item.Preset, item.Pair, item.BaseImage }.Count(x => x is not null) != 1 ||
                 string.IsNullOrWhiteSpace(item.Preset ?? item.Pair ?? item.BaseImage) ||
@@ -56,7 +62,6 @@ internal sealed class RecipeTemplatePolicy
             TemplateChoice.ValidateText(item.Name, item.Description);
             recommended |= item.Recommended;
         }
-        return policy;
     }
 
     private sealed record TemplateFile(RecipeTemplatePolicy RecipeTemplates);
@@ -133,7 +138,8 @@ internal sealed partial class Workspace
         {
             var sources = TemplateSources().ToDictionary(s => s.Key);
             var defaults = new Dictionary<string, TemplateChoice>();
-            if (templatePolicy.Items is null)
+            var items = templatePolicy.Items ?? (PilotReady ? active.Bundle?.Templates : null);
+            if (items is null)
             {
                 foreach (var key in sources.Keys.Where(k => !k.StartsWith("base:", StringComparison.Ordinal)))
                     defaults.Add(key, new(key));
@@ -141,7 +147,7 @@ internal sealed partial class Workspace
             else
             {
                 var images = BaseImages();
-                foreach (var item in templatePolicy.Items)
+                foreach (var item in items)
                 {
                     var key = item.Key;
                     if (item.BaseImage is { } reference)

@@ -1,3 +1,4 @@
+import { applicationBundles } from './application-bundles.js';
 import { templatesPage, previewTemplates } from './templates.js';
 import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { chooseFolder } from './mounted-folders.js';
@@ -17,7 +18,7 @@ import { repositoriesPage } from './repositories.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { applications: 'Application', templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -889,7 +890,7 @@ async function recipePage(id, query, token, deriving = false) {
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
-      return view.replaceChildren(heading('Preset unavailable', 'Mount the matching application profile to edit this recipe.'));
+      return view.replaceChildren(heading('Preset unavailable', 'Install the matching application profile to edit this recipe.'));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
     const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
     if (pageChange !== token) return;
@@ -1626,12 +1627,17 @@ async function route() {
       builds.push(await api('/builds/' + id));
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
-    for (const [section, enabled] of [['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+    for (const [section, enabled] of [['applications', settings.applicationBundles], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
     useApplication(settings.application);
     connection(true);
+    if (section === 'applications') {
+      if (!settings.applicationBundles) return navigate('#/recipes');
+      breadcrumbs(section);
+      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange);
+    }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');
       const preview = id === 'preview';
@@ -1647,7 +1653,8 @@ async function route() {
     }
     if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))
-      return view.replaceChildren(heading('Application profile unavailable', 'Mount a Keelchart profile on the worker to use the application catalog.'));
+      return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
+        settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));
     if (section === 'catalogs') {
       breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
       return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);

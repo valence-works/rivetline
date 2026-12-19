@@ -12,6 +12,8 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
 
     internal IEnumerable<Type> SelectedFeatures()
     {
+        if (builder.Configuration.GetValue("RIVETLINE_APPLICATION_BUNDLES", true))
+            yield return typeof(ApplicationBundlesFeature);
         if (builder.Configuration.GetValue("RIVETLINE_GIT_SYNC", false))
             yield return typeof(GitSyncFeature);
         if (builder.Configuration.GetValue("RIVETLINE_REGISTRY_PUBLISHING", true))

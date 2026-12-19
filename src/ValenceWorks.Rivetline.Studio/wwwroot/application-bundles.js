@@ -1,0 +1,101 @@
+export async function applicationBundles(ui, current) {
+  const { node, api, navigate, heading, panel, view, link, primaryLink, button, status, p, state } = ui;
+  const path = '/application-bundles';
+  const info = await api(path);
+  if (!current()) return;
+  const page = node('div', { class: 'application-bundle' });
+  view.replaceChildren(page);
+  const title = (name, description) => heading(name, description);
+  const actions = (...items) => node('div', { class: 'actions' }, items);
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const steps = () => actions(primaryLink('Create recipe', '#/recipes/new'), link('Recipe templates', '#/templates', 'button'),
+    link('Explore capabilities', '#/explore/capabilities', 'button'));
+  const setup = () => panel('Connect the planner', p('Ask your operator to mount the matching Keelchart CLI and its revision on the worker. Studio only runs the planner supplied by the host.'),
+    link('Planner setup ↗', 'https://github.com/valence-works/rivetline/blob/main/docs/studio.md#application-bundles'));
+
+  function describe(bundle, installed) {
+    const field = (label, value) => node('div', {}, node('dt', {}, label), node('dd', {}, value));
+    const facts = node('dl', { class: 'bundle-facts' },
+      field('Recipe templates', bundle.templates.join(' · ')),
+      field('Presets', bundle.presets.join(' · ')),
+      field('Capability', bundle.capability), field('Contributions', bundle.contributions.join(' · ')));
+    const variants = bundle.variants.map(item => node('details', { class: 'bundle-hosts' },
+      node('summary', {}, item.name, node('span', { class: 'hint' }, item.targets[0].platform + ' · ' +
+        (item.targets.every(t => t.embedded) ? 'Bases included' : 'Registry access needed'))),
+      node('dl', { class: 'stack' }, item.targets.map(target => field(target.name + ' · ' + target.packages + ' baseline packages',
+        node('code', {}, target.baseImage))), field('Source revision', node('code', {}, item.revision)))));
+    return node('section', { class: 'panel' },
+      node('div', { class: 'bundle-title' }, node('h2', {}, bundle.name), node('span', { class: 'hint' }, 'v' + bundle.version),
+        status(installed ? 'Installed' : 'Checked')),
+      facts, node('h3', {}, 'Build inputs'), variants,
+      node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Bundle details'),
+        node('dl', { class: 'stack' }, field('Application ID', bundle.id), field('ZIP digest', node('code', {}, bundle.sha256)),
+          field('Planner revision', node('code', {}, bundle.plannerRevision)))),
+      info.hostTemplates ? p('Your host controls which recipe templates appear in the wizard.', 'hint') : null);
+  }
+
+  function review({ summary, confirmation }) {
+    const trust = node('input', { type: 'checkbox' });
+    const submit = button('Install application', () => finish(true), 'primary');
+    const cancel = button('Discard', () => finish(false));
+    submit.disabled = true;
+    trust.onchange = () => { submit.disabled = !trust.checked; };
+    async function finish(install) {
+      cancel.disabled = submit.disabled = trust.disabled = true;
+      error.textContent = '';
+      try {
+        await api(path + (install ? '/install' : '/discard'), confirmation);
+        if (current()) await navigate('#/applications', install ? summary.name + ' is ready. Choose a template to create your first recipe.' : '');
+      } catch (failure) {
+        error.textContent = failure.message;
+        cancel.disabled = trust.disabled = false;
+        submit.disabled = !trust.checked;
+      }
+    }
+    page.replaceChildren(title('Review application', 'Studio checked the files and planned each host. Review what this workspace will gain.'),
+      describe(summary, false),
+      node('label', { class: 'check' }, trust, 'I trust this publisher and its build files. Studio supports one application per workspace.'),
+      p('File checks confirm integrity. Verify the ZIP digest with the publisher if you are unsure of its origin.', 'hint'),
+      error, actions(submit, cancel));
+    page.querySelector('h1').tabIndex = -1;
+    page.querySelector('h1').focus({ preventScroll: true });
+  }
+
+  if (info.installed || info.mounted) {
+    page.append(title('Application', info.mounted ? 'Your worker operator manages this application.' : 'These templates and capabilities are available in this workspace.'));
+    if (info.installed) page.append(describe(info.installed, true));
+    else if (info.ready) page.append(panel(state.settings.application.name, p(state.settings.application.description)));
+    page.append(info.ready ? steps() : setup());
+    return;
+  }
+  if (info.pending) return review(info.pending);
+  page.append(title('Import an application', 'Add recipe templates, capabilities and pinned build inputs together.'));
+  if (!info.plannerRevision) return page.append(setup());
+
+  const file = node('input', { type: 'file', accept: '.zip,application/zip', 'aria-label': 'Application bundle' });
+  const progress = node('p', { class: 'hint', role: 'status' });
+  const submit = button('Review bundle', async () => {
+    file.disabled = submit.disabled = true;
+    error.textContent = '';
+    progress.textContent = 'Checking the archive, package hashes and host plans…';
+    try {
+      const result = await api(path + '/review', file.files[0]);
+      if (current()) review(result);
+    } catch (failure) {
+      error.textContent = failure.message;
+      progress.textContent = '';
+      file.disabled = submit.disabled = false;
+    }
+  }, 'primary');
+  submit.disabled = true;
+  file.onchange = () => {
+    const selected = file.files[0];
+    const tooBig = selected?.size > 2 * 1024 ** 3;
+    error.textContent = tooBig ? 'Choose a ZIP smaller than 2 GiB.' : '';
+    submit.disabled = !selected || tooBig;
+  };
+  page.append(panel('Application bundle', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),
+    node('div', { class: 'bundle-picker' }, file, p('ZIP file · Up to 2 GiB', 'hint')),
+    error, actions(submit, progress)),
+    p('Already have a workspace backup? Install its application first, then restore your recipes and connections.', 'hint'));
+}

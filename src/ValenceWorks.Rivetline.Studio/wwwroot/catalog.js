@@ -45,7 +45,8 @@ export async function catalogPage(ui, section, title) {
       : [link('Shared catalogs', '#/catalogs', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!app) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
-      p('Mount a Keelchart application profile on the worker to enable the catalog.'),
+      state.settings.applicationBundles ? primaryLink('Import application', '#/applications')
+        : p('Mount a Keelchart application profile on the worker to enable the catalog.'),
       link('Open the recipe editor', '#/recipes/new')));
     return;
   }

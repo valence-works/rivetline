@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace ValenceWorks.Rivetline.Studio;
 
-// Operator-owned data, never supplied by an imported preset or a browser.
+// A readiness probe belongs to the reviewed application, never to an individual recipe.
 internal sealed record ReadinessProbe(string Target, int Port, string Path, string? FailureMarker,
     Dictionary<string, string> Environment);
 
@@ -41,9 +41,9 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
 
 internal sealed partial class Workspace
 {
-    private readonly ApplicationProfile? application = config.GetValue("Cloud:Enabled", false) ? null : ApplicationProfile.Load(
-        Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart"));
-    internal ApplicationProfile App => application ?? throw new ArgumentException("Mount the application profile on the worker.");
+    private volatile ActiveApplication active = LoadApplication(config);
+    private ApplicationProfile? application => active.Profile;
+    internal ApplicationProfile App => application ?? throw new ArgumentException("Install an application bundle or mount a profile on the worker.");
     private TargetRecipe? primaryRecipe;
     private TargetRecipe PrimaryRecipe => primaryRecipe ??= DistributionFiles.ReadSnapshot<DistributionRecipe>(
         File.ReadAllBytes(Path.Combine(pilot, "recipe.json"))).Model.Targets.Single(t => t.Name == App.Primary);

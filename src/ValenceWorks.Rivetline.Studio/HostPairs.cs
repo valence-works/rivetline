@@ -10,8 +10,8 @@ internal sealed record HostPair(string Id, string Name, string Fingerprint, stri
 internal sealed partial class Workspace
 {
     private string[] CompositionDeclarations() => ["catalog", "mappings", "inventory", "preset", App.Baseline, App.Reference];
-    private string HostPairMount => Path.GetFullPath(config["RIVETLINE_COMPOSITION_PAIRS"] ?? "/composition-pairs");
-    private string RegisteredPairs => Path.Combine(root, "host-pairs");
+    private string HostPairMount => active.PairRoot;
+    private string RegisteredPairs => Path.Combine(active.Bundle is null ? root : ApplicationDirectory, "host-pairs");
 
     private static void CheckPairId(string? id)
     {

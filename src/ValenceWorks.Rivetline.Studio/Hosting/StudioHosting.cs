@@ -18,6 +18,7 @@ internal interface IWorkerFeature : IShellFeature
 // Report the composed features to the workspace, including dependencies enabled by CShells.
 internal sealed class WorkerFeatures(IEnumerable<IWorkerFeature> features)
 {
+    internal bool ApplicationBundles { get; } = features.Any(f => f is ApplicationBundlesFeature);
     internal bool GitSync { get; } = features.Any(f => f is GitSyncFeature);
     internal bool RegistryPublishing { get; } = features.Any(f => f is RegistryPublishingFeature);
     internal bool RuntimeValidation { get; } = features.Any(f => f is RuntimeValidationFeature);

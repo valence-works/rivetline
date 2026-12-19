@@ -144,3 +144,24 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .template-controls { justify-content: space-between; gap: .4rem; }
   .template-admin .page-title { align-items: flex-start; }
 }
+
+.application-bundle { max-width: 46rem; margin-inline: auto; overflow-wrap: anywhere; }
+.application-bundle .page-title { margin-bottom: 1.4rem; }
+.application-bundle .actions { margin-top: 1rem; }
+.application-bundle .check + p { padding: .3rem 0 0 1.35rem; }
+.bundle-picker { background: var(--canvas); border: 1px dashed var(--control-line); border-radius: .6rem; padding: 1.25rem; margin-top: 1rem; }
+.bundle-picker input { padding: 0; width: 100%; background: transparent; border: 0; }
+.bundle-picker input::file-selector-button { cursor: pointer; border: 1px solid var(--control-line); background: var(--paper); color: var(--ink); padding: .5rem .85rem; margin-right: .8rem; border-radius: .35rem; }
+.bundle-picker .hint { margin-top: .5rem; }
+.bundle-title { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+.bundle-title .status { margin-left: auto; background: var(--accent-soft); color: var(--accent-text); }
+.bundle-facts { margin: 1.1rem 0; padding-block: 1rem; border-block: 1px solid var(--line); display: grid; gap: .72rem; }
+.bundle-facts > div { display: grid; grid-template-columns: 9rem 1fr; gap: .5rem; }
+.bundle-hosts { margin-top: .55rem; padding: .78rem; background: var(--canvas); border-radius: .42rem; }
+.bundle-hosts summary { cursor: pointer; font-size: .88rem; }
+.bundle-hosts summary span { float: right; }
+.bundle-hosts code { white-space: normal; overflow-wrap: anywhere; font-size: .78rem; }
+@media (max-width: 700px) {
+  .bundle-facts > div { display: block; }
+  .bundle-hosts summary span { float: none; display: block; margin-top: .25rem; }
+}

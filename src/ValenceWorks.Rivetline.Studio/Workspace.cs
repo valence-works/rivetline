@@ -39,6 +39,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal object Settings => new
     {
         application = Presentation(),
+        applicationBundles = features?.ApplicationBundles == true,
         templates = TemplateSettings(),
         gitRecipes = features?.GitSync == true,
         registryPublishing = features?.RegistryPublishing == true,
@@ -244,6 +245,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     {
         RecoverTrashDeletes();
         RecoverWorkspaceImports();
+        // Confirmations are deliberately valid only for the lifetime of the reviewing worker.
+        if (Directory.Exists(ReviewDirectoryPath)) DistributionFiles.TryCleanup(() => Directory.Delete(ReviewDirectoryPath, true));
         foreach (var original in AllBuilds())
         {
             var build = original;

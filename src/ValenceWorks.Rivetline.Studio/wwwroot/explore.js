@@ -207,8 +207,9 @@ async function capabilities(ui, page) {
   const { node, p, link, primaryLink, api, panel } = ui;
   if (!app) return page.replaceChildren(panel('Application profile required',
     p(ui.cloud ? 'Use a local Studio worker with an application profile to explore capabilities.'
-      : 'Mount a Keelchart application profile to discover capabilities, contributions and host mappings.', 'hint'),
-    link('Set up a profile ↗', 'https://github.com/valence-works/rivetline/blob/main/docs/studio.md#application-profiles')));
+      : 'Install an application to discover capabilities, contributions and host mappings.', 'hint'),
+    ui.state.settings.applicationBundles ? primaryLink('Import application', '#/applications')
+      : link('Set up a profile ↗', 'https://github.com/valence-works/rivetline/blob/main/docs/studio.md#application-profiles')));
   const [profiles, local] = await Promise.all([profilesFor(ui), api('/capabilities')]);
   const contributions = await contributionList(api, profiles[0].snapshot);
   const search = node('input', { type: 'search', placeholder: 'Search by capability, host, contribution or package', 'aria-label': 'Search capabilities' });
