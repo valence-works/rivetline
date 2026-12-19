@@ -6,14 +6,16 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, PackageSelection Sample,
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
-    DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null);
+    DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null,
+    LocalPreset[]? Presets = null, LocalCapability[]? Capabilities = null, LocalHostMapping[]? HostMappings = null, LocalContribution[]? Contributions = null,
+    RegisterHostPair[]? HostPairs = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
     internal string EntryPath => $"{(Kind == BackupArchiveKind.Source ? "sources" : "reviews")}/{OwnerId:N}/{Package.FileName}";
 }
 internal sealed record WorkspaceImportResult(int Bases, int Sources, int Recipes, int Archives, int Copies, int CredentialsRequired,
-    bool KeptSourceRules);
+    bool KeptSourceRules, int Presets, int Capabilities, int HostMappings, int Contributions);
 
 internal sealed partial class Workspace
 {
@@ -35,7 +37,7 @@ internal sealed partial class Workspace
                 var sources = PackageSources().ToArray();
                 var bases = BaseImages().Where(image => !image.BuiltIn).ToArray();
                 var recipes = Editions().ToArray();
-                var reviews = recipes.Select(recipe => recipe.DependencyReviewId).OfType<Guid>().Distinct()
+                var reviews = recipes.Select(recipe => recipe.DependencyReviewId).Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
                     .Select(GetDependencyReview).ToArray();
                 using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
                 var archives = new List<BackupArchive>();
@@ -59,7 +61,7 @@ internal sealed partial class Workspace
                 }
 
                 var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
-                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived);
+                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");
@@ -197,8 +199,8 @@ internal sealed partial class Workspace
         foreach (var source in sources.Values)
             ValidateBackupSource(source);
 
-        if ((backup.StockImage != BaseImage && backup.Recipes.Any(recipe => recipe.BaseId == Guid.Empty)) ||
-            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.Any(recipe => recipe.SourceId == Guid.Empty)))
+        if ((backup.StockImage != BaseImage && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.BaseId == Guid.Empty)) ||
+            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.SourceId == Guid.Empty)))
             throw new ArgumentException("The backup uses a different built-in base or sample package. Import it with the matching Studio version.");
         bases.Add(Guid.Empty, StockBase);
         sources.Add(Guid.Empty, SampleSource);
@@ -233,6 +235,15 @@ internal sealed partial class Workspace
 
         foreach (var recipe in backup.Recipes)
         {
+            if (recipe.Composition is { } intent)
+            {
+                ValidateComposition(intent);
+                if ((intent.HostPair is null ? recipe.Platform != PrimaryRecipe.Platform : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
+                    recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
+                    recipe.ShellsJson is not null || recipe.Startup is not null)
+                    throw new ArgumentException("Invalid application recipe in backup.");
+                continue;
+            }
             if (!bases.TryGetValue(recipe.BaseId, out var image) || !image.Platforms.Contains(recipe.Platform) ||
                 !sources.TryGetValue(recipe.SourceId, out var source))
                 throw new ArgumentException($"Recipe '{recipe.Name}' refers to an unavailable base image, platform, or package source.");

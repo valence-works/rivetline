@@ -107,7 +107,8 @@ internal sealed partial class Workspace
 
         var survivors = recipes.Except(removedRecipes).ToArray();
         var retainedInputs = survivors.Concat(active.Select(build => build.Edition)).ToArray();
-        var survivingReviews = retainedInputs.Select(edition => edition.DependencyReviewId).OfType<Guid>().Distinct()
+        var survivingReviews = retainedInputs.Select(edition => edition.DependencyReviewId)
+            .Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
             .ToDictionary(id => id, GetDependencyReview);
         foreach (var review in removedRecipes.Where(recipe => recipe.DependencyReviewId.HasValue)
                      .GroupBy(recipe => recipe.DependencyReviewId!.Value).Where(group => !survivingReviews.ContainsKey(group.Key)))
@@ -188,10 +189,12 @@ internal sealed partial class Workspace
             var item = new TrashItem(TrashItemKind.Build, build.Id);
             if (!Includes(item))
                 continue;
-            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running;
+            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running || build.RuntimeValidation?.Active == true || build.Push?.Active == true;
             entries.Add(new TrashDeletionEntry(item, $"{build.Edition.Name} · {build.CreatedAt:u}",
                 ["Build record and any stored inputs, image archives, locks, receipts, and CI bundles"],
-                isActive ? "This build is queued or running." : null));
+                build.Push?.Active == true ? "A registry push is pending." :
+                build.RuntimeValidation?.Active == true ? "Runtime validation is in progress." :
+                    isActive ? "This build is queued or running." : null));
             if (!isActive)
             {
                 AddMove(BuildPath(build.Id));

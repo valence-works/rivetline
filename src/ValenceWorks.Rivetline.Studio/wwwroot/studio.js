@@ -1,7 +1,20 @@
+import { app, targetName, useApplication } from './application.js';
+import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
+import { contributionsPage } from './contributions.js';
+import { hostMappings } from './mappings.js';
+import { capabilityEditor, capabilityKey } from './capabilities.js';
+import { compositionEditor } from './composition.js';
+import { inspectComposition } from './inspection.js';
+import { sharedCatalogs } from './shared-catalogs.js';
+import { catalogPage } from './catalog.js';
+import { hostPairsPage } from './host-pairs.js';
+import { repositoriesPage } from './repositories.js';
+
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { recipes: 'Recipes', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
+const sections = { registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+  repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
   PackageResolution: 'Verifying baked packages',
@@ -10,7 +23,8 @@ const phases = {
   ArtifactVerification: 'Verifying the OCI archive',
   Completion: 'Receipt committed'
 };
-const activeBuild = build => ['Queued', 'Running'].includes(build.status);
+const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
+const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build) || publishing(build);
 const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
 let pageChange = 0;
 let refreshTimer;
@@ -89,7 +103,7 @@ function breadcrumbs(section, detail) {
   const list = detail ? [main, node('span', { 'aria-hidden': 'true' }, '/'), node('span', { 'aria-current': 'page' }, detail)]
     : [node('span', { 'aria-current': 'page' }, sections[section])];
   element('breadcrumbs').replaceChildren(...list);
-  for (const item of element('navigation').children) {
+  for (const item of element('navigation').querySelectorAll('a')) {
     if (item.dataset.section === section) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   }
@@ -235,13 +249,21 @@ element('task-form').addEventListener('submit', async event => {
   }
 });
 
-async function navigate(hash) {
-  if (location.hash === hash) await route();
-  else location.hash = hash;
+async function navigate(hash, message, error = false) {
+  if (location.hash === hash) {
+    await route();
+    if (message) notice(message, error);
+  } else {
+    if (message) window.addEventListener('hashchange', () => notice(message, error), { once: true });
+    location.hash = hash;
+  }
 }
 
-async function startBuild(recipe) {
-  const job = await api('/editions/' + recipe.id + '/builds', {});
+const registryUi = { api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
+
+async function startBuild(recipe, push) {
+  const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
+  const job = await api('/editions/' + recipe.id + (push ? '/build-and-push' : '/builds') + query, push ?? {});
   await navigate(directions('builds', job.id));
 }
 
@@ -269,7 +291,9 @@ function recipesPage() {
   const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
   const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
-    const base = baseById(recipe.baseId);
+    const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
+      (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
+      (recipe.composition.capabilities ?? []).map(c => ' + ' + c.title).join('') } : baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
@@ -455,7 +479,7 @@ function trashPage() {
 
 function browsePackages(source, selection = null, onSelectionChange = () => {}) {
   const manage = !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
-  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Elsa.*' });
+  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Company.*' });
   const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
     [...(selection?.values() ?? [])].some(item => item.version.includes('-')) });
   const matches = node('tbody');
@@ -776,7 +800,7 @@ function startupPackages(recipe) {
   };
 }
 
-async function recipePage(id, query, token) {
+async function recipePage(id, query, token, deriving = false) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
   if (recipe?.archived) {
@@ -785,10 +809,55 @@ async function recipePage(id, query, token) {
         link('Open Trash', directions('trash'), 'button')]));
     return;
   }
+  if (!recipe && !app && !query.size) {
+    const hello = !state.settings.sampleSource.archived && !baseById(zero).archived;
+    view.replaceChildren(heading('Create a recipe', 'Choose an application preset to get started.'),
+      panel('Application presets', node('div', { class: 'stack' },
+        hello ? node('div', {}, node('h3', {}, 'Hello'), p('A sample HTTP endpoint on the CShells host.', 'hint'),
+          primaryLink('Use Hello', '#/recipes/new?preset=hello')) : null,
+        p('Mount a Keelchart application profile to enable additional presets.', 'hint'))),
+      node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
+        link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1')));
+    return;
+  }
+  if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
+      !query.has('advanced') && query.get('preset') !== 'hello')) {
+    if (!app || recipe && recipe.composition.preset !== app.preset)
+      return view.replaceChildren(heading('Preset unavailable', 'Mount the matching application profile to edit this recipe.'));
+    const key = recipe ? recipe.composition.localPreset : query.get('preset');
+    const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
+    if (pageChange !== token) return;
+    if (local === undefined) {
+      view.replaceChildren(heading('Preset unavailable', 'Import this preset version or choose another starting point.',
+        [link('Application presets', '#/presets', 'button')]));
+      return;
+    }
+    const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
+    const [capabilities, mappings, pairs] = await Promise.all([
+      pairId ? [] : api('/capabilities'), pairId ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
+    ]);
+    if (pageChange !== token) return;
+    const pair = pairs.find(p => p.id === pairId && p.registered);
+    if (pairId && !pair)
+      return view.replaceChildren(heading('Host pair unavailable', 'Mount and register the pinned pair before opening this recipe.',
+        [link('Host pairs', '#/pairs', 'button')]));
+    const mapped = query.get('mapping');
+    const mapping = mappings.find(m => m.id + '@' + m.version === mapped);
+    if (mapped && !mapping)
+      return view.replaceChildren(heading('Mapping unavailable', 'Open Host mappings to choose a local version.'));
+    const add = query.get('capability');
+    if (add && !capabilities.some(c => capabilityKey(c) === add))
+      return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
+    return compositionEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+      duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
+      { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping, pair });
+  }
+  const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
-  if (recipe?.sourceId === zero) sources.unshift(sourceById(zero));
+  if (recipe?.sourceId === zero || (!recipe && !state.settings.sampleSource.archived &&
+      (samplePreset || !sources.length))) sources.unshift(sourceById(zero));
   if (!bases.length || !sources.length) {
     view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
       [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
@@ -931,21 +1000,32 @@ async function recipePage(id, query, token) {
   showPlatforms();
   showShells();
 
+  let pendingPush;
+  const control = buildControl(registryUi, submit, () => {
+    if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
+    choosePush(registryUi, name.value, null, push => {
+      pendingPush = push;
+      try { form.requestSubmit(submit); } finally { pendingPush = null; }
+    });
+  });
   const form = node('form', {},
     panel('Choose what to build', node('div', { class: 'fields' },
       label('Recipe name', name), label('Target platform', platform),
       label('Pinned base image', base), label('Package source', source))),
+    node('details', { class: 'panel pilot-advanced', open: query.has('advanced') || query.has('source') || query.has('base') },
+    node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and startup')),
     panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
       node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
       button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
     startup.panel,
-    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)),
+    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField))),
     error,
-    node('div', { class: 'actions action-foot' }, submit, save)
+    node('div', { class: 'actions action-foot' }, control, save)
   );
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (resolving) return;
+    const push = pendingPush;
     const request = dependencyRequest();
     if (event.submitter?.value === 'review') {
       await resolveDependencies(request);
@@ -966,7 +1046,7 @@ async function recipePage(id, query, token) {
         startup: startup.input(),
         shellsJson: mode.value === 'custom' ? shells.value : null
       });
-      if (event.submitter === submit) await startBuild(saved);
+      if (event.submitter === submit) await startBuild(saved, push);
       else {
         await navigate(directions('recipes', saved.id));
         notice('Recipe saved.');
@@ -987,12 +1067,12 @@ async function recipePage(id, query, token) {
       link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
   ];
   view.replaceChildren(
-    heading(recipe?.name ?? 'Create a recipe',
+    heading(recipe?.name ?? (samplePreset ? 'Hello preset' : 'Manual recipe'),
       'Choose the host, decide what to ship, and configure what starts.',
       recipe ? [
         button('Create variant', () => duplicate(recipe)),
         button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))
-      ] : []),
+      ] : [link('Change preset', '#/recipes/new', 'button')]),
     node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
   );
   showPackages(true);
@@ -1039,7 +1119,7 @@ function basesPage(id) {
   const base = id ? baseById(id) : null;
   if (id && !base) throw new Error('This base image could not be found.');
   if (base) {
-    const users = state.recipes.filter(recipe => recipe.baseId === id);
+    const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
     view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
       [
         base.archived ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
@@ -1200,15 +1280,38 @@ function sourcesPage(id) {
   })), 'Search package sources', 'sources'));
 }
 
+function runtimePanel(build, token) {
+  const check = build.runtimeValidation;
+  const run = button(check ? 'Run again' : 'Validate runtime', async () => {
+    run.disabled = true;
+    try {
+      await api('/builds/' + build.id + '/validate-runtime', {});
+      if (pageChange === token) await route();
+    } catch (error) {
+      if (pageChange === token) {
+        run.disabled = false;
+        showError(error);
+      }
+    }
+  });
+  return panel('Runtime validation', p('Optional. Run the trusted ' + targetName(app.readinessTarget) + ' image without network access using temporary development settings. This checks startup and readiness only.', 'hint'),
+    check ? node('div', { class: 'pills action-foot', role: 'status' }, status(check.status),
+      p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking application readiness…')),
+      p(formatTime(check.updatedAt), 'hint')) : null,
+    build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
+}
+
 function buildPage(id, token) {
   if (!id) {
     view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
       id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.edition.name, build.status, build.edition.platform].join(' '),
+      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
       columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
-        build.edition.platform, status(build.status)]
+        build.edition.platform, [status(build.status), build.runtimeValidation
+          ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
+          build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
     })), 'Search builds', 'builds'));
     if (state.builds.some(build => !build.archived && activeBuild(build))) scheduleBuildRefresh(token);
     return;
@@ -1217,12 +1320,23 @@ function buildPage(id, token) {
   if (!build) throw new Error('This build could not be found.');
   breadcrumbs('builds', build.edition.name);
   const phase = phases[build.phase];
-  const image = build.receipt?.targets[0];
+  const targets = build.receipt?.targets ?? [];
+  const image = targets[0];
+  const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
+    ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
-    link('OCI archive', '/api/builds/' + id + '/downloads/oci', 'button')
+    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
+      '/api/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  actions.push(button(build.archived ? 'Restore build' : 'Delete build',
+  if (image && !build.archived && !activeBuild(build)) {
+    actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
+      choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
+        await api('/builds/' + id + '/push', input);
+        if (pageChange === token) await route();
+      }, build.push ?? null)));
+  }
+  if (!publishing(build)) actions.push(button(build.archived ? 'Restore build' : 'Delete build',
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
   view.replaceChildren(...[heading(build.edition.name + ' build',
     (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
@@ -1232,10 +1346,16 @@ function buildPage(id, token) {
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
-    image ? panel('Verified OCI image',
-      definitions([['Archive', image.archive], ['Platform', image.platform], ['Manifest digest', node('code', {}, image.imageManifestDigest)],
-        ['Baked packages', image.packages.map(item => item.id + ' ' + item.version).join(', ')]]),
-      build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions action-foot' },
+    build.push ? pushPanel(registryUi, build.push) : null,
+    build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
+      targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
+    ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
+      targetLabel(target) + ' image',
+      definitions([['Archive', target.archive], ['Platform', target.platform],
+        ['Manifest digest', node('code', {}, target.imageManifestDigest)],
+        ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
+          node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
+    image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
         link('Download lock', '/api/builds/' + id + '/downloads/lock', 'button'),
         link('Download receipt', '/api/builds/' + id + '/downloads/receipt', 'button'))) : null,
     build.edition.startup ? panel('Startup packages',
@@ -1248,6 +1368,7 @@ function buildPage(id, token) {
       }))) : null,
     image && !build.archived ? panel('Replay in CI',
       p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
+      build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
       node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
   ].filter(Boolean));
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
@@ -1272,7 +1393,7 @@ function scheduleBuildRefresh(token, id) {
 
 function buildSignature(id, builds) {
   return builds.filter(build => !id || build.id === id)
-    .map(build => [build.id, build.status, build.phase, build.target, build.archived].join('/')).join('|');
+    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status, build.push?.status, build.push?.images.filter(i => i.digest).length].join('/')).join('|');
 }
 
 function backupsPage() {
@@ -1304,11 +1425,15 @@ function backupsPage() {
       const imported = await api('/workspace-backup', backup);
       file.value = '';
       const counts = [
+        [imported.presets, 'local preset'],
+        [imported.contributions, 'contribution', 'contributions'],
+        [imported.hostMappings, 'host mapping', 'host mappings'],
+        [imported.capabilities, 'local capability', 'local capabilities'],
         [imported.recipes, 'recipe'],
         [imported.sources, 'package source'],
         [imported.bases, 'base image'],
         [imported.archives, 'package archive']
-      ].filter(([count]) => count).map(([count, label]) => `${count} ${label}${count === 1 ? '' : 's'}`);
+      ].filter(([count]) => count).map(([count, label, plural]) => count + ' ' + (count === 1 ? label : plural ?? label + 's'));
       const messages = [node('h3', {}, 'Import complete'),
         p(counts.length ? `Added ${new Intl.ListFormat('en').format(counts)}.` : 'This backup added no new items.')];
       if (imported.copies) messages.push(p('Studio marked copies of conflicting items as imported.', 'hint'));
@@ -1328,10 +1453,10 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
-    panel('Import a workspace backup', p('Studio keeps your existing items and adds a copy when it finds a conflict. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
+    panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
 }
 
 async function route() {
@@ -1348,16 +1473,70 @@ async function route() {
     ]);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
+    useApplication(settings.application);
     connection(true);
+    if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
+        ['capabilities', 'presets'].includes(section) && id))
+      return view.replaceChildren(heading('Application profile unavailable', 'Mount a Keelchart profile on the worker to use the application catalog.'));
+    if (section === 'catalogs') {
+      breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
+      return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);
+    }
+    if (section === 'contributions') {
+      breadcrumbs('contributions', id === 'new' ? 'Create contribution' : null);
+      return await contributionsPage({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate, state },
+        id === 'new', locationUrl.searchParams);
+    }
+    if (section === 'mappings' || section === 'capabilities' && id === 'mappings') {
+      breadcrumbs('mappings');
+      return await hostMappings({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate },
+        locationUrl.searchParams);
+    }
+    if (section === 'capabilities' && id === 'new') {
+      breadcrumbs('capabilities', 'Create capability');
+      return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },
+        locationUrl.searchParams.get('from') === app.reference, locationUrl.searchParams.get('use'));
+    }
+    if (requested === 'inspect' && id === 'authored') {
+      const authored = (await api('/capabilities')).find(c => capabilityKey(c) === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('capabilities', authored?.title);
+      if (!authored) return view.replaceChildren(heading('Capability unavailable', 'Choose a saved local version.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'authored', { params: locationUrl.searchParams, authored });
+    }
+    if (requested === 'inspect' && id === 'local') {
+      const local = (await api('/presets')).find(p => p.key === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('presets', local?.definition.name);
+      if (!local) return view.replaceChildren(heading('Preset unavailable', 'Import this version in Application presets.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'local', { params: locationUrl.searchParams, local });
+    }
+    if (section === 'presets' && id === 'derive') {
+      breadcrumbs('presets', 'Derive preset');
+      return await recipePage('new', locationUrl.searchParams, token, true);
+    }
+    if (requested === 'inspect' && (id === app?.baseline || id === app?.reference)) {
+      breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);
+      return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
+    }
     const detail = id === 'new' ? 'Create recipe' : id && (
       section === 'recipes' ? recipes.find(item => item.id === id)?.name
         : section === 'bases' ? baseById(id)?.name
         : section === 'sources' ? sourceById(id)?.name : null
     );
     breadcrumbs(section, detail);
+    if (section === 'presets' || section === 'capabilities')
+      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
+        section, sections[section]);
+    if (section === 'repositories') return await repositoriesPage(
+      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
+      id, () => pageChange === token);
+    if (section === 'pairs') return await hostPairsPage(
+      { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
+    else if (section === 'registries') await registryPage(registryUi);
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();
     else if (section === 'trash') trashPage();

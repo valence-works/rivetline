@@ -1,0 +1,337 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+// Authoring intent belongs to Studio. The distribution SDK only receives a normal recipe.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal sealed record Composition(string Preset, bool IncludeReference, Dictionary<string, bool>? Features = null,
+    bool? Package = null, bool? SettingOverride = null, string? Approval = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null);
+internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
+    string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
+    PackageArchive? AddOn, string? Mappings);
+
+internal sealed partial class Workspace
+{
+    private readonly string pilot = Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart");
+    private bool PilotReady => application is not null && File.Exists(Path.Combine(pilot, "cli", "keelchart.dll")) &&
+        File.Exists(Path.Combine(pilot, "revision"));
+
+    private static readonly JsonSerializerOptions ProfileJson = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static string Fingerprint(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    private static string[] Names(JsonNode array) => array.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+
+    private void ValidateComposition(Composition intent)
+    {
+        if (intent.HostPair is { } pair)
+        {
+            CheckPairId(pair);
+            if (intent.HostMapping is not null || intent.Capabilities is { Length: > 0 })
+                throw new ArgumentException("This host pair uses the ACS mappings reviewed with it.");
+        }
+        if (intent.HostMapping is { } mapping) CheckMapping(mapping);
+        foreach (var item in intent.Capabilities ?? []) CheckCapability(item);
+        if (intent.Capabilities is { } selected && selected.Select(c => c.Id).Distinct().Count() != selected.Length)
+            throw new ArgumentException("Select only one version of each local capability.");
+        if (intent.Preset != App.Preset || intent.Features?.Count > 128 ||
+            intent.Features?.Keys.Any(k => string.IsNullOrWhiteSpace(k) || k.Length > 200) == true)
+            throw new ArgumentException("Choose the installed preset and valid target feature names.");
+    }
+
+    private async Task<JsonNode> InvokePlannerAsync(string folder, string intent, CancellationToken token)
+    {
+        // Only the operator-mounted CLI is executable. Browser input is passed as JSON data.
+        using var process = Process.Start(new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { Path.Combine(pilot, "cli", "keelchart.dll"), "plan", intent },
+            WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+        }) ?? throw new ArgumentException("Cannot start Keelchart.");
+        var stdout = process.StandardOutput.ReadToEndAsync(token);
+        var stderr = process.StandardError.ReadToEndAsync(token);
+        try { await process.WaitForExitAsync(token); }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            throw;
+        }
+        var output = await stdout;
+        var error = await stderr;
+        if (process.ExitCode == 2)
+            throw new ArgumentException(JsonNode.Parse(error)!["message"]!.GetValue<string>());
+        if (process.ExitCode != 0)
+            throw new ArgumentException("Keelchart could not plan this recipe. Check the worker installation.");
+        return JsonNode.Parse(output)!;
+    }
+
+    internal async Task<CompositionReview> ReviewCompositionAsync(Composition intent, CancellationToken token,
+        string? buildInput = null, string? candidate = null)
+    {
+        ValidateComposition(intent);
+        CheckReference(intent);
+        if (!PilotReady)
+            throw new ArgumentException("Install the application profile on the worker before reviewing this recipe.");
+        var compositionRoot = candidate ?? CompositionDirectory(intent.HostPair);
+        var scratch = Directory.CreateTempSubdirectory("rivetline-plan-");
+        try
+        {
+            var input = buildInput ?? Path.Combine(scratch.FullName, "preview");
+            var docs = Directory.CreateDirectory(Path.Combine(input, "composition")).FullName;
+            var (plan, stock, available, addon) = await PlanCompositionAsync(intent, docs, token, compositionRoot);
+            var primary = Primary(plan);
+            var recipeBytes = await File.ReadAllBytesAsync(Path.Combine(compositionRoot, "recipe.json"), token);
+            var recipe = DistributionFiles.ReadSnapshot<DistributionRecipe>(recipeBytes).Model;
+            if (recipe.Targets.Count != plan["targets"]!.AsArray().Count || recipe.Targets.Count != App.Targets.Count || recipe.Source.Revision != (string?)plan["intent"]!["preset"]!["revision"])
+                throw new ArgumentException("The application recipe and preset revisions differ.");
+            var contexts = new Dictionary<string, string>();
+            var targets = plan["targets"]!.AsArray().ToDictionary(t => (string)t!["id"]!);
+            foreach (var spec in recipe.Targets)
+            {
+                if (!targets.Remove(spec.Name, out var target))
+                    throw new ArgumentException("The recipe and the reviewed targets differ.");
+                contexts[spec.Name] = await ProjectTargetAsync(target!, spec, input, scratch.FullName, buildInput != null, intent, compositionRoot, token);
+            }
+            await File.WriteAllBytesAsync(Path.Combine(input, "recipe.json"), recipeBytes, token);
+            Write(Path.Combine(docs, "plan.json"), plan);
+            var approval = new { intent = intent with { Approval = null }, plan, contexts,
+                recipe = Fingerprint(recipeBytes), planner = File.ReadAllText(Path.Combine(pilot, "revision")) };
+            var review = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(approval, Json));
+            Write(Path.Combine(docs, "review.json"), new { review, approval.intent, contexts, approval.recipe, approval.planner });
+            var enabled = Names(primary["enabled"]!);
+            var original = Names(stock["enabled"]!);
+            var before = stock["closure"]!.AsArray().Select(f => (string)f!["id"]!).ToArray();
+            return new(review, plan, contexts, available, enabled.Except(original).ToArray(),
+                primary["closure"]!.AsArray().Select(f => (string)f!["id"]!).Except(before).Except(enabled).ToArray(),
+                original.Except(enabled).ToArray(), addon,
+                intent.HostMapping is null ? null : File.ReadAllText(Path.Combine(docs, "mappings.json")));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
+        {
+            throw new ArgumentException("Application inputs are unavailable or invalid. Check the worker’s Keelchart mount.", e);
+        }
+        finally { DistributionFiles.TryCleanup(() => scratch.Delete(true)); }
+    }
+
+    private async Task CopyDeclarationsAsync(string docs, CancellationToken token, string? compositionRoot = null)
+    {
+        foreach (var file in CompositionDeclarations())
+            await DistributionFiles.CopyAsync(Path.Combine(compositionRoot ?? pilot, file + ".json"), Path.Combine(docs, file + ".json"), token);
+    }
+
+    // Keep the original declarations separate from both resolved plans and any draft overrides.
+    internal async Task<object> InspectCompositionAsync(string? hostPair, CancellationToken token)
+    {
+        if (!PilotReady)
+            throw new ArgumentException("Install the application profile on the worker to inspect this preset.");
+        var folder = Directory.CreateTempSubdirectory("rivetline-inspect-");
+        try
+        {
+            await CopyDeclarationsAsync(folder.FullName, token, CompositionDirectory(hostPair));
+            var baseline = await InvokePlannerAsync(folder.FullName, App.Baseline + ".json", token);
+            var reference = await InvokePlannerAsync(folder.FullName, App.Reference + ".json", token);
+            Task<string> Source(string name) => File.ReadAllTextAsync(Path.Combine(folder.FullName, name + ".json"), token);
+            var host = JsonNode.Parse(await Source("inventory"))!["hosts"]!.AsArray()
+                .Single(h => (string?)h!["id"] == (string?)Primary(baseline)["host"])!;
+            return new { baseline, reference, features = host["features"], packages = host["available"], preset = await Source("preset"),
+                catalog = await Source("catalog"), mappings = await Source("mappings") };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            throw new ArgumentException("Unable to read the base declarations. Check the worker’s Keelchart mount.", e);
+        }
+        finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
+    }
+
+    private async Task<(JsonNode Plan, JsonNode Stock, string[] Available, PackageArchive? AddOn)> PlanCompositionAsync(
+        Composition intent, string docs, CancellationToken token, string? compositionRoot = null)
+    {
+        compositionRoot ??= CompositionDirectory(intent.HostPair);
+        await CopyDeclarationsAsync(docs, token, compositionRoot);
+        JsonNode Document(string file) => JsonNode.Parse(File.ReadAllBytes(Path.Combine(docs, file + ".json")))!;
+        var baseline = await InvokePlannerAsync(docs, App.Baseline + ".json", token);
+        var stock = Primary(baseline);
+        var inventory = Document("inventory");
+        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)stock["host"])!;
+        // The legacy Advanced package switch follows the reference declaration.
+        // Local mappings select their own add-ons independently.
+        var addOns = Document("mappings")["rules"]!.AsArray().SelectMany(r => r!["packages"]!.AsArray())
+            .Select(p => p!.Deserialize<PackageArchive>(Json)!).Distinct().ToArray();
+        var addon = addOns.Length == 1 ? addOns[0] : null;
+        var request = Document(intent.IncludeReference ? App.Reference : App.Baseline);
+        var reviews = Entries(intent).Select(c => c.Mapping).OfType<HostBinding>()
+            .Where(m => m.ReviewId.HasValue).Select(BoundReview).DistinctBy(r => r.Id).OrderBy(r => r.Id).ToArray();
+        if (reviews.Length > 0)
+        {
+            foreach (var review in reviews) ExtendInventory(host, review);
+            var file = Path.Combine(docs, "inventory.json");
+            File.Move(file, Path.Combine(docs, "stock-inventory.json"));
+            inventory["revision"] = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(inventory, Json));
+            Write(file, inventory);
+            request["inventory"]!["revision"] = inventory["revision"]!.DeepClone();
+            request["inventory"]!["sha256"] = Fingerprint(File.ReadAllBytes(file));
+        }
+        var available = host["features"]!.AsArray().Select(f => (string)f!["id"]!).ToArray();
+        var edits = intent.Features ?? [];
+        if (edits.Keys.Except(available).Any())
+            throw new ArgumentException("One of the selected features is unavailable on this target.");
+
+        if (intent.Capabilities is { Length: > 0 } || intent.HostMapping is not null)
+            BindDeclarations(intent, host, docs, request);
+
+
+        // Keelchart pilot-1 accepts exact packages on presets. Preserve the stock pin and
+        // materialize a derived preset for an independently retained Advanced package.
+        var retain = false;
+        if (intent.Package is { } include)
+        {
+            if (addon is null) throw new ArgumentException("Reset the package override. The reference package changed.");
+            Write(Path.Combine(docs, "intent.json"), request);
+            var proposed = await InvokePlannerAsync(docs, "intent.json", token);
+            var required = Primary(proposed)["packages"]!.AsArray().Any(p => (string?)p!["id"] == addon.Id);
+            if (!include && required)
+                throw new ArgumentException($"A selected contribution requires {addon.Id}. Reset its package override.");
+            retain = include && !required;
+        }
+        if (retain)
+        {
+            var preset = Document("preset");
+            Primary(preset)["packages"]!.AsArray().Add(JsonSerializer.SerializeToNode(addon, Json));
+            File.Move(Path.Combine(docs, "preset.json"), Path.Combine(docs, "stock-preset.json"));
+            Write(Path.Combine(docs, "preset.json"), preset);
+            request["preset"]!["sha256"] = Fingerprint(File.ReadAllBytes(Path.Combine(docs, "preset.json")));
+        }
+        foreach (var (feature, selected) in edits.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            request[selected ? "enable" : "remove"]!.AsArray().Add(new { target = App.Primary, feature });
+        if (intent.SettingOverride is { } value)
+        {
+            var setting = ReferenceSetting(compositionRoot)?.DeepClone() ?? throw new ArgumentException("No single reference setting to override.");
+            setting["value"] = value;
+            request["settings"]!.AsArray().Add(new { target = App.Primary, setting });
+        }
+        Write(Path.Combine(docs, "intent.json"), request);
+        var plan = await InvokePlannerAsync(docs, "intent.json", token);
+        var primary = Primary(plan);
+        var original = baseline["targets"]!.AsArray();
+        var targets = plan["targets"]!.AsArray();
+        if (targets.Count != original.Count || targets.Zip(original).Any(pair =>
+                (string?)pair.First!["id"] != (string?)pair.Second!["id"] ||
+                (string?)pair.First["id"] != App.Primary && !JsonNode.DeepEquals(pair.First, pair.Second)))
+            throw new ArgumentException("Only the designated application target can change.");
+
+        if (retain && addon is not null)
+        {
+            // Retaining the package explicitly also retains its mapped profile files.
+            foreach (var asset in PilotDocument("mappings", compositionRoot)["rules"]!.AsArray().SelectMany(rule => rule!["assets"]!.AsArray()))
+                if ((string?)asset!["packageId"] == addon.Id) primary["assets"]!.AsArray().Add(asset.DeepClone());
+        }
+        return (plan, stock, available, addon);
+    }
+
+    private async Task<string> ProjectTargetAsync(JsonNode target, TargetRecipe spec, string input,
+        string scratch, bool stage, Composition intent, string pair, CancellationToken token)
+    {
+        var key = (string)target["id"]!;
+        var feed = ApplicationProfile.Relative(spec.PackageFeed);
+        if (!App.Targets.ContainsKey(key) || spec.Name != key || spec.Platform != (string?)target["platform"] ||
+            spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || (spec.BaseLayout is not null && spec.BaseLayout != "bases/" + key) ||
+            feed != $"archives/{key}/{ApplicationProfile.Relative((string?)target["packageSource"])}" ||
+            spec.PackageInventory != $"{key}/{Path.GetDirectoryName((string)target["packageSource"]!)}/nuplane.lock.json")
+            throw new ArgumentException("The recipe does not match the reviewed platform and inputs.");
+        var context = Path.Combine(input, key);
+        var hash = await DistributionFiles.SnapshotAsync(Path.Combine(pair, key), context, token);
+        if (hash != "sha256:" + (string?)target["baselineContextSha256"])
+            throw new ArgumentException($"The {key} context changed. Restore the pinned application inputs.");
+        var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        foreach (var package in packages)
+        {
+            token.ThrowIfCancellationRequested();
+            var name = new PackageSelection(package.Id, package.Version).FileName;
+            if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
+            var path = key == App.Primary ? ArchivePath(package, Entries(intent), pair, feed) : Path.Combine(pair, feed, name);
+            if (stage)
+            {
+                var dest = Path.Combine(Directory.CreateDirectory(Path.Combine(input, feed)).FullName, name);
+                await DistributionFiles.CopyAsync(path, dest, token);
+                path = dest;
+            }
+            if (HashPackage(path) != "sha512:" + package.Sha512)
+                throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
+        }
+        var pin = spec.BaseImage.Split("@sha256:");
+        if (pin is not [_, { Length: 64 } digest] || !digest.All(char.IsAsciiHexDigitLower))
+            throw new ArgumentException("Invalid application base image pin.");
+        if (spec.BaseLayout is { } relativeLayout)
+        {
+            var layout = Path.Combine(pair, relativeLayout);
+            if (stage)
+            {
+                var copy = Path.Combine(input, relativeLayout);
+                await DistributionFiles.SnapshotAsync(layout, copy, token);
+                layout = copy;
+            }
+            if (await DistributionFiles.HashAsync(Path.Combine(layout, "blobs/sha256", digest), token) != "sha256:" + digest)
+                throw new ArgumentException($"The {key} base index changed.");
+        }
+        if (key == App.Primary)
+        {
+            ProjectProfile(context, pair, feed, stage, target, packages, intent);
+            hash = await DistributionFiles.SnapshotAsync(context, Path.Combine(scratch, "checked"), token);
+        }
+        return hash;
+    }
+
+    private void ProjectProfile(string context, string compositionRoot, string feed, bool staged, JsonNode target,
+        PackageArchive[] packages, Composition intent)
+    {
+        const string epoch = "1970-01-01T00:00:00Z";
+        void Profile(string path, object value) => File.WriteAllText(Path.Combine(context, path),
+            JsonSerializer.Serialize(value, ProfileJson) + "\n");
+        var shell = JsonNode.Parse(File.ReadAllBytes(Path.Combine(context, "shells.json")))!;
+        var features = shell["CShells"]!["Shells"]!["default"]!["Features"]!;
+        foreach (var key in Names(target["disabled"]!)) features[key] = false;
+        foreach (var key in Names(target["enabled"]!))
+            if (features[key] == null || features[key]!.GetValueKind() == JsonValueKind.False)
+                features[key] = new JsonObject();
+        foreach (var edit in target["settings"]!.AsArray())
+            features[(string)edit!["feature"]!]![(string)edit["name"]!] = (bool)edit["value"]!;
+        Profile("shells.json", shell);
+        foreach (var asset in target["assets"]!.AsArray())
+        {
+            var package = packages.Single(p => p.Id == (string?)asset!["packageId"]);
+            using var zip = ZipFile.OpenRead(staged
+                ? Path.Combine(Path.GetDirectoryName(context)!, feed, new PackageSelection(package.Id, package.Version).FileName)
+                : ArchivePath(package, Entries(intent), compositionRoot, feed));
+            var destination = (string)asset!["destination"]!;
+            if (destination != App.AssetDirectory + "/" + Path.GetFileName(destination))
+                throw new ArgumentException("Unsupported application asset path.");
+            var path = Path.Combine(context, destination);
+            var entry = zip.GetEntry((string)asset["entry"]!) ?? throw new ArgumentException("Missing package assembly.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            entry.ExtractToFile(path);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            if (Fingerprint(File.ReadAllBytes(path)) != (string?)asset["sha256"])
+                throw new ArgumentException("The assembly does not match its pin.");
+        }
+        var ordered = packages.OrderBy(p => p.Id.ToLowerInvariant() + "/", StringComparer.Ordinal);
+        var source = (string)target["packageSource"]!;
+        var directory = Path.GetDirectoryName(source)!;
+        Directory.CreateDirectory(Path.Combine(context, directory));
+        Profile(Path.Combine(directory, "nuplane.lock.json"), new { schemaVersion = "2.0", generatedAt = epoch, packages = ordered.Select(p =>
+            new { p.Id, p.Version, feed = Path.GetFileName(source), hash = "sha512:" + p.Sha512, timestamp = epoch }) });
+        Profile(Path.Combine(directory, "profile-desired.json"), new { schemaVersion = "1.0", generatedAtUtc = epoch, packages = ordered.Select(p =>
+            new { p.Id, p.Version, sourceHint = Path.GetFileName(source) }) });
+    }
+}
