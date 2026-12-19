@@ -1,8 +1,9 @@
+import { app, targetName, useApplication } from './application.js';
 import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
 import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
-import { coreEditor } from './composition.js';
+import { compositionEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
 import { sharedCatalogs } from './shared-catalogs.js';
 import { catalogPage } from './catalog.js';
@@ -288,8 +289,8 @@ function recipesPage() {
   const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
   const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
-    const base = recipe.composition ? { name: (recipe.composition.localPreset ?? 'Elsa Core') +
-      (recipe.composition.scheduling ? ' + Scheduling' : '') +
+    const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
+      (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
       (recipe.composition.capabilities ?? []).map(c => ' + ' + c.title).join('') } : baseById(recipe.baseId);
     const build = latestBuild(recipe.id);
     return {
@@ -476,7 +477,7 @@ function trashPage() {
 
 function browsePackages(source, selection = null, onSelectionChange = () => {}) {
   const manage = !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
-  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Elsa.*' });
+  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Company.*' });
   const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
     [...(selection?.values() ?? [])].some(item => item.version.includes('-')) });
   const matches = node('tbody');
@@ -806,22 +807,23 @@ async function recipePage(id, query, token, deriving = false) {
         link('Open Trash', directions('trash'), 'button')]));
     return;
   }
-  if (!recipe && !state.settings.corePilot && !query.size) {
+  if (!recipe && !app && !query.size) {
     const hello = !state.settings.sampleSource.archived && !baseById(zero).archived;
     view.replaceChildren(heading('Create a recipe', 'Choose an application preset to get started.'),
       panel('Application presets', node('div', { class: 'stack' },
         hello ? node('div', {}, node('h3', {}, 'Hello'), p('A sample HTTP endpoint on the CShells host.', 'hint'),
           primaryLink('Use Hello', '#/recipes/new?preset=hello')) : null,
-        node('details', {}, node('summary', {}, 'Elsa Core · Setup required'),
-          p('Run tools/stage-keelchart.py with the ACS checkout and ARM64 evidence directory. See docs/studio.md.', 'hint')))),
+        p('Mount a Keelchart application profile to enable additional presets.', 'hint'))),
       node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
         link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1')));
     return;
   }
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
+    if (!app || recipe && recipe.composition.preset !== app.preset)
+      return view.replaceChildren(heading('Preset unavailable', 'Mount the matching application profile to edit this recipe.'));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
-    const local = key && key !== 'elsa-core' ? (await api('/presets')).find(p => p.key === key) : null;
+    const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
     if (pageChange !== token) return;
     if (local === undefined) {
       view.replaceChildren(heading('Preset unavailable', 'Import this preset version or choose another starting point.',
@@ -837,9 +839,9 @@ async function recipePage(id, query, token, deriving = false) {
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
-    return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+    return compositionEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
-      { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add, mappings, mapping });
+      { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping });
   }
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
@@ -1283,9 +1285,9 @@ function runtimePanel(build, token) {
       }
     }
   });
-  return panel('Runtime validation', p('Optional. Run a trusted Server image without network access using temporary development settings. This checks startup and readiness only.', 'hint'),
+  return panel('Runtime validation', p('Optional. Run the trusted ' + targetName(app.readinessTarget) + ' image without network access using temporary development settings. This checks startup and readiness only.', 'hint'),
     check ? node('div', { class: 'pills action-foot', role: 'status' }, status(check.status),
-      p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking Server readiness…')),
+      p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking application readiness…')),
       p(formatTime(check.updatedAt), 'hint')) : null,
     build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
 }
@@ -1311,7 +1313,8 @@ function buildPage(id, token) {
   const phase = phases[build.phase];
   const targets = build.receipt?.targets ?? [];
   const image = targets[0];
-  const targetLabel = target => target.name.charAt(0).toUpperCase() + target.name.slice(1);
+  const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
+    ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
     ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
@@ -1335,8 +1338,8 @@ function buildPage(id, token) {
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     build.push ? pushPanel(registryUi, build.push) : null,
-    build.status === 'Verified' && build.edition.composition?.preset === 'elsa-core' &&
-      targets.some(t => t.name === 'server') && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
+    build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
+      targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
     ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
       targetLabel(target) + ' image',
       definitions([['Archive', target.archive], ['Platform', target.platform],
@@ -1460,7 +1463,11 @@ async function route() {
     ]);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
+    useApplication(settings.application);
     connection(true);
+    if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
+        ['capabilities', 'presets'].includes(section) && id))
+      return view.replaceChildren(heading('Application profile unavailable', 'Mount a Keelchart profile on the worker to use the application catalog.'));
     if (section === 'catalogs') {
       breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
       return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);
@@ -1478,7 +1485,7 @@ async function route() {
     if (section === 'capabilities' && id === 'new') {
       breadcrumbs('capabilities', 'Create capability');
       return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },
-        locationUrl.searchParams.get('from') === 'scheduling', locationUrl.searchParams.get('use'));
+        locationUrl.searchParams.get('from') === app.reference, locationUrl.searchParams.get('use'));
     }
     if (requested === 'inspect' && id === 'authored') {
       const authored = (await api('/capabilities')).find(c => capabilityKey(c) === locationUrl.searchParams.get('key'));
@@ -1498,8 +1505,8 @@ async function route() {
       breadcrumbs('presets', 'Derive preset');
       return await recipePage('new', locationUrl.searchParams, token, true);
     }
-    if (requested === 'inspect' && (id === 'core' || id === 'scheduling')) {
-      breadcrumbs(id === 'core' ? 'presets' : 'capabilities', id === 'core' ? 'Elsa Core' : 'Run on a schedule');
+    if (requested === 'inspect' && (id === app.baseline || id === app.reference)) {
+      breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);
       return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
     }
     const detail = id === 'new' ? 'Create recipe' : id && (

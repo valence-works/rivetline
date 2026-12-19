@@ -154,11 +154,11 @@ if (workerMode)
         workspace.SavePresetAsync(request, token));
     api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
         Results.File(JsonSerializer.SerializeToUtf8Bytes(workspace.ExportPreset(key), new JsonSerializerOptions(JsonSerializerDefaults.Web)
-            { WriteIndented = true }), "application/json", key + ".preset.json"));
-    api.MapPost("/presets/import", (PresetBundle bundle, Workspace workspace, CancellationToken token) =>
+            { PropertyNamingPolicy = V1Names.Instance, WriteIndented = true }), "application/json", key + ".preset.json"));
+    api.MapPost("/presets/import", (JsonElement bundle, Workspace workspace, CancellationToken token) =>
         workspace.ImportPresetAsync(bundle, token));
     api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
-        workspace.InspectCoreAsync(token));
+        workspace.InspectCompositionAsync(token));
     api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
         workspace.ReviewCompositionAsync(intent, token));
     api.MapGet("/editions", (Workspace workspace) => workspace.Editions());

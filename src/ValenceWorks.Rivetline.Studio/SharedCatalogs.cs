@@ -13,6 +13,7 @@ internal sealed record PublishedEntry(string Schema, LocalPreset[] Presets, Loca
     internal const string Format = "keelchart/catalog-entry-1";
     internal static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
+        PropertyNamingPolicy = V1Names.Instance,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         AllowDuplicateProperties = false
     };
@@ -111,7 +112,7 @@ internal sealed partial class Workspace
             throw new ArgumentException("The selected version changed. Refresh the catalog and review it again.");
 
         var reviews = entry.Graphs is null ? [] : ExistingReviews().Values
-            .Where(r => r.Request is { Platform: "linux/arm64", TargetFramework: "net10.0" })
+            .Where(r => r.Request.Platform == PrimaryRecipe.Platform && r.Request.TargetFramework == PrimaryRecipe.TargetFramework)
             .OrderBy(r => r.Id).GroupBy(GraphPin).ToDictionary(g => g.Key, g => g.First().Id);
         var missing = (entry.Graphs ?? []).Where(g => !reviews.ContainsKey(g.Sha256)).ToArray();
         if (missing.Length > 0)
@@ -132,15 +133,15 @@ internal sealed partial class Workspace
         }
         if (local.Capability is { } capability)
         {
-            var intent = new Composition("elsa-core", false, Capabilities: [capability]);
+            var intent = new Composition(App.Preset, false, Capabilities: [capability]);
             var folder = Directory.CreateTempSubdirectory("rivetline-review-");
-            try { await PlanCoreAsync(intent, folder.FullName, token); }
+            try { await PlanCompositionAsync(intent, folder.FullName, token); }
             finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
         }
         else await ValidatePresetBundleAsync(new(PresetSchema, local.Presets), token);
 
         CommitDeclarations(local.Presets, local.Standalone, token, preview: action != "import");
         if (action == "publish") await client.PublishAsync(connection, entry, token);
-        return new { item, entry = JsonSerializer.SerializeToElement(entry, PublishedEntry.Wire) };
+        return new { item, entry, document = JsonSerializer.SerializeToElement(entry, PublishedEntry.Wire) };
     }
 }

@@ -18,9 +18,10 @@ internal sealed partial class Workspace
         lock (edits)
         {
             var build = Build(id);
-            if (build.Archived || build.Status != BuildStatus.Verified || build.Edition.Composition?.Preset != "elsa-core" ||
-                build.Receipt?.Targets.SingleOrDefault(t => t.Name == "server") is not { } target)
-                throw new ArgumentException("Choose a verified Elsa Core build outside Trash.");
+            if (build.Archived || build.Status != BuildStatus.Verified || application?.Readiness is not { } probe ||
+                build.Edition.Composition?.Preset != App.Preset ||
+                build.Receipt?.Targets.SingleOrDefault(t => t.Name == probe.Target) is not { } target)
+                throw new ArgumentException("Choose a verified build with a configured readiness check outside Trash.");
             if (build.Push?.Active == true) throw new ArgumentException("Wait for the registry push to finish.");
             if (build.RuntimeValidation?.Active == true)
                 throw new ArgumentException("This build already has a runtime check in progress.");
@@ -79,7 +80,7 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
             catch (Exception error)
             {
                 logger.LogWarning("Runtime check for {BuildId} failed ({Type})", build.Id, error.GetType().Name);
-                message = "Could not check the Server image. Check the archive and Docker worker, then retry.";
+                message = "Could not check the image. Check the archive and Docker worker, then retry.";
             }
             if (!await CleanupAsync(build.RuntimeValidation!.Id))
             {
@@ -111,16 +112,17 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
 
     private async Task<(ValidationStatus, string)> CheckAsync(StudioBuild build, CancellationToken token)
     {
-        var target = build.Receipt!.Targets.Single(t => t.Name == "server");
+        var probe = workspace.App.Readiness!;
+        var target = build.Receipt!.Targets.Single(t => t.Name == probe.Target);
         var archive = Path.Combine(workspace.Output(build.Id), Path.GetFileName(target.Archive));
         if (await DistributionFiles.HashAsync(archive, token) != target.ArchiveSha256)
-            return (ValidationStatus.Failed, "The Server archive no longer matches the build receipt. Rebuild before validating.");
+            return (ValidationStatus.Failed, "The image archive no longer matches the build receipt. Rebuild before validating.");
 
         var image = target.ImageManifestDigest;
         await Docker(token, "load", "--quiet", "--input", archive);
         var identity = await Docker(token, "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image);
         if (identity != $"{image} {target.Platform}")
-            return (ValidationStatus.Failed, "Docker could not confirm the verified Server image and platform.");
+            return (ValidationStatus.Failed, "Docker could not confirm the verified image and platform.");
 
         var id = build.RuntimeValidation!.Id;
         var name = Name(id);
@@ -128,7 +130,7 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
         try
         {
             var env = Path.Combine(temp.FullName, "runtime.env");
-            await File.WriteAllLinesAsync(env, DevelopmentSettings(), token);
+            await File.WriteAllLinesAsync(env, DevelopmentSettings(probe), token);
             await Docker(token, "create", "--name", name, "--label", $"rivetline.check={id:N}", "--pull", "never",
                 "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                 "--memory", "1g", "--pids-limit", "256", "--env-file", env, image);
@@ -145,47 +147,48 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
             {
                 await Task.Delay(1000, readiness.Token);
                 if (await Docker(readiness.Token, "inspect", "--format", "{{.State.Running}}", name) != "true")
-                    return (ValidationStatus.Failed, "The Server stopped before it became ready.");
+                    return (ValidationStatus.Failed, "The application stopped before it became ready.");
                 string response;
                 try
                 {
                     response = await Docker(readiness.Token, "exec", name, "curl", "-s", "--max-time", "2",
-                        "-w", "\n%{http_code}", "http://127.0.0.1:8080/health/ready");
+                        "-w", "\n%{http_code}", $"http://127.0.0.1:{probe.Port}{probe.Path}");
                 }
                 catch (CommandFailure failure) when (failure.ExitCode is 7 or 28 or 52 or 56) { continue; }
                 if (response.EndsWith("\n200", StringComparison.Ordinal))
-                    return (ValidationStatus.Passed, "Server ready. /health/ready returned HTTP 200.");
+                    return (ValidationStatus.Passed, $"Application ready. {probe.Path} returned HTTP 200.");
                 if (!response.EndsWith("\n503", StringComparison.Ordinal))
-                    return (ValidationStatus.Failed, "The Server returned an unexpected readiness response.");
-                last = "The Server returned HTTP 503.";
-                if (response.Contains("activation-failed", StringComparison.Ordinal))
+                    return (ValidationStatus.Failed, "The application returned an unexpected readiness response.");
+                last = "The application returned HTTP 503.";
+                if (probe.FailureMarker is { Length: > 0 } marker && response.Contains(marker, StringComparison.Ordinal))
                 {
                     var logs = await Docker(readiness.Token, "logs", "--tail", "250", name);
                     // Never persist raw container logs, response bodies or development credentials.
                     var missing = Regex.Match(logs, @"No service for type '([A-Za-z_][A-Za-z0-9_.]{0,200})' has been registered\.");
-                    return (ValidationStatus.Failed, "Server activation failed (HTTP 503)." +
+                    return (ValidationStatus.Failed, "Application activation failed (HTTP 503)." +
                         (missing.Success ? $" Missing service: {missing.Groups[1].Value}." : ""));
                 }
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return (ValidationStatus.Failed, "Server did not become ready within 60 seconds. " + last);
+            return (ValidationStatus.Failed, "Application did not become ready within 60 seconds. " + last);
         }
     }
 
-    private static string[] DevelopmentSettings()
+    private static IEnumerable<string> DevelopmentSettings(ReadinessProbe probe)
     {
-        const string prefix = "CShells__Shells__default__Features__";
-        static string Secret() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        using var rsa = RSA.Create(2048);
-        return [
-            "ASPNETCORE_ENVIRONMENT=Development",
-            prefix + "FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__IsDevelopmentOrDemo=true",
-            prefix + "FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__SeedAdminPassword=Check1!" + Secret(),
-            prefix + "WorkflowsRuntimeArtifactsEntityFrameworkCorePersistence__RecoveryContinuationSigningKey=" + Secret(),
-            prefix + "FoundationIdentityOpenIddict__SigningKey=" + Convert.ToBase64String(rsa.ExportPkcs8PrivateKey()),
-            prefix + "FoundationIdentityOpenIddict__EncryptionKey=" + Secret()
-        ];
+        foreach (var (key, template) in probe.Environment)
+        {
+            var value = template;
+            if (value.Contains("{random}", StringComparison.Ordinal))
+                value = value.Replace("{random}", Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)));
+            if (value == "{rsa}")
+            {
+                using var rsa = RSA.Create(2048);
+                value = Convert.ToBase64String(rsa.ExportPkcs8PrivateKey());
+            }
+            yield return $"{key}={value}";
+        }
     }
 }

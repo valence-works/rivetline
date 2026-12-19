@@ -1,8 +1,9 @@
+import { app } from './application.js';
 import { inspectComposition } from './inspection.js';
 
 const encoded = key => encodeURIComponent(key);
-const presetName = entry => entry ? entry.definition.name + ' · ' + entry.definition.version : 'Elsa Core';
-export const deriveLink = key => '#/presets/derive?preset=' + encoded(key ?? 'elsa-core');
+const presetName = entry => entry ? entry.definition.name + ' · ' + entry.definition.version : app.name;
+export const deriveLink = key => '#/presets/derive?preset=' + encoded(key ?? app.preset);
 
 export function savePreset(ui, draft, base, deriving) {
   const { node, label, api, task, notice, navigate, p } = ui;
@@ -17,10 +18,10 @@ export function savePreset(ui, draft, base, deriving) {
     if (!custom) id.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   };
   const advanced = (draft.hostMapping?.id !== base?.composition.hostMapping?.id ||
-    draft.hostMapping?.version !== base?.composition.hostMapping?.version) || draft.package != null || draft.preparedStarts != null || Object.keys(draft.features).length ||
-    base?.composition.package != null || base?.composition.preparedStarts != null || Object.keys(base?.composition.features ?? {}).length;
+    draft.hostMapping?.version !== base?.composition.hostMapping?.version) || draft.package != null || draft.settingOverride != null || Object.keys(draft.features).length ||
+    base?.composition.package != null || base?.composition.settingOverride != null || Object.keys(base?.composition.features ?? {}).length;
   task(deriving ? 'Save derived preset' : 'Save as preset', [
-    p('Based on ' + presetName(base) + (draft.scheduling ? ' · Includes built-in Scheduling' : '')),
+    p('Based on ' + presetName(base) + (draft.includeReference ? ` · Includes built-in ${app.capability}` : '')),
     draft.hostMapping ? p('Host mapping · ' + draft.hostMapping.id + '@' + draft.hostMapping.version, 'hint') : null,
     draft.capabilities?.length ? p('Local capabilities · ' + draft.capabilities.map(c => c.title + ' ' + c.version).join(', '), 'hint') : null,
     label('Preset name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)),
@@ -28,7 +29,7 @@ export function savePreset(ui, draft, base, deriving) {
     advanced ? node('label', { class: 'check' }, include, 'Include changes to Advanced settings') : null,
     p('Saved versions are fixed. Use another version or derive a preset to make changes.', 'hint')
   ], 'Save preset', async () => {
-    const composition = include.checked ? draft : { ...base?.composition, preset: 'elsa-core', scheduling: draft.scheduling, capabilities: draft.capabilities };
+    const composition = include.checked ? draft : { ...base?.composition, preset: app.preset, includeReference: draft.includeReference, capabilities: draft.capabilities };
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';
@@ -52,7 +53,7 @@ export function importPreset(ui) {
   file.onchange = async () => {
     try {
       const bundle = await read();
-      preview.textContent = ['Elsa Core', ...bundle.presets.map(p => p.name + ' ' + p.version)].join(' → ');
+      preview.textContent = [app.name, ...bundle.presets.map(p => p.name + ' ' + p.version)].join(' → ');
     } catch (error) { preview.textContent = error.message; }
   };
   task('Import preset', [label('Preset file', file), preview], 'Import', async () => {
@@ -64,7 +65,7 @@ export function importPreset(ui) {
 export function localCard(ui, entry) {
   const { node, p, link, primaryLink, button } = ui;
   const { definition: info, key, composition } = entry;
-  const parent = info.parent ?? 'Elsa Core';
+  const parent = info.parent ?? app.name;
   const inspect = button('Inspect', () => inspectComposition(ui, 'local', { local: entry }));
   inspect.setAttribute('aria-haspopup', 'dialog');
   return node('article', { class: 'catalog-entry panel' },
@@ -73,8 +74,8 @@ export function localCard(ui, entry) {
       node('div', {}, node('h2', {}, link(info.name, '#/inspect/local?key=' + encoded(key), 'catalog-name')),
         p(key, 'hint')), node('span', { class: 'status' }, 'Local')),
     info.description ? p(info.description) : null,
-    p('Based on ' + parent + (composition.scheduling ? ' · Includes built-in Scheduling' : '') +
-      (composition.package != null || composition.preparedStarts != null || Object.keys(composition.features).length
+    p('Based on ' + parent + (composition.includeReference ? ` · Includes built-in ${app.capability}` : '') +
+      (composition.package != null || composition.settingOverride != null || Object.keys(composition.features).length
         ? ' · Advanced settings' : ''), 'hint'),
     composition.hostMapping ? p('Host mapping · ' + composition.hostMapping.id + '@' + composition.hostMapping.version, 'hint') : null,
     composition.capabilities?.length ? p(composition.capabilities.map(c => c.title + ' ' + c.version).join(' · '), 'hint') : null,

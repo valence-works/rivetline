@@ -1,3 +1,4 @@
+import { app } from './application.js';
 const keyOf = item => item.id + '@' + item.version;
 const titleOf = kind => kind === 'preset' ? 'Preset' : 'Capability';
 const target = (path, params) => '#/catalogs' + path + '?' + new URLSearchParams(params);
@@ -75,7 +76,7 @@ export async function sharedCatalogs(ui, mode, query) {
         return;
       }
     } else page.replaceChildren(panel(source.name + ' · ' + source.access, p(endpoint, 'hint')));
-    const review = node('div', {}, p('Checking compatibility with Elsa Core…', 'hint'));
+    const review = node('div', {}, p(`Checking compatibility with ${app.name}…`, 'hint'));
     page.append(review);
     let response;
     try { response = await api(base + (publishing ? '/prepare' : '/review'), selection); }
@@ -93,8 +94,8 @@ export async function sharedCatalogs(ui, mode, query) {
         error.textContent = '';
         try {
           for (const graph of missing) {
-            const review = await api('/dependency-reviews', { platform: 'linux/arm64', sourceId: sourceId.value,
-              packages: graph.roots, targetFramework: 'net10.0' });
+            const review = await api('/dependency-reviews', { platform: app.platform, sourceId: sourceId.value,
+              packages: graph.roots, targetFramework: app.targetFramework });
             const pinned = await api('/discovery?reviewId=' + review.id);
             if (pinned.graphSha256 !== graph.sha256) throw new Error('Package versions or contents differ from the published graph.');
           }
@@ -110,12 +111,12 @@ export async function sharedCatalogs(ui, mode, query) {
       return;
     }
     const caps = entry.capability ? [entry.capability] : entry.presets.flatMap(e => e.capabilities ?? []);
-    const scheduled = entry.presets.filter(e => e.scheduling != null).at(-1)?.scheduling;
+    const selectedPlan = entry.presets.filter(e => e.includeReference != null).at(-1)?.includeReference;
     const versions = local.filter(i => i.kind === item.kind && i.key.split('@')[0] === item.key.split('@')[0]);
     const names = values => [...new Set(values)].join(', ');
-    const rows = [[titleOf(item.kind), item.key], ['Target', 'Elsa Core']];
+    const rows = [[titleOf(item.kind), item.key], ['Target', app.name]];
     if (entry.presets.length > 1) rows.push(['Base presets', names(entry.presets.slice(0, -1).map(keyOf))]);
-    if (scheduled) rows.push(['Built-in capability', 'Run on a schedule']);
+    if (selectedPlan) rows.push(['Built-in capability', app.title]);
     if (entry.presets.length && caps.length) rows.push(['Bundled capabilities', names(caps.map(keyOf))]);
     if (caps.length) rows.push(['Contributions', names(caps.flatMap(c => c.contributions))]);
     if (entry.graphs?.length) rows.push(['Package roots', names(entry.graphs.map(packages))]);
@@ -131,7 +132,7 @@ export async function sharedCatalogs(ui, mode, query) {
     }, 'primary');
     review.replaceChildren(panel(item.name, definitions(rows),
       node('details', { class: 'action-foot' }, node('summary', {}, 'Full declaration and SHA-256'),
-        node('code', {}, item.digest), node('pre', {}, JSON.stringify(entry, null, 2))),
+        node('code', {}, item.digest), node('pre', {}, JSON.stringify(response.document, null, 2))),
       p(publishing ? 'Published versions cannot be overwritten. Check names, descriptions and mappings for sensitive information.'
         : 'Existing recipes and versions stay unchanged. No packages are installed or builds started.', 'hint'),
       error, node('div', { class: 'actions action-foot' }, submit, cancel)));

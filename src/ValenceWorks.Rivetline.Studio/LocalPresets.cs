@@ -8,7 +8,7 @@ internal sealed record SavePreset(string Id, string Version, string Name, string
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record LocalPreset(string Id, string Version, string Name, string? Description, string PilotSha256,
-    string? Parent, bool? Scheduling, string? Package, string? PreparedStarts, SortedDictionary<string, bool?> Features,
+    string? Parent, bool? IncludeReference, string? Package, string? SettingOverride, SortedDictionary<string, bool?> Features,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ResetHostMapping = false)
@@ -30,9 +30,9 @@ internal sealed partial class Workspace
     // The pinned intents reference the exact host, inventory, catalog and mapping documents.
     private string PilotPin()
     {
-        if (!PilotReady) throw new ArgumentException("Set up the Core pilot to use local presets.");
-        return Fingerprint([.. File.ReadAllBytes(Path.Combine(pilot, "core.json")),
-            .. File.ReadAllBytes(Path.Combine(pilot, "scheduling.json"))]);
+        if (!PilotReady) throw new ArgumentException("Set up the application profile to use local presets.");
+        return Fingerprint([.. File.ReadAllBytes(Path.Combine(pilot, App.Baseline + ".json")),
+            .. File.ReadAllBytes(Path.Combine(pilot, App.Reference + ".json"))]);
     }
 
     internal static void CheckIdentity(string id, string version)
@@ -74,7 +74,7 @@ internal sealed partial class Workspace
             if (!catalog.TryGetValue(key, out var item))
                 throw new ArgumentException($"Missing preset {key}. Import its definition first.");
             if (path.Count >= 32 || path.Any(p => p.Key == key || p.PilotSha256 != item.PilotSha256))
-                throw new ArgumentException("The preset chain is cyclic, too deep or mixes Core revisions.");
+                throw new ArgumentException("The preset chain is cyclic, too deep or mixes profile revisions.");
             path.Add(item);
             if (item.Parent is null) break;
             key = item.Parent;
@@ -83,17 +83,17 @@ internal sealed partial class Workspace
         return path.ToArray();
     }
 
-    private static PresetEntry ResolvePreset(string key, IReadOnlyDictionary<string, LocalPreset> catalog)
+    private PresetEntry ResolvePreset(string key, IReadOnlyDictionary<string, LocalPreset> catalog)
     {
-        var intent = new Composition("elsa-core", false, new(), LocalPreset: key);
+        var intent = new Composition(App.Preset, false, new(), LocalPreset: key);
         foreach (var layer in Lineage(key, catalog))
         {
             foreach (var (feature, enabled) in layer.Features)
                 if (enabled is bool value) intent.Features![feature] = value;
                 else intent.Features!.Remove(feature);
             intent = intent with { HostMapping = layer.ResetHostMapping ? null : layer.HostMapping ?? intent.HostMapping,
-                Capabilities = layer.Capabilities ?? intent.Capabilities, Scheduling = layer.Scheduling ?? intent.Scheduling,
-                Package = Apply(layer.Package, intent.Package), PreparedStarts = Apply(layer.PreparedStarts, intent.PreparedStarts) };
+                Capabilities = layer.Capabilities ?? intent.Capabilities, IncludeReference = layer.IncludeReference ?? intent.IncludeReference,
+                Package = Apply(layer.Package, intent.Package), SettingOverride = Apply(layer.SettingOverride, intent.SettingOverride) };
             ValidateComposition(intent);
         }
         return new(key, catalog[key], intent);
@@ -121,15 +121,15 @@ internal sealed partial class Workspace
         if (intent.Capabilities is { Length: > 0 } selected)
             MergeCapabilities(selected, c => throw new ArgumentException($"Missing local capability {c.Key}."));
         if (intent.LocalPreset is { } key && ExportPreset(key).Presets[^1].PilotSha256 != PilotPin())
-            throw new ArgumentException("This preset requires a different Core pilot revision.");
+            throw new ArgumentException("This preset requires a different application profile revision.");
     }
 
     internal async Task<PresetEntry> SavePresetAsync(SavePreset request, CancellationToken token)
     {
-        var current = request.Composition ?? throw new ArgumentException("Select a Core composition.");
+        var current = request.Composition ?? throw new ArgumentException("Select a preset composition.");
         ValidateComposition(current);
         var parent = current.LocalPreset;
-        var previous = parent is null ? new Composition("elsa-core", false, new())
+        var previous = parent is null ? new Composition(App.Preset, false, new())
             : ResolvePreset(parent, Definitions().ToDictionary(p => p.Key)).Composition;
         var changes = new SortedDictionary<string, bool?>(StringComparer.Ordinal);
         var features = current.Features ?? [];
@@ -137,8 +137,8 @@ internal sealed partial class Workspace
             if (!features.TryGetValue(key, out var value)) changes[key] = null;
             else if (!previous.Features.TryGetValue(key, out var old) || old != value) changes[key] = value;
         var item = new LocalPreset(request.Id, request.Version, Label(request.Name, "preset"), request.Description?.Trim(),
-            PilotPin(), parent, previous.Scheduling == current.Scheduling ? null : current.Scheduling,
-            Change(previous.Package, current.Package), Change(previous.PreparedStarts, current.PreparedStarts), changes,
+            PilotPin(), parent, previous.IncludeReference == current.IncludeReference ? null : current.IncludeReference,
+            Change(previous.Package, current.Package), Change(previous.SettingOverride, current.SettingOverride), changes,
             SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? [],
             SameBackupRecord(previous.HostMapping, current.HostMapping) ? null : current.HostMapping,
             previous.HostMapping is not null && current.HostMapping is null);
@@ -169,8 +169,11 @@ internal sealed partial class Workspace
         return catalog;
     }
 
-    internal async Task<PresetEntry> ImportPresetAsync(PresetBundle bundle, CancellationToken token)
+    internal async Task<PresetEntry> ImportPresetAsync(JsonElement document, CancellationToken token)
     {
+        PresetBundle bundle;
+        try { bundle = document.Deserialize<PresetBundle>(Json) ?? throw new JsonException(); }
+        catch (JsonException) { throw new ArgumentException("Choose a valid preset export."); }
         await ValidatePresetBundleAsync(bundle, token);
         return CommitDeclarations(bundle.Presets, [], token)!;
     }
@@ -186,12 +189,12 @@ internal sealed partial class Workspace
         {
             CheckDefinition(item);
             if (item.Parent != parent || item.PilotSha256 != pin || !chain.TryAdd(item.Key, item))
-                throw new ArgumentException("The preset chain is incomplete, duplicated or incompatible with this Core pilot.");
+                throw new ArgumentException("The preset chain is incomplete, duplicated or incompatible with this application profile.");
             parent = item.Key;
             var intent = ResolvePreset(parent, chain).Composition;
             // Validate imported data against the mounted planner before publishing any layer.
             var folder = Directory.CreateTempSubdirectory("rivetline-preset-");
-            try { await PlanCoreAsync(intent, folder.FullName, token); }
+            try { await PlanCompositionAsync(intent, folder.FullName, token); }
             finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
         }
     }

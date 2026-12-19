@@ -1,3 +1,4 @@
+import { app, targetName, primary } from './application.js';
 import { capabilityCard, capabilityKey, provides } from './capabilities.js';
 import { inspectComposition } from './inspection.js';
 import { deriveLink, importPreset, localCard } from './presets.js';
@@ -5,32 +6,32 @@ import { deriveLink, importPreset, localCard } from './presets.js';
 // Presentation for the two pilot entries. Identities, versions and contents come
 // from the same pinned declarations and plans that drive the inspectors.
 function pilotEntries(snapshot) {
-  const { core, scheduling } = snapshot;
+  const { baseline, reference } = snapshot;
   const catalog = JSON.parse(snapshot.catalog);
-  const capability = catalog.capabilities.find(c => c.id === scheduling.intent.capabilities[0]);
-  const server = core.targets.find(t => t.id === 'server');
-  const scheduled = scheduling.targets.find(t => t.id === 'server');
-  const added = scheduled.packages.filter(pkg => !server.packages.some(p => p.id === pkg.id));
-  const features = scheduled.closure.filter(f => !server.closure.some(b => b.id === f.id));
+  const capability = catalog.capabilities.find(c => c.id === reference.intent.capabilities[0]);
+  const target = primary(baseline);
+  const selectedPlan = primary(reference);
+  const added = selectedPlan.packages.filter(pkg => !target.packages.some(p => p.id === pkg.id));
+  const features = selectedPlan.closure.filter(f => !target.closure.some(b => b.id === f.id));
   return {
     presets: {
-      scope: 'core', name: 'Elsa Core', id: core.intent.preset.id,
-      description: 'Author and run workflows with JavaScript support. Includes Server and Elsa Studio.',
-      version: 'Revision ' + core.intent.preset.revision.slice(0, 8),
-      facts: core.targets.map(t => [t.id === 'server' ? 'Server' : 'Elsa Studio',
+      scope: app.baseline, name: app.name, id: baseline.intent.preset.id,
+      description: app.description,
+      version: 'Revision ' + baseline.intent.preset.revision.slice(0, 8),
+      facts: baseline.targets.map(t => [targetName(t.id),
         t.packages.length + ' packages · ' + t.closure.length + ' features']),
-      terms: [core.intent.preset.revision, ...core.targets.flatMap(t =>
+      terms: [baseline.intent.preset.revision, ...baseline.targets.flatMap(t =>
         [t.host, ...t.packages.map(p => p.id), ...t.closure.map(f => f.id)])]
     },
     capabilities: {
-      scope: 'scheduling', name: capability.title, id: capability.id,
-      description: 'Start workflows at recurring intervals or use a Timer activity in a workflow.',
+      scope: app.reference, name: capability.title, id: capability.id,
+      description: app.descriptionOfCapability,
       version: 'Catalog ' + catalog.revision,
-      facts: [['Server', '+' + added.length + ' package · +' + features.length + ' features'],
-        ['Configuration', 'No new connection required']],
+      facts: [[targetName(app.primary), '+' + added.length + ' package' + (added.length === 1 ? '' : 's') + ' · +' + features.length + ' feature' + (features.length === 1 ? '' : 's')],
+        ['Configuration', app.configuration]],
       terms: [catalog.id, ...capability.contributions, ...added.map(p => p.id), ...features.map(f => f.id)]
     },
-    platform: server.platform
+    platform: target.platform
   };
 }
 
@@ -39,12 +40,12 @@ export async function catalogPage(ui, section, title) {
   const presets = section === 'presets';
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
-    : 'Explore what you can add to an application.', !state.settings.corePilot ? [] : presets
+    : 'Explore what you can add to an application.', !app ? [] : presets
       ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui))]
       : [link('Shared catalogs', '#/catalogs', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
-  if (!state.settings.corePilot) {
-    page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'Set up the Core pilot'),
-      p('To browse Elsa Core and Scheduling, stage the Keelchart inputs on the worker. See the Elsa Core pilot in docs/studio.md.'),
+  if (!app) {
+    page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
+      p('Mount a Keelchart application profile on the worker to enable the catalog.'),
       link('Open the recipe editor', '#/recipes/new')));
     return;
   }
@@ -61,13 +62,13 @@ export async function catalogPage(ui, section, title) {
     const details = button('Inspect', () => inspect(entry));
     details.setAttribute('aria-haspopup', 'dialog');
     function addToRecipe(local) {
-      const choices = state.recipes.filter(r => !r.archived && r.composition?.preset === 'elsa-core' &&
-        (local ? !r.composition.capabilities?.some(c => c.id === local.id) : !r.composition.scheduling));
+      const choices = state.recipes.filter(r => !r.archived && r.composition?.preset === app.preset &&
+        (local ? !r.composition.capabilities?.some(c => c.id === local.id) : !r.composition.includeReference));
       if (!choices.length) return null;
       return button('Add to existing recipe', () => {
         const field = node('select', {}, choices.map(r => new Option(r.name, r.id)));
-        const query = local ? '?capability=' + encodeURIComponent(capabilityKey(local)) : '?add=scheduling';
-        task('Add ' + (local?.title ?? 'Scheduling') + ' to a recipe', [label('Elsa Core recipe', field),
+        const query = local ? '?capability=' + encodeURIComponent(capabilityKey(local)) : '?add=' + app.reference;
+        task('Add ' + (local?.title ?? app.capability) + ' to a recipe', [label(`${app.name} recipe`, field),
           p('You can review the change before saving.', 'hint')],
           'Open recipe', () => { location.hash = '#/recipes/' + field.value + query; });
       });
@@ -75,7 +76,7 @@ export async function catalogPage(ui, section, title) {
     const card = node('article', { class: 'catalog-entry panel' },
       node('div', { class: 'catalog-identity' },
         node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' },
-          presets ? 'E' : node('i', { class: 'catalog-clock' })),
+          entry.name.slice(0, 1).toUpperCase()),
         node('div', {}, node('h2', {}, link(entry.name, '#/inspect/' + entry.scope, 'catalog-name')),
           node('div', { class: 'hint' }, entry.id)),
         node('span', { class: 'status' }, entries.platform)),
@@ -84,9 +85,9 @@ export async function catalogPage(ui, section, title) {
         [presets ? 'Optional capability' : 'Works with', button(related.name, () => inspect(related), 'catalog-related')]]
         .map(([term, value]) => node('div', {}, node('dt', {}, term), node('dd', {}, value)))),
       node('div', { class: 'actions' }, primaryLink('Create recipe',
-        '#/recipes/new?preset=elsa-core' + (presets ? '' : '&add=scheduling')),
+        '#/recipes/new?preset=' + encodeURIComponent(app.preset) + (presets ? '' : '&add=' + app.reference)),
         presets ? null : addToRecipe(), details,
-        presets ? link('Derive preset', deriveLink(), 'button') : link('Recreate Scheduling', '#/capabilities/new?from=scheduling', 'button')),
+        presets ? link('Derive preset', deriveLink(), 'button') : link(`Recreate ${app.capability}`, '#/capabilities/new?from=' + app.reference, 'button')),
       node('small', { class: 'hint' }, 'Local pilot · ' + entry.version));
     const prompt = 'Search ' + title.toLowerCase();
     const search = node('input', { type: 'search', placeholder: prompt, 'aria-label': prompt });
@@ -100,11 +101,11 @@ export async function catalogPage(ui, section, title) {
       ...entry.terms].join(' ').toLowerCase();
     const cards = [{ card, index }, ...locals.map(local => presets ? ({
       card: localCard(cardsUi, local), index: [local.key, local.definition.name, local.definition.description,
-        local.definition.parent, index, local.composition.scheduling ? 'scheduling' : '',
+        local.definition.parent, index, local.composition.includeReference ? app.capability : '',
         ...(local.composition.capabilities ?? []).flatMap(c => [c.title, capabilityKey(c)]), ...Object.keys(local.composition.features)].join(' ').toLowerCase()
     }) : ({
       card: capabilityCard(cardsUi, local, snapshot, addToRecipe(local)),
-      index: [local.title, capabilityKey(local), provides(local), 'Elsa Core', ...local.contributions].join(' ').toLowerCase()
+      index: [local.title, capabilityKey(local), provides(local), app.name, ...local.contributions].join(' ').toLowerCase()
     }))];
     function filter() {
       const query = search.value.trim().toLowerCase();

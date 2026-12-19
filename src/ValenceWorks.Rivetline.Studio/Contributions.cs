@@ -6,14 +6,14 @@ namespace ValenceWorks.Rivetline.Studio;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record LocalContribution(string Id, string Version, string Title, string? Description, string[] Requires,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoreBinding? Mapping = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HostBinding? Mapping = null)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record CoreBinding(string Host, string[] Features, string[] Packages, FeatureSetting[] Settings,
-    string[] Activities, Guid? ReviewId = null, string? GraphSha256 = null, string? PilotSha256 = null);
+internal sealed record HostBinding(string Host, string[] Features, string[] Packages, FeatureSetting[] Settings,
+    string[] AssemblyPackages, Guid? ReviewId = null, string? GraphSha256 = null, string? PilotSha256 = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FeatureSetting(string Feature, string Name, bool Value);
@@ -40,10 +40,10 @@ internal sealed partial class Workspace
             Invalid(item.Requires) || item.Requires.Contains(item.Key))
             throw new ArgumentException("Check the contribution name, description and requirements.");
         if (item.Mapping is not { } m) return;
-        if (string.IsNullOrWhiteSpace(m.Host) || Invalid(m.Features) || Invalid(m.Packages) || Invalid(m.Activities) ||
+        if (string.IsNullOrWhiteSpace(m.Host) || Invalid(m.Features) || Invalid(m.Packages) || Invalid(m.AssemblyPackages) ||
             m.Settings is null || m.Settings.Any(s => s is null || string.IsNullOrWhiteSpace(s.Feature) || string.IsNullOrWhiteSpace(s.Name)) ||
             m.Settings.DistinctBy(s => (s.Feature, s.Name)).Count() != m.Settings.Length ||
-            m.Features.Length + m.Packages.Length + m.Settings.Length + m.Activities.Length == 0)
+            m.Features.Length + m.Packages.Length + m.Settings.Length + m.AssemblyPackages.Length == 0)
             throw new ArgumentException("Select native features, packages or settings for this mapping.");
     }
 
@@ -72,7 +72,7 @@ internal sealed partial class Workspace
         {
             if (builtin.Contains(key) || result.ContainsKey(key)) continue;
             if (!local.TryGetValue(key, out var item)) throw new ArgumentException($"Unknown contribution {key}.");
-            if (item.Mapping is null) throw new ArgumentException($"Map {item.Title} to Elsa Core first.");
+            if (item.Mapping is null) throw new ArgumentException($"Map {item.Title} to the application first.");
             result.Add(key, item);
             foreach (var dependency in item.Requires) pending.Enqueue(dependency);
         }
@@ -94,7 +94,7 @@ internal sealed partial class Workspace
             var folder = Directory.CreateTempSubdirectory("rivetline-contribution-");
             try
             {
-                var result = await PlanCoreAsync(new Composition("elsa-core", false, Capabilities: [cap]), folder.FullName, token);
+                var result = await PlanCompositionAsync(new Composition(App.Preset, false, Capabilities: [cap]), folder.FullName, token);
                 plan = result.Plan;
             }
             finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
@@ -140,15 +140,15 @@ internal sealed partial class Workspace
             catalog["contributions"]!.AsArray().Add(JsonSerializer.SerializeToNode(new { id = item.Key, revision = item.Version, requires = item.Requires }));
             var packages = NativePackages(m, host);
             var assets = new JsonArray();
-            foreach (var id in m.Activities)
+            foreach (var id in m.AssemblyPackages)
             {
                 var package = packages.SingleOrDefault(p => p.Id == id)
                     ?? throw new ArgumentException($"Select the package that supplies {id}.");
-                assets.Add(ActivityAsset(package, ArchivePath(package, [item])));
+                assets.Add(AssemblyAsset(package, ArchivePath(package, [item])));
             }
             mappings["rules"]!.AsArray().Add(new JsonObject
             {
-                ["contribution"] = item.Key, ["target"] = "server", ["host"] = m.Host,
+                ["contribution"] = item.Key, ["target"] = App.Primary, ["host"] = m.Host,
                 ["packages"] = JsonSerializer.SerializeToNode(packages, Json),
                 ["features"] = JsonSerializer.SerializeToNode(m.Features),
                 ["settings"] = JsonSerializer.SerializeToNode(m.Settings, Json), ["assets"] = assets

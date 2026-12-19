@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 REVISION = "4a983cc25de987364993d1dc23cd019b575ccc88"
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def stage(acs, evidence, output):
@@ -19,6 +19,7 @@ def stage(acs, evidence, output):
         temp = Path(scratch)
         data = temp / "pilot"
         data.mkdir()
+        shutil.copyfile(Path(__file__).with_name("application.json"), data / "application.json")
         # Build the exact reviewed sources, ignoring any local edits in the ACS working copy.
         subprocess.run(["git", "-C", acs, "archive", "-o", temp / "acs.zip", "--format=zip", REVISION,
                         "src/Keelchart", "src/Keelchart.Cli", "conformance/core-scheduling"], check=True)

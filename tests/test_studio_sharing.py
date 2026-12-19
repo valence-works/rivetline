@@ -27,9 +27,9 @@ def verify(publisher, reader, host, evidence):
             assert error.code == 401, error
         else:
             raise AssertionError("Anonymous access to " + path)
-    members = api(publisher, "/composition-inspection")["scheduling"]["contributions"]
-    core = dict(preset="elsa-core", scheduling=False)
-    reference = api(publisher, "/composition-reviews", dict(core, scheduling=True))
+    members = api(publisher, "/composition-inspection")["reference"]["contributions"]
+    core = dict(preset="elsa-core", includeReference=False)
+    reference = api(publisher, "/composition-reviews", dict(core, includeReference=True))
 
     def publish(path, kind, key):
         selected = dict(kind=kind, key=key)
@@ -103,7 +103,7 @@ def verify(publisher, reader, host, evidence):
     original = review(publisher)
     discovery = api(publisher, "/discovery?reviewId=" + original["id"])
     contribution = dict(id=prefix, version="1.0.0", title="Export", requires=[],
-        mapping=dict(host=discovery["host"], features=["ExampleExport"], packages=[], settings=[], activities=[],
+        mapping=dict(host=discovery["host"], features=["ExampleExport"], packages=[], settings=[], assemblyPackages=[],
                      reviewId=original["id"], graphSha256=discovery["graphSha256"]))
     api(publisher, "/contributions", contribution)
     external = api(publisher, "/capabilities", dict(id=prefix + "-export", version="1.0.0",

@@ -21,14 +21,28 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Application profiles
+
+Studio loads one optional, operator-supplied `application.json` alongside the mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
+
+The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the editable target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Additional targets are matched by ID and must remain unchanged. This first adapter supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
+
+Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. Only presentation data and the readiness target are sent to the browser. Recreate the worker after changing the profile.
+
+The editor API uses `includeReference`, `settingOverride`, `includeSettings`, `includeAssets` and `assemblyPackages`. The v1 serializer preserves the original field names in saved files, backups and shared declarations so that existing approval hashes and catalog digests remain valid.
+
+For a separate review-only test, run `python3 tests/stage_sample_profile.py .artifacts/keelchart/cli .artifacts/reports`. Use the resulting directory as `RIVETLINE_KEELCHART` in a fresh workspace. This fixture uses one AMD64 target with a host-provided CSV feature and a placeholder base index. Run `node tests/test_studio_profiles.cjs <reports-studio-url> <unconfigured-studio-url>` with Playwright available.
+
 ## Elsa Core pilot
 
-The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../tools/stage-keelchart.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.
+If the pilot is already staged, copy `examples/elsa-core/application.json` into the existing staged directory and recreate the worker. Keep the existing planner, declarations and recipe intact.
+
+The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../examples/elsa-core/stage.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.
 
 From the Rivetline checkout, set `ACS` and `EVIDENCE` to those two directories and run
 
 ```bash
-python3 tools/stage-keelchart.py "$ACS" "$EVIDENCE"
+python3 examples/elsa-core/stage.py "$ACS" "$EVIDENCE"
 docker compose up --build --force-recreate -d
 ```
 

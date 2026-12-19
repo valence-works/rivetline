@@ -333,9 +333,6 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .catalog-identity .status { margin-left: auto; }
 .catalog-name { text-decoration: none; }
 .catalog-name:hover { text-decoration: underline; }
-.catalog-clock { position: relative; width: 1.22rem; height: 1.22rem; border: 2px solid currentColor; border-radius: 50%; }
-.catalog-clock::after { content: ''; position: absolute; left: 44%; top: 16%; width: 24%; height: 30%;
-  border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; }
 .catalog-facts { grid-template-columns: repeat(3, 1fr); gap: 1rem; border-block: 1px solid var(--line); padding-block: .9rem; }
 .catalog-facts dd { margin-top: .2rem; font-size: .85rem; }
 .catalog-related { padding: 0; min-height: 0; border: 0; color: var(--accent-text); text-decoration: underline;

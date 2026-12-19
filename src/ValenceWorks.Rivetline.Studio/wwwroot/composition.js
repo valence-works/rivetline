@@ -1,44 +1,46 @@
+import { app, targetName, primary } from './application.js';
 import { buildControl, choosePush } from './registries.js';
 import { inspectComposition } from './inspection.js';
 import { savePreset } from './presets.js';
 import { capabilityKey, provides } from './capabilities.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function coreEditor(ui, recipe, current, { addScheduling, local, deriving, capabilities, add, mappings, mapping }) {
+export function compositionEditor(ui, recipe, current, { addReference, local, deriving, capabilities, add, mappings, mapping }) {
   const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
     duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
-  const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: 'elsa-core', scheduling: false });
+  const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: app.preset, includeReference: false });
   if (mapping) draft.hostMapping = mapping;
-  const baseName = local ? local.definition.name + ' · ' + local.definition.version : 'Elsa Core';
+  const baseName = local ? local.definition.name + ' · ' + local.definition.version : app.name;
   if (add && !draft.capabilities?.some(c => capabilityKey(c) === add)) {
     const item = capabilities.find(c => capabilityKey(c) === add);
     draft.capabilities = [...(draft.capabilities ?? []), item];
     if (recipe) notice(item.title + ' is selected for review. Your saved recipe is unchanged.');
   }
-  if (addScheduling && state.settings.corePilot && !draft.scheduling) {
-    draft.scheduling = true;
-    if (recipe) notice('Scheduling is selected for review. Your saved recipe is unchanged.');
+  if (addReference && !draft.includeReference) {
+    draft.includeReference = true;
+    if (recipe) notice(`${app.capability} is selected for review. Your saved recipe is unchanged.`);
   }
   draft.features ??= {};
+  const count = (n, term) => n + ' ' + term + (n === 1 ? '' : 's');
   const previous = draft.approval;
   delete draft.approval;
   let revision = 0, review = null, busy = false;
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Order processing' });
-  const schedule = node('input', { type: 'checkbox', checked: draft.scheduling, disabled: !state.settings.corePilot });
+  const referenceChoice = node('input', { type: 'checkbox', checked: draft.includeReference });
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = node('p', { class: 'form-error', role: 'alert' });
   const advanced = node('details', { class: 'panel pilot-advanced' },
     node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and settings')));
   const controls = node('div', { class: 'stack' });
   if (mappings.length) {
-    const select = node('select', {}, node('option', { value: '' }, 'Built-in Scheduling'),
+    const select = node('select', {}, node('option', { value: '' }, `Built-in ${app.capability}`),
       mappings.map(m => node('option', { value: m.id + '@' + m.version }, m.name + ' · ' + m.id + '@' + m.version)));
     select.value = draft.hostMapping ? draft.hostMapping.id + '@' + draft.hostMapping.version : '';
     select.onchange = () => {
       draft.hostMapping = mappings.find(m => m.id + '@' + m.version === select.value);
       refresh();
     };
-    advanced.append(label('Host mapping', select, 'Applies to built-in and local Scheduling contributions.'));
+    advanced.append(label('Host mapping', select, `Applies to built-in and local ${app.capability} contributions.`));
   }
   advanced.append(controls);
   if (!recipe && !deriving) advanced.append(link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1'));
@@ -49,20 +51,19 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
   function inspect(scope, authored) {
-    if (!state.settings.corePilot) return null;
-    const base = scope === 'core' && local;
+    const base = scope === app.baseline && local;
     const action = button('Inspect', () => inspectComposition(ui, base ? 'local' : scope,
       base ? { local } : { draft, review, authored }), 'text-action inspect-action');
-    action.setAttribute('aria-label', 'Inspect ' + (authored ? capabilityKey(authored) : scope === 'core' ? baseName : 'Run on a schedule'));
+    action.setAttribute('aria-label', 'Inspect ' + (authored ? capabilityKey(authored) : scope === app.baseline ? baseName : app.title));
     action.setAttribute('aria-haspopup', 'dialog');
     return action;
   }
-  const capability = node('div', { class: 'pilot-choice' }, node('label', {}, schedule,
-    node('span', {}, node('strong', {}, 'Run on a schedule'),
-      p('Start workflows at recurring intervals or use a Timer in a workflow.', 'hint'))), inspect('scheduling'));
+  const capability = node('div', { class: 'pilot-choice' }, node('label', {}, referenceChoice,
+    node('span', {}, node('strong', {}, app.title),
+      p(app.descriptionOfCapability, 'hint'))), inspect(app.reference));
   const localChoices = capabilities.map(item => {
     const key = capabilityKey(item);
-    const chosen = node('input', { type: 'checkbox', disabled: !state.settings.corePilot,
+    const chosen = node('input', { type: 'checkbox',
       checked: draft.capabilities?.some(c => capabilityKey(c) === key) });
     chosen.onchange = () => {
       const selected = (draft.capabilities ?? []).filter(c => capabilityKey(c) !== key);
@@ -77,9 +78,9 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
   const preset = node('div', { class: 'pilot-preset' },
     node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' }, baseName.slice(0, 1).toUpperCase()),
     node('div', {}, node('strong', {}, baseName),
-      p(local ? local.definition.description || 'Local preset based on Elsa Core.' :
-        'Workflow authoring, execution and JavaScript. Includes Server and Elsa Studio.', 'hint')),
-    status('Selected'), inspect('core'));
+      p(local ? local.definition.description || `Local preset based on ${app.name}.` :
+        app.description, 'hint')),
+    status('Selected'), inspect(app.baseline));
   const choices = panel(deriving ? 'Base preset' : 'Application preset', preset,
     !recipe && !deriving ? link('Browse application presets', '#/presets') : null,
     !recipe && !deriving && !local && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
@@ -115,7 +116,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
 
   function advancedFields(data) {
     const list = node('div', { class: 'pilot-list' });
-    const search = node('input', { type: 'search', placeholder: 'Filter Server features', 'aria-label': 'Filter Server features' });
+    const search = node('input', { type: 'search', placeholder: `Filter ${targetName(app.primary)} features`, 'aria-label': `Filter ${targetName(app.primary)} features` });
     const features = new Set([...(data?.availableFeatures ?? []), ...Object.keys(draft.features)]);
     for (const id of features) {
       const field = override(draft.features[id], [['Automatic', 'auto'], ['Enable', 'true'], ['Disable', 'false']], value => {
@@ -131,14 +132,14 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     };
     const archive = override(draft.package, [['Automatic', 'auto'], ['Always include', 'true'], ['Exclude', 'false']],
       value => draft.package = value);
-    const prepared = override(draft.preparedStarts, [['Automatic', 'auto'], ['Enabled', 'true'], ['Disabled', 'false']],
-      value => draft.preparedStarts = value);
+    const prepared = override(draft.settingOverride, [['Automatic', 'auto'], ['Enabled', 'true'], ['Disabled', 'false']],
+      value => draft.settingOverride = value);
     controls.replaceChildren(p('Overrides stay with this recipe when you change capabilities. Automatic follows the plan.', 'hint'),
-      label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Scheduling package', archive,
-        'Core packages are pinned. Including the archive alone does not enable its features.'),
-      label('PreparedStandaloneStarts', prepared), search, list,
+      data?.addOn || draft.package != null ? label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Package override', archive,
+        `${app.name} packages are pinned. Including the archive alone does not enable its features.`) : null,
+      app.setting ? label(app.setting, prepared) : null, search, list,
       button('Reset overrides', () => {
-        draft.package = draft.preparedStarts = null;
+        draft.package = draft.settingOverride = null;
         draft.features = {};
         advancedFields(data);
         refresh();
@@ -146,20 +147,20 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
   }
 
   function installation(data) {
-    const [server, studio] = data.plan.targets;
+    const target = primary(data.plan);
     const contributed = new Set(data.plan.reasons
       .filter(r => r.kind === 'package' && r.sourceKind === 'contribution').map(r => r.id));
-    const packages = server.packages.filter(pkg => contributed.has(pkg.id) || pkg.id === data.addOn?.id)
+    const packages = target.packages.filter(pkg => contributed.has(pkg.id) || pkg.id === data.addOn?.id)
       .map(pkg => pkg.id + ' ' + pkg.version);
     return definitions([
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
-      ['Server', server.packages.length + ' packages · ' + server.closure.length + ' features including dependencies'],
-      ['Elsa Studio', studio.packages.length + ' packages · Unchanged'],
-      ['Platform', server.platform],
-      ['Added to Core', packages.length > 1 ? node('details', {},
+      ...data.plan.targets.map(t => [targetName(t.id), count(t.packages.length, 'package') + ' · ' +
+        count(t.closure.length, 'feature') + (t.id === app.primary ? ' including dependencies' : ' · Unchanged')]),
+      ['Platform', target.platform],
+      [`Added to ${app.name}`, packages.length > 1 ? node('details', {},
         node('summary', {}, packages.length + ' packages'),
         node('div', { class: 'pilot-list' }, packages.map(item => p(item)))) : packages[0] ?? 'No additional packages'],
-      ['Configuration', draft.scheduling ? 'Set the interval when authoring a workflow.' : 'No new connection required.']
+      ['Configuration', draft.includeReference ? app.configuration : 'No additional configuration declared.']
     ]);
   }
 
@@ -176,14 +177,14 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
       if (turn !== revision || !current()) return;
       if (!initialized) { advancedFields(data); initialized = true; }
       review = data;
-      const server = data.plan.targets[0];
-      const closure = new Set(server.closure.map(f => f.id));
+      const target = primary(data.plan);
+      const closure = new Set(target.closure.map(f => f.id));
       for (const badge of controls.querySelectorAll('[data-feature]')) {
         const id = badge.dataset.feature;
-        badge.textContent = server.enabled.includes(id) ? 'Enabled' : closure.has(id) ? 'Required dependency' : 'Off';
+        badge.textContent = target.enabled.includes(id) ? 'Enabled' : closure.has(id) ? 'Required dependency' : 'Off';
       }
-      summary.replaceChildren(installation(data), local && local.composition.scheduling !== draft.scheduling
-        ? p(draft.scheduling ? 'Adds Scheduling to the base preset.' : 'Removes inherited Scheduling.', 'hint') : '',
+      summary.replaceChildren(installation(data), local && local.composition.includeReference !== draft.includeReference
+        ? p(draft.includeReference ? `Adds ${app.capability} to the base preset.` : `Removes inherited ${app.capability}.`, 'hint') : '',
         previous && previous !== data.digest ? p('This plan needs a new review.', 'hint') : '');
       author.disabled = next.disabled = busy;
     } catch (failure) {
@@ -200,16 +201,16 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
 
   function details(data) {
     const { plan } = data;
-    const [server] = plan.targets;
+    const target = primary(plan);
     const names = items => items.length ? items.join(', ') : 'None';
     const technical = node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
-      definitions([['Enabled on Server', names(data.addedFeatures)], ['Required by dependencies', names(data.addedDependencies)],
-        ['Removed from Server', names(data.removedFeatures)],
-        ['Settings', names(server.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
-        ['Activity files', names(server.assets.map(a => a.destination))], ['Review digest', node('code', {}, data.digest)]]));
+      definitions([[`Enabled on ${targetName(app.primary)}`, names(data.addedFeatures)], ['Required by dependencies', names(data.addedDependencies)],
+        [`Removed from ${targetName(app.primary)}`, names(data.removedFeatures)],
+        ['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
+        ['Package files', names(target.assets.map(a => a.destination))], ['Review digest', node('code', {}, data.digest)]]));
     for (const target of plan.targets) {
       technical.append(node('details', { class: 'action-foot' },
-        node('summary', {}, target.id === 'server' ? 'Server inventory and features' : 'Elsa Studio inventory and features'),
+        node('summary', {}, targetName(target.id) + ' inventory and features'),
         definitions([['Base', target.baseImage], ['Package source', target.packageSource], ['Context', data.contexts[target.id]]]),
         node('div', { class: 'pilot-list' }, target.packages.map(a => node('details', {},
           node('summary', {}, a.id + ' ' + a.version), node('code', {}, 'SHA-512 ' + a.sha512))),
@@ -223,7 +224,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
 
   function showReview() {
     if (!review || !name.reportValidity()) return;
-    const customized = Object.keys(draft.features).length || draft.package != null || draft.preparedStarts != null;
+    const customized = Object.keys(draft.features).length || draft.package != null || draft.settingOverride != null;
     const back = button('Edit recipe', () => {
       content.querySelector('aside .panel').insertBefore(error, next.parentElement);
       edit();
@@ -231,16 +232,15 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     const approve = button('Approve and build', () => persist(true, null, approve, back), 'primary');
     const control = buildControl(ui, approve, () => choosePush(ui, name.value, Object.keys(review.contexts),
       push => persist(true, push, approve, back)));
-    const included = panel(baseName, inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
+    const included = panel(baseName, inspect(app.baseline), p(review.plan.targets.map(t => targetName(t.id)).join(' · ') + ' on ' + app.platform, 'hint'),
       node('div', { class: 'stack' }, installation(review)));
-    const changes = panel('Changes to Core', node('div', { class: 'stack' },
-      draft.scheduling ? [node('div', { class: 'actions' }, node('strong', {}, 'Run on a schedule'), inspect('scheduling')),
-        p('Recurring starts and the Timer activity share one Scheduling package.'),
-        p('The Server will enable scheduled triggers and stage the activity. Elsa Studio stays unchanged.', 'hint')]
-        : draft.capabilities?.length ? null : p('Run on a schedule is off.'),
+    const changes = panel(`Changes to ${app.name}`, node('div', { class: 'stack' },
+      draft.includeReference ? [node('div', { class: 'actions' }, node('strong', {}, app.title), inspect(app.reference)),
+        p(app.descriptionOfCapability), p(app.configuration, 'hint')]
+        : draft.capabilities?.length ? null : p(app.title + ' is off.'),
       ...(draft.capabilities ?? []).map(item => node('div', {}, node('div', { class: 'actions' },
         node('strong', {}, item.title + ' · ' + item.version), inspect('authored', item)), p(provides(item), 'hint'))),
-      p(review.addedFeatures.length + ' features enabled directly · ' + review.addedDependencies.length +
+      p(count(review.addedFeatures.length, 'feature') + ' enabled directly · ' + review.addedDependencies.length +
         ' required by dependencies · ' + review.removedFeatures.length + ' removed', 'hint'),
       customized ? p('Check your explicit overrides in Advanced before approving.', 'hint') : null));
     view.replaceChildren(heading('Review build', name.value), node('div', { class: 'detail-grid pilot' },
@@ -257,7 +257,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     let saved;
     try {
       saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
-        name: name.value, platform: 'linux/arm64', composition: intent
+        name: name.value, platform: app.platform, composition: intent
       });
       if (build) await startBuild(saved, push);
       else {
@@ -274,12 +274,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
     }
   }
 
-  schedule.onchange = () => { draft.scheduling = schedule.checked; refresh(); };
+  referenceChoice.onchange = () => { draft.includeReference = referenceChoice.checked; refresh(); };
   edit();
-  if (state.settings.corePilot) refresh();
-  else {
-    save.disabled = true;
-    summary.replaceChildren(p('Elsa Core needs the Keelchart pilot on the worker. Mount the prepared inputs at /keelchart.', 'hint'),
-      node('details', {}, node('summary', {}, 'Set up the pilot'), p('Run tools/stage-keelchart.py with the ACS checkout and the ARM64 evidence directory. See docs/studio.md.', 'hint')));
-  }
+  refresh();
 }

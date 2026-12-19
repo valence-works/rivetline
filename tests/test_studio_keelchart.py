@@ -21,22 +21,22 @@ def rejected(origin, path, body, reason):
 
 
 def verify(origin, evidence, build):
-    assert wait_for_studio(origin)["corePilot"]
-    core = dict(preset="elsa-core", scheduling=False, features={})
-    scheduled = dict(core, scheduling=True)
+    assert wait_for_studio(origin)["application"]
+    core = dict(preset="elsa-core", includeReference=False, features={})
+    scheduled = dict(core, includeReference=True)
     endpoint = "/composition-reviews"
     stock = api(origin, endpoint, core)
     review = api(origin, endpoint, scheduled)
     inspection = api(origin, "/composition-inspection")
-    assert inspection["core"] == stock["plan"]
-    assert inspection["scheduling"] == review["plan"]
+    assert inspection["baseline"] == stock["plan"]
+    assert inspection["reference"] == review["plan"]
     for key in ("preset", "catalog", "mappings"):
         source = inspection[key]
         pin = review["plan"]["intent"][key]
         assert hashlib.sha256(source.encode()).hexdigest() == pin["sha256"]
         assert json.loads(source)["id"] == pin["id"]
-    server = inspection["scheduling"]["targets"][0]
-    reasons = inspection["scheduling"]["reasons"]
+    server = inspection["reference"]["targets"][0]
+    reasons = inspection["reference"]["reasons"]
     for feature in server["closure"]:
         for required in feature["requires"]:
             assert any(r["target"] == "server" and r["kind"] == r["sourceKind"] == "feature"
@@ -54,7 +54,7 @@ def verify(origin, evidence, build):
     for feature in ["KernelActivitiesScheduling", "WorkflowsRuntimePreparedStandaloneSourcePump"]:
         rejected(origin, endpoint, dict(scheduled, features={feature: False}), "required by")
     rejected(origin, endpoint, dict(scheduled, package=False), "Reset its package override")
-    rejected(origin, endpoint, dict(scheduled, preparedStarts=False), "Conflicting values")
+    rejected(origin, endpoint, dict(scheduled, settingOverride=False), "Conflicting values")
     rejected(origin, endpoint, dict(core, features={"Missing": True}), "unavailable")
     kept = api(origin, endpoint, dict(core, package=True, features={"KernelActivitiesScheduling": True}))
     assert kept["addedFeatures"] == ["KernelActivitiesScheduling"]
@@ -66,7 +66,7 @@ def verify(origin, evidence, build):
     saved = api(origin, "/editions", draft)
     path = "/editions/" + saved["id"]
     rejected(origin, path + "/builds", {}, "Review and approve")
-    rejected(origin, path, dict(draft, packages=[]), "only Core")
+    rejected(origin, path, dict(draft, packages=[]), "only preset")
     rejected(origin, path, dict(draft, composition=None), "new recipe")
     changed = dict(core, approval=review["digest"])
     api(origin, path, dict(draft, composition=changed))
@@ -82,7 +82,10 @@ def verify(origin, evidence, build):
     with request(origin, "/api/workspace-backup") as response:
         with zipfile.ZipFile(io.BytesIO(response.read())) as backup:
             manifest = json.loads(backup.read("workspace.json"))
-            assert copy in manifest["recipes"]
+            persisted = next(r for r in manifest["recipes"] if r["id"] == copy["id"])
+            assert persisted["composition"].pop("scheduling") == copy["composition"]["includeReference"]
+            assert persisted["composition"].pop("preparedStarts") == copy["composition"]["settingOverride"]
+            assert persisted["composition"].items() <= copy["composition"].items()
     print("Review, dependency conflicts, reset, overrides, stale approval, duplication and backup passed.")
     if not build:
         return

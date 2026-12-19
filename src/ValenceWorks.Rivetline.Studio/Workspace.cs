@@ -27,7 +27,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     private static string[] Platforms => ["linux/amd64", "linux/arm64"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true,
+        PropertyNamingPolicy = V1Names.Instance, WriteIndented = true,
         Converters = { new JsonStringEnumConverter() }
     };
     private readonly string root = Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace");
@@ -36,7 +36,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal object Settings => new
     {
-        corePilot = PilotReady,
+        application = Presentation(),
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
@@ -367,15 +367,15 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             if (Editions().Any(edition => edition.Id != id && edition.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A recipe with that name already exists.");
             if (!creating && (current?.Composition is null) != (input.Composition is null))
-                throw new ArgumentException("Create a new recipe to change between Core and manual authoring.");
+                throw new ArgumentException("Create a new recipe to change between preset and manual authoring.");
             if (input.Composition is { } intent)
             {
                 ValidateComposition(intent);
                 CheckReference(intent);
-                if (input.Platform != "linux/arm64" || input.HelloEnabled || input.BaseId is not null ||
+                if (input.Platform != PrimaryRecipe.Platform || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
                     input.Startup is not null || input.DependencyReviewId is not null)
-                    throw new ArgumentException("Use only Core composition inputs for this preset.");
+                    throw new ArgumentException("Use only preset composition inputs for this preset.");
                 var composed = new Edition(id, name, input.Platform, false, Composition: intent);
                 Write(EditionPath(id), composed);
                 return composed;

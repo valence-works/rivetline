@@ -4,7 +4,7 @@ Rivetline builds a distribution of named OCI images from one recipe and one pack
 
 [Start Rivetline Studio with Docker Compose](docs/studio.md) to build the Hello sample, duplicate an edition, and export a locked CI bundle.
 
-The optional [Elsa Core pilot](docs/studio.md#elsa-core-pilot) lets Studio users add Scheduling and review the resulting images with Keelchart. Manual package and feature choices live under **Advanced**. The build SDK and CLI work independently of Keelchart.
+An optional [application profile](docs/studio.md#application-profiles) lets Studio users select a preset, add capabilities and review the resulting images with Keelchart. Manual package and feature choices live under **Advanced**. The build SDK and CLI work independently of Keelchart.
 
 ```sh
 dotnet tool run rivetline -- build \
