@@ -2,6 +2,8 @@
 
 Manage recipes, pinned base images, NuGet package sources, and image builds. Studio and its build worker use the same Rivetline SDK as the CLI.
 
+Looking for a base image, package feature or host mapping? See [Find images and features](studio-discovery.md).
+
 ## Start Studio
 
 From the Rivetline checkout, with a running Docker engine and Docker Compose:

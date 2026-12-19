@@ -1,6 +1,10 @@
 # Rivetline
 
+Rivetline builds Docker images for modular ASP.NET Core apps. It can bake selected NuGet packages into a host image so Nuplane can load their assemblies from disk at startup and CShells can enable the configured features. See [Package a modular ASP.NET Core app](docs/modular-apps.md) for the build and startup flow.
+
 Rivetline builds a distribution of named OCI images from one recipe and one package lock. The SDK and .NET tool use the same builder.
+
+[Documentation](docs/README.md) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md)
 
 [Start Rivetline Studio with Docker Compose](docs/studio.md) to build the Hello sample, duplicate an edition, and export a locked CI bundle.
 
@@ -32,6 +36,13 @@ The SDK exposes sanitized failures with phase, target, category, diagnostic and 
 ## Recipe
 
 A recipe names the source Git revision and one or more Linux image targets. Each target has one base image and a local assembly context. Write `FROM rivetline-base` in the context's Dockerfile. Rivetline binds it to the locked image digest, using a local OCI layout when `baseLayout` is set. Remote access to the base may be required if the recipe supplies a registry reference without a local layout. Build steps run with networking disabled. Use a trusted context and Dockerfile.
+
+The [recipe pipeline example](examples/RecipePipeline/) includes a committed recipe and lock, a pinned local .NET tool manifest, and build and publish scripts for GitHub Actions and Azure Pipelines. Run the local push proof from a committed checkout:
+
+```bash
+dotnet pack src/ValenceWorks.Rivetline.Cli -c Release -p:RestoreLockedMode=true -o /tmp/rivetline-tool-feed
+bash tests/test_recipe_pipeline.sh /tmp/rivetline-tool-feed /tmp/rivetline-pipeline-proof
+```
 
 ```json
 {

@@ -1,0 +1,68 @@
+trigger:
+  branches:
+    include:
+      - '*'
+
+pr: none
+
+parameters:
+  - name: nugetAuthenticate
+    type: boolean
+    default: false
+  - name: registryServiceConnection
+    type: string
+    default: disabled
+
+pool:
+  vmImage: ubuntu-24.04
+
+jobs:
+  - job: Distribution
+    displayName: Build Rivetline distribution
+    timeoutInMinutes: 20
+    steps:
+      - checkout: self
+        persistCredentials: false
+
+      - task: UseDotNet@2
+        inputs:
+          packageType: sdk
+          useGlobalJson: true
+          workingDirectory: $(Build.SourcesDirectory)
+
+      - ${{ if eq(parameters.nugetAuthenticate, true) }}:
+          - task: NuGetAuthenticate@1
+
+      - bash: bash ci/build.sh "$ARTIFACT_DIRECTORY"
+        displayName: Build locked OCI archives
+        env:
+          RIVETLINE_TOOL_FEED: $(RIVETLINE_TOOL_FEED)
+          ARTIFACT_DIRECTORY: $(Build.ArtifactStagingDirectory)/distribution
+
+      - publish: $(Build.ArtifactStagingDirectory)/distribution
+        artifact: rivetline-distribution
+        displayName: Save OCI archives and build evidence
+
+      - ${{ if ne(parameters.registryServiceConnection, 'disabled') }}:
+          - task: Docker@2
+            displayName: Authenticate to the registry
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            inputs:
+              command: login
+              containerRegistry: ${{ parameters.registryServiceConnection }}
+
+          - bash: |
+              set -euo pipefail
+              bash ci/publish.sh "$ARTIFACT_DIRECTORY" "$REGISTRY_PREFIX" "$IMAGE_TAG" | tee "$DIGEST_REPORT"
+            displayName: Publish verified OCI archives
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            env:
+              ARTIFACT_DIRECTORY: $(Build.ArtifactStagingDirectory)/distribution
+              REGISTRY_PREFIX: $(RIVETLINE_REGISTRY_PREFIX)
+              IMAGE_TAG: sha-$(Build.SourceVersion)-$(Build.BuildId)-$(System.JobAttempt)
+              DIGEST_REPORT: $(Build.ArtifactStagingDirectory)/published-images.txt
+
+          - publish: $(Build.ArtifactStagingDirectory)/published-images.txt
+            artifact: published-image-digests
+            displayName: Save the published digests
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
