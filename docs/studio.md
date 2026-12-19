@@ -23,6 +23,15 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Create and edit recipes
+
+1. Open **Recipes → Create recipe**. Pick a starting point and choose **Continue**. The choices reflect the mounted application profile, registered host pairs, saved presets and available Hello sample. For a single image with your own inputs, choose **Choose your own base image and packages**.
+2. Name the recipe. For a preset, select optional capabilities. Expand **Preview images and packages** to see how the selection affects the hosts. For a manual recipe, choose the base, platform, source and packages. Startup downloads are opt-in.
+3. Choose **Review recipe**. Check each image or approve the resolved NuGet graph when prompted. **Back** keeps your changes while you stay in the guide. **Save recipe** opens the overview. Saving alone never builds or publishes an image.
+4. Choose **Review build** on the overview to check the plan before starting a build. Use **Edit recipe** to change it, then **Save changes** or **Cancel**. **More actions** lets you create a variant or move the recipe to Trash.
+
+On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
+
 ## Application profiles
 
 Studio loads one optional, operator-supplied `application.json` alongside the mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
@@ -47,9 +56,9 @@ python3 examples/elsa-core/stage-foundation-pair.py \
 docker compose up --build -d
 ```
 
-1. Open **Host pairs**. Verify the Backend and Studio digests and choose **Register host pair**. Studio checks the existing ACS Scheduling mapping against these exact inputs.
-2. Select **Run on a schedule**. Choose **Save as preset**, supply a name and version, and save it. Reopen the preset from **Application presets** to make a recipe from it.
-3. Choose **Review build** to inspect both hosts. Backend receives the Scheduled starts and Timer features, mapped package, and assembly. Studio keeps its own pinned package inventory.
+1. Open **Library → Host setup → Host pairs**. Verify the Backend and Studio digests and choose **Register host pair**. Studio checks the existing ACS Scheduling mapping against these exact inputs.
+2. Name the recipe, select **Run on a schedule**, then choose **Review recipe → Save recipe**. On the overview choose **Save as preset**, supply a name and version, and save it. Reopen the preset from **Application presets** to make a recipe from it.
+3. Save the new recipe and choose **Review build** to inspect both hosts. Backend receives the Scheduled starts and Timer features, mapped package, and assembly. Studio keeps its own pinned package inventory.
 4. Choose **Approve and build**. A successful build has two OCI archives (`server.oci.tar` for Backend and `studio.oci.tar` for Studio), one lock and one receipt.
 
 The example targets Linux ARM64. Its CI bundle includes the baked archives, reviewed contexts and lock. CI needs registry access for the remote base digests. A reviewed pair can also specify local OCI layouts. Preset exports reference the pair by ID and fingerprint. On another worker, mount and register the same pair before importing its preset. Workspace backups include the registration record. The receiving worker needs the same mounted inputs to review or build it.
@@ -88,11 +97,11 @@ docker compose up --build --force-recreate -d
 
 The script publishes the pinned Keelchart CLI, checks both reference recipes and locks, then stages the Core inputs and the single extra Scheduling archive in `.artifacts/keelchart`. Only the worker mounts this directory, read-only at `/keelchart`. Treat its contents as trusted executable code. To stage another copy, pass `--output` with a fresh directory outside the Docker build context and set `RIVETLINE_KEELCHART` to that directory before recreating the worker.
 
-1. In **Recipes**, select **Create recipe**. **Elsa Core** is selected. Name the recipe and check **Run on a schedule**. Recurring workflow starts and the Timer activity share one additional Server package. Elsa Studio stays unchanged. Set the interval when authoring the workflow. No additional connection is needed.
-2. Select **Review build** to inspect what changes. Expand **Advanced** for package versions, hashes, features, dependencies, settings and the plan. **Edit recipe** returns to the choices. **Save draft** keeps incomplete work.
-3. Choose **Approve and build**. A verified build offers **Server OCI**, **Elsa Studio OCI**, a lock, a receipt and a CI bundle. The [ordinary locked replay](#replay-a-studio-build-in-ci) uses the bundled bases and archives without installing Keelchart.
+1. In **Recipes**, select **Create recipe**. Choose **Elsa Core → Continue**. Name the recipe and check **Run on a schedule**. Recurring workflow starts and the Timer activity share one additional Server package. Elsa Studio stays unchanged. Set the interval when authoring the workflow. No additional connection is needed.
+2. Select **Review recipe** to inspect what changes. Expand **Technical details** for package versions, hashes, features, dependencies, settings and the plan. **Back** returns to the choices. Choose **Save recipe** when ready.
+3. Choose **Review build → Approve and build**. A verified build offers **Server OCI**, **Elsa Studio OCI**, a lock, a receipt and a CI bundle. The [ordinary locked replay](#replay-a-studio-build-in-ci) uses the bundled bases and archives without installing Keelchart.
 
-In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
+In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Choose your own base image and packages** on the first step.
 
 ### Shared catalogs
 
@@ -138,15 +147,15 @@ This small pilot protocol uses `GET` at the configured URL for an array of `{ ki
 
 ### Browse the local catalog
 
-Open **Catalog → Application presets** to explore Elsa Core or **Catalog → Capabilities** to explore Scheduling. Search by name, identifier, package or feature. Select an entry's name for its full page or **Inspect** for the drawer. The related entry links let you check compatibility without leaving your search.
+Open **Library → Presets** to explore Elsa Core or **Library → Capabilities** to explore Scheduling. Search by name, identifier, package or feature. Select an entry's name for its full page or **Inspect** for the drawer. The related entry links let you check compatibility without leaving your search.
 
-**Create recipe** starts with Core. Starting from the capability page also selects **Run on a schedule**. If you have an active Core recipe without Scheduling, **Add to existing recipe** opens a preview with its existing overrides. Review any conflicts in **Advanced**. Nothing is saved until you choose **Save draft** or **Approve and build**.
+**Create recipe** starts with Core. Starting from the capability page also selects **Run on a schedule**. If you have an active Core recipe without Scheduling, **Add to existing recipe** opens a preview with its existing overrides. Review any conflicts in **Advanced**. Choose **Save changes** to apply the selection or **Cancel** to discard it.
 
 The pilot lists the worker's pinned local definitions. Hello remains available from **Recipes**. Without the pilot, both catalog pages offer setup guidance and a link back to the editor.
 
 ### Create and map a contribution
 
-1. Open **Catalog → Contributions**. Choose **Create contribution**, or **Make a copy** to start with an existing declaration and its mapping. Give the behavior a name, stable identifier, version and description. Under **Required contributions**, choose exact versions of any prerequisites.
+1. Open **Library → Contributions**. Choose **Create contribution**, or **Make a copy** to start with an existing declaration and its mapping. Give the behavior a name, stable identifier, version and description. Under **Required contributions**, choose exact versions of any prerequisites.
 2. Save just the declaration, or select **Map to Elsa Core Server**. An unmapped declaration stays visible in the picker. Choose **Create host mapping** to attach an implementation later. Each version accepts one Core mapping. Make a copy to revise it.
 3. Filter **Server features** by name or package. Select the direct features. Studio includes the owning add-on package and Keelchart computes required features. Expand **Additional packages**, **Boolean settings** or **Activity assemblies** as needed. Check the preview and save.
 4. Choose **Use in capability**. Combine the mapped contribution with any other compatible entries. The saved capability includes the required declarations and mappings so existing plans retain their exact versions.
@@ -163,7 +172,7 @@ A preset export includes contribution snapshots. For contributions backed by add
 
 ### Create a local capability
 
-1. In **Catalog → Capabilities**, choose **Create capability** to start blank, or **Recreate Scheduling** to start with both contributions selected.
+1. In **Library → Capabilities**, choose **Create capability** to start blank, or **Recreate Scheduling** to start with both contributions selected.
 2. Set a name, check the suggested identifier and enter an exact version such as `1.0.0`. Search the catalog and select one or more mapped contributions. Expand **Feature details** and **Capability declaration** to see how those choices affect the plan.
 3. When you select both, Keelchart should produce the same Server and Elsa Studio targets as built-in Scheduling. The preview compares those targets before building. The new capability keeps its own identity and inclusion reasons.
 4. Choose **Save capability**. In the catalog, inspect the saved version, start a recipe or preview the change on an existing Core recipe. Local capabilities are also available while deriving a preset. Select a different identifier or version to save another definition. A recipe can select one version of each identifier.
@@ -185,7 +194,7 @@ In **Create capability**, select only your two new declarations. The reference c
 
 ### Override the built-in Scheduling host mapping
 
-1. Open **Catalog → Host mappings**. Choose **Recreate Scheduling** to start with the built-in choices. Set a name, identifier and exact version.
+1. Open **Library → Host setup → Host mappings**. Choose **Recreate Scheduling** to start with the built-in choices. Set a name, identifier and exact version.
 2. Select the pinned Scheduling package for both contributions. For recurring starts, select the three required features and enable `PreparedStandaloneStarts`. For Timer, select `KernelActivitiesScheduling` and include the Timer assembly. **Other Server features** lists additional features by name and owning package.
 3. Review the generated mapping and dependencies. Keelchart plans both targets. Studio compares the rules as well as both targets with built-in Scheduling, so a misplaced feature cannot pass just because the combined plan looks right.
 4. **Save mapping** creates an immutable workspace version. Choose **Create recipe** beside it or select it under **Advanced → Host mapping** in a Core recipe. Inspect the capability to see the selected rules. Presets can inherit or override the selection. Preset exports and workspace backups include the mapping.
@@ -194,7 +203,7 @@ The reference override applies to the built-in Scheduling contributions on Elsa 
 
 ### Save and reuse a local preset
 
-1. Open a new or existing Elsa Core recipe, choose capabilities and select **Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
+1. Open a new or existing Elsa Core recipe, choose capabilities and expand **Preview images and packages → Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
 2. In **Application presets**, choose **Create recipe** on the saved version. Edits belong to the new recipe. Review and approve it as usual before building.
 3. Choose **Derive preset** on Elsa Core or a local version. Make changes in the same editor and select **Save preset**. For example, uncheck **Run on a schedule** to remove inherited Scheduling. The child records its exact parent and the changes. Clearing an inherited Advanced override returns it to Automatic. Use **Inspect** to see the chain, resulting choices and original definitions.
 4. Choose **Export** on a local preset, then **Import preset** in another Studio workspace using the same staged Core pilot. The JSON file contains the selected version and its ancestors. Studio validates them before adding any. Identical versions are reused. Different contents at the same identifier and version stop the import.
@@ -251,7 +260,7 @@ node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING
 ## Start with the Hello sample
 
 1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
-2. Select **Open recipe**, then **Create variant**. Name the variant **Hello Base**, open **Advanced**, clear **Enable the Hello endpoint in the default shell**, and select **Save and build**.
+2. Select **Open recipe**, then **More actions → Create variant**. Name the variant **Hello Base**. Choose **Edit recipe → Startup and shell settings**, clear **Enable the Hello endpoint in the default shell**, then select **Save changes → Review build → Build image**.
 3. Both images contain the same baked NuGet archive. Hello enables the feature in CShells and serves `/demo/hello`. Hello Base runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
 4. On the verified **Hello Base** build, choose **Download CI bundle**. Individual downloads are available for the OCI archive, lock, and receipt.
 
@@ -259,8 +268,8 @@ node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING
 
 1. In **Base images**, register a CShells-compatible registry image with an `@sha256:` digest and declare its supported Linux platforms. Rivetline verifies the digest and platform during the build. Register a separate entry for a new digest.
 2. In **Package sources**, connect a NuGet feed or mounted folder, or upload the `.nupkg` archives you want recipes to use.
-3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs. Under **Advanced**, select one version per package and use the Hello preset or supply your host's CShells settings as JSON.
-4. Choose **Review dependencies** for a NuGet restore or **Create and build** for an inventory you already assembled. Find previous builds from the recipe or the **Builds** view.
+3. Select **Use in a recipe** from the base image or package source. Choose the remaining inputs. Under **Packages to bake**, select one version per package. In **Startup and shell settings**, use the Hello preset or supply your host's CShells settings as JSON.
+4. Choose **Review recipe** and approve the resolution if prompted. Choose **Save recipe**, then **Review build** to start a build. Find previous builds from the recipe or the **Builds** view.
 
 Use the checkboxes in **Recipes**, **Base images**, **Package sources**, or **Builds** and choose **Move to Trash** to delete several items at once. The header checkbox selects matching rows. Changing the search keeps your selections, and the confirmation lists every selected item. You can also choose **Delete** from an item's details.
 
@@ -301,8 +310,8 @@ For recipes that supply their own inventory, the worker acquires the selected ve
 
 1. Connect the private feed and NuGet.org in **Package sources**. Open **Set trusted dependency sources**. Give the private feed a pattern such as `Contoso.*` and NuGet.org the default pattern `*`. Use exact IDs for exceptions. A source may have multiple rules. A package that matches a private rule must be available from that feed. [NuGet Package Source Mapping](https://learn.microsoft.com/en-us/nuget/consume-packages/package-source-mapping)
 2. Open the private feed and select **Use in a recipe**. Find the private package and choose an exact version. **Resolve dependencies with NuGet** is on by default for a new recipe started from a NuGet feed. Choose the target framework of your base host, such as `net10.0` for the supplied stock host.
-3. Select **Review dependencies**. Check the names, versions, sources, and the packages that brought in each dependency. A missing dependency or conflicting version stops resolution. Fix the source rule or choose a compatible root version, then review again.
-4. Select **Approve resolution**, then **Build reviewed packages**. The build uses the archives you approved. The review shows the full graph that Studio will bake. Selecting a package leaves its CShells feature activation up to your startup settings.
+3. Select **Review recipe**. Check the names, versions, sources, and the packages that brought in each dependency. A missing dependency or conflicting version stops resolution. Fix the source rule or choose a compatible root version, then review again.
+4. Select **Approve resolution → Save recipe**, then **Review build → Build reviewed packages**. The build uses the archives you approved. The review shows the full graph that Studio will bake. Selecting a package leaves its CShells feature activation up to your startup settings.
 5. From the verified build, select **Download lock** or **Download CI bundle**. The bundle includes the recipe, pinned base image as an OCI layout, exact direct and transitive archives, hashes, and the reviewed source provenance. The recipe and bundle contain no feed URLs or credentials.
 
 Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
@@ -325,7 +334,7 @@ Nuplane resolves the requested packages against the chosen feeds with the baked 
 
 ## Push verified images to a container registry
 
-1. Open **Advanced → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
+1. Open **Administration → Connections → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
 2. For Docker Hub, use `docker.io`, your username or organization as the namespace, and your Docker username and a write-enabled access token. For Azure Container Registry, use the registry's login server (for example `myteam.azurecr.io`) and a client ID and secret with permission to push. A namespace can prefix all repositories. Leave both credential fields empty only for registries that permit anonymous uploads.
 3. On the recipe’s final build button, open the arrow and choose **Build & Push**. You can also use **Push to registry** on a verified build. Choose a registry, enter one repository per target and a shared tag, then review the full image references before confirming. Check repository visibility and existing tags. The registry may allow the tag to be overwritten.
 

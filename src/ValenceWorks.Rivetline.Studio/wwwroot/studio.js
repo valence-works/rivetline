@@ -1,3 +1,4 @@
+import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
 import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
@@ -108,7 +109,11 @@ function breadcrumbs(section, detail) {
     : [node('span', { 'aria-current': 'page' }, sections[section])];
   element('breadcrumbs').replaceChildren(...list);
   for (const item of element('navigation').querySelectorAll('a')) {
-    if (item.dataset.section === section) item.setAttribute('aria-current', 'page');
+    if (item.dataset.section === section) {
+      item.setAttribute('aria-current', 'page');
+      const group = item.closest('details');
+      if (group) group.open = true;
+    }
     else item.removeAttribute('aria-current');
   }
 }
@@ -815,17 +820,15 @@ async function recipePage(id, query, token, deriving = false) {
         link('Open Trash', directions('trash'), 'button')]));
     return;
   }
-  if (!recipe && !app && !query.size) {
-    const hello = !state.settings.sampleSource.archived && !baseById(zero).archived;
-    view.replaceChildren(heading('Create a recipe', 'Choose an application preset to get started.'),
-      panel('Application presets', node('div', { class: 'stack' },
-        hello ? node('div', {}, node('h3', {}, 'Hello'), p('A sample HTTP endpoint on the CShells host.', 'hint'),
-          primaryLink('Use Hello', '#/recipes/new?preset=hello')) : null,
-        p('Mount a Keelchart application profile to enable additional presets.', 'hint'))),
-      node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
-        link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1')));
-    return;
+  async function chooseStart(resume) {
+    const hello = !state.settings.sampleSource.archived && state.bases.some(b => b.id === zero && !b.archived);
+    const [presets, pairs] = app && !cloudWorkspace ? await Promise.all([api('/presets'), api('/host-pairs')]) : [[], []];
+    if (pageChange === token)
+      startingPoints({ node, heading, view, link, p, navigate }, {
+        hello, presets, pairs, profile: cloudWorkspace ? null : app, resume, query
+      });
   }
+  if (!recipe && !deriving && !query.size) return chooseStart();
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
@@ -854,14 +857,17 @@ async function recipePage(id, query, token, deriving = false) {
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
-    return compositionEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+    return compositionEditor({ chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping, pair });
   }
   const picked = !recipe && query.get('package') && query.get('version') && query.get('source');
   if (picked && !state.sources.some(item => item.id === picked && !item.archived))
     return view.replaceChildren(heading('Package source unavailable', 'Choose an active source in Explore.', [link('Explore packages', '#/explore/packages')]));
-  const samplePreset = query.get('preset') === 'hello';
+  const samplePreset = !recipe && query.get('preset') === 'hello';
+  if (samplePreset && (state.settings.sampleSource.archived || !state.bases.some(b => b.id === zero && !b.archived)))
+    return view.replaceChildren(heading('Hello unavailable', 'Restore the sample inputs or choose another starting point.',
+      [link('Open Trash', '#/trash', 'button'), link('Choose another', '#/recipes/new', 'button')]));
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
@@ -876,8 +882,8 @@ async function recipePage(id, query, token, deriving = false) {
   const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
   const source = node('select', { 'aria-label': 'Package source' },
     sources.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
-  base.value = bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? bases[0].id;
-  source.value = sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? sources[0].id;
+  base.value = samplePreset ? zero : bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? bases[0].id;
+  source.value = samplePreset ? zero : sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? sources[0].id;
   const platform = node('select');
   const packageList = node('div', { class: 'packages' });
   const selectedVersions = new Map();
@@ -900,7 +906,7 @@ async function recipePage(id, query, token, deriving = false) {
   const helloField = node('label', { class: 'check' }, hello, 'Enable the Hello endpoint in the default shell');
   const customField = label('Shell settings JSON', shells, 'Use the CShells schema expected by the selected host.');
   const error = node('p', { class: 'form-error', role: 'alert' });
-  const save = node('button', { type: 'submit', value: 'save' }, recipe ? 'Save recipe' : 'Create recipe');
+  const save = node('button', { type: 'submit', value: 'save', class: 'primary' }, recipe ? 'Save changes' : 'Save recipe');
   const submit = node('button', { type: 'submit', value: 'build', class: 'primary' },
     recipe ? 'Save and build' : 'Create and build');
 
@@ -931,11 +937,18 @@ async function recipePage(id, query, token, deriving = false) {
     const canBuild = request.packages.length > 0 && !resolving;
     framework.disabled = !resolve.checked;
     frameworkField.hidden = !resolve.checked;
-    save.disabled = !canBuild || needsReview;
-    submit.disabled = !canBuild;
+    cancel.disabled = back.disabled = resolving || saving;
+    reviewNext.disabled = !canBuild || saving;
+    packages.querySelector('#selection-count').textContent = request.packages.length ? request.packages.length + ' selected' : 'Select at least one package';
+    save.disabled = !canBuild || needsReview || saving;
+    save.hidden = needsReview || !reviewing && !recipe;
+    reviewNext.hidden = !!recipe && !needsReview;
+    control.hidden = editing && !needsReview;
+    if (needsReview && matches(review) && !resolving) control.hidden = true;
+    submit.disabled = !canBuild || saving;
     submit.value = needsReview ? 'review' : 'build';
     submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
-      : ready ? 'Build reviewed packages' : recipe ? 'Save and build' : 'Create and build';
+      : ready ? 'Build reviewed packages' : 'Build image';
     if (!resolve.checked) {
       dependencyReview.replaceChildren();
     } else if (resolving) {
@@ -956,7 +969,7 @@ async function recipePage(id, query, token, deriving = false) {
   }
 
   async function resolveDependencies(request) {
-    if (resolving || !form.reportValidity()) return;
+    if (resolving || saving || !form.reportValidity()) return;
     error.textContent = '';
     resolving = true;
     updateReview();
@@ -1004,6 +1017,7 @@ async function recipePage(id, query, token, deriving = false) {
     if (source.value !== zero) mode.value = 'custom';
     if (!resolve.disabled) resolve.checked = sourceById(source.value).kind === 'NuGet';
     showShells();
+    packages.open = true;
     showPackages(false);
   });
   mode.addEventListener('change', showShells);
@@ -1018,23 +1032,106 @@ async function recipePage(id, query, token, deriving = false) {
       try { form.requestSubmit(submit); } finally { pendingPush = null; }
     });
   });
-  const form = node('form', {},
-    panel('Choose what to build', node('div', { class: 'fields' },
-      label('Recipe name', name), label('Target platform', platform),
-      label('Pinned base image', base), label('Package source', source))),
-    node('details', { class: 'panel pilot-advanced', open: query.has('advanced') || query.has('source') || query.has('base') },
-    node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and startup')),
-    panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
-      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
-      button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
+  const ui = { node, heading, view, panel, state, link, formatTime, directions, status, p, button, duplicate, archiveTask };
+  const advanced = node('details', { class: 'panel pilot-advanced' },
+    node('summary', {}, 'Startup and shell settings'),
     startup.panel,
-    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField))),
-    error,
-    node('div', { class: 'actions action-foot' }, control, save)
-  );
+    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)));
+  const packages = node('details', { class: 'panel pilot-advanced', open: source.value !== zero },
+    node('summary', {}, 'Packages to bake', node('span', { class: 'hint', id: 'selection-count' })),
+    node('div', { class: 'stack' }, packageList,
+      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
+      button('Set trusted dependency sources', () => dependencyRules().catch(showError))));
+  const nameField = label('Recipe name', name);
+  nameField.classList.add('recipe-name');
+  const inputs = node('div', { class: 'fields' },
+    label('Pinned base image', base), label('Target platform', platform), label('Package source', source));
+  const imageLabel = node('span', { class: 'hint input-summary' });
+  function describeImage() {
+    imageLabel.textContent = baseById(base.value).name + ' · ' + platform.value;
+  }
+  describeImage();
+  base.addEventListener('change', describeImage);
+  platform.addEventListener('change', describeImage);
+  const customize = node('div', {}, nameField,
+    samplePreset ? node('details', { class: 'panel' }, node('summary', {}, 'Image inputs', imageLabel), inputs)
+      : panel('Image inputs', inputs),
+    packages, advanced);
+  const reviewNext = node('button', { type: 'submit', class: 'primary', value: 'next' }, 'Review recipe');
+  const back = button('Back', () => editing ? edit() : overview(), 'text-action');
+  const cancel = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
+    : button('Back', () => chooseStart(edit).catch(showError), 'text-action');
+  const form = node('form');
+  name.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const action = reviewNext.hidden ? save : reviewNext;
+      if (!action.disabled) form.requestSubmit(action);
+    }
+  });
+  let editing = false, reviewing = false, initialized = false, saving = false;
+
+  function imageSummary() {
+    const startupInput = startup.input();
+    const direct = Array.from(selectedVersions.values(), item => item.id + ' ' + item.version);
+    return panel('One image', definitions([
+      ['Base image', baseById(base.value).name + ' · ' + platform.value],
+      ['Package source', sourceById(source.value).name],
+      ['Selected packages', direct.length > 4 ? node('details', {}, node('summary', {}, direct.length + ' packages'),
+        node('ul', {}, direct.map(item => node('li', {}, item)))) : direct.join(', ') || 'None'],
+      ['Dependencies', resolve.checked ? 'Resolve with NuGet · ' + framework.value : 'Use only the selected archives'],
+      ['Startup', startupInput.enabled ? 'Additional packages from ' +
+        startupInput.feeds.map(feed => feed.name ?? sourceById(feed.sourceId)?.name).join(', ') : 'Baked packages only'],
+      ['Shell', mode.value === 'custom' ? node('details', {}, node('summary', {}, 'Custom settings'), node('pre', {}, shells.value))
+        : hello.checked ? 'Hello endpoint enabled' : 'Hello endpoint disabled']
+    ]));
+  }
+
+  function overview() {
+    editing = reviewing = false;
+    journey(ui, 0, recipe.name, 'Saved recipe',
+      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit),
+        button('Review build', showReview, 'primary')),
+      imageSummary(), historyPanel(ui, recipe), recipeActions(ui, recipe));
+  }
+
+  function edit() {
+    editing = true;
+    reviewing = false;
+    form.replaceChildren(customize, error, node('div', { class: 'journey-actions' }, cancel, save, reviewNext));
+    journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe',
+      samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
+        : 'Choose a base image, then select packages from a trusted source.', form);
+    if (!initialized) {
+      initialized = true;
+      showPackages(true);
+    }
+    updateReview();
+  }
+
+  async function showReview() {
+    reviewing = true;
+    error.textContent = '';
+    form.replaceChildren(imageSummary(), dependencyReview, error,
+      node('div', { class: 'journey-actions' }, back, editing ? save : null, control));
+    journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
+      editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value, form);
+    updateReview();
+    if (submit.value === 'review' && !submit.disabled) await resolveDependencies(dependencyRequest());
+  }
+
+  form.addEventListener('invalid', event => {
+    for (let parent = event.target.parentElement; parent && parent !== form; parent = parent.parentElement)
+      if (parent.tagName === 'DETAILS') parent.open = true;
+  }, true);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (resolving) return;
+    if (resolving || saving) return;
+    if (editing && event.submitter === submit && submit.value !== 'review') return;
+    if (!reviewing && (event.submitter !== save || save.hidden)) {
+      if (!reviewNext.disabled) await showReview();
+      return;
+    }
     const push = pendingPush;
     const request = dependencyRequest();
     if (event.submitter?.value === 'review') {
@@ -1043,9 +1140,11 @@ async function recipePage(id, query, token, deriving = false) {
     }
     if (resolve.checked && (!approved || requestKey(approved.request) !== requestKey(request))) return;
     error.textContent = '';
-    save.disabled = submit.disabled = true;
+    saving = true;
+    save.disabled = submit.disabled = back.disabled = reviewNext.disabled = cancel.disabled = true;
     try {
-      const saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
+      const saved = !editing && (!resolve.checked || approved.id === recipe.dependencyReviewId)
+        ? recipe : await api('/editions' + (recipe ? '/' + recipe.id : ''), {
         name: name.value,
         platform: platform.value,
         helloEnabled: hello.checked,
@@ -1058,34 +1157,21 @@ async function recipePage(id, query, token, deriving = false) {
       });
       if (event.submitter === submit) await startBuild(saved, push);
       else {
-        await navigate(directions('recipes', saved.id));
-        notice('Recipe saved.');
+        await navigate(directions('recipes', saved.id), 'Recipe saved.');
       }
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
+      saving = false;
       updateReview();
     }
   });
 
-  const related = recipe ? state.builds.filter(build => !build.archived && build.edition.id === recipe.id) : [];
-  const side = [
-    recipe ? panel('Build history', related.length ? node('div', { class: 'stack' }, related.slice(0, 6).map(build =>
-      node('div', { class: 'pills' }, link(formatTime(build.createdAt), directions('builds', build.id)), status(build.status))))
-      : p('Build this recipe to generate a lock and verified OCI archive.', 'hint')) : null,
-    panel('Inputs', node('div', { class: 'stack' },
-      link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
-  ];
-  view.replaceChildren(
-    heading(recipe?.name ?? (samplePreset ? 'Hello preset' : 'Manual recipe'),
-      'Choose the host, decide what to ship, and configure what starts.',
-      recipe ? [
-        button('Create variant', () => duplicate(recipe)),
-        button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))
-      ] : [link('Change preset', '#/recipes/new', 'button')]),
-    node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
-  );
-  showPackages(true);
+  if (recipe) {
+    for (const item of recipe.packages ?? (source.value === zero ? [state.settings.package] : []))
+      selectedVersions.set(item.id.toLowerCase(), { id: item.id, version: item.version });
+    overview();
+  } else edit();
 }
 
 function resolvedPackages(review) {
@@ -1569,7 +1655,23 @@ async function route() {
   }
 }
 
+const menu = element('menu-toggle');
+function toggleMenu(open) {
+  menu.setAttribute('aria-expanded', String(open));
+  menu.textContent = open ? 'Close menu' : 'Menu';
+}
+menu.onclick = () => toggleMenu(menu.getAttribute('aria-expanded') !== 'true');
+element('navigation').addEventListener('click', event => {
+  if (event.target.closest('a')) toggleMenu(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+    toggleMenu(false);
+    menu.focus();
+  }
+});
 window.addEventListener('hashchange', () => {
+  toggleMenu(false);
   listState = { query: '', selected: new Set() };
   notice();
   if (!document.body.classList.contains('cloud-entry')) route();
@@ -1652,6 +1754,8 @@ async function openCloudWorkspace() {
   }
   for (const link of document.querySelectorAll('#navigation [data-section]'))
     if (!cloudSections.has(link.dataset.section)) link.remove();
+  for (const group of document.querySelectorAll('.nav-group'))
+    if (!group.querySelector('a')) group.remove();
   for (const label of document.querySelectorAll('#navigation .nav-label'))
     if (label.nextElementSibling?.matches('.nav-label')) label.remove();
   element('workspace-name').textContent = cloudWorkspace.name;

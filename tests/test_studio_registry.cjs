@@ -38,6 +38,9 @@ async function verify(page, origin, password) {
 
   await go('recipes/new?preset=hello');
   await field('Recipe name').fill(name);
+  await click('Review recipe');
+  await click('Save recipe');
+  await click('Review build');
   await click('More build options');
   await click('Build & Push…');
   await field('Container registry').selectOption(registry.id);
@@ -69,7 +72,8 @@ async function verify(page, origin, password) {
   assert.equal(pushed.push.images[0].reference, reference);
 
   await go('recipes/' + pushed.edition.id);
-  await click('Save and build');
+  await click('Review build');
+  await click('Build image');
   await page.waitForURL(/builds\//);
   await page.getByRole('button', { name: 'Push to registry' }).waitFor({ timeout: 180000 });
   const local = await get(page.url().split('#/')[1]);

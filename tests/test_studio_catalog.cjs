@@ -26,6 +26,7 @@ async function verify(page, origin) {
   await drawer.getByText('Timer activity', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await core.getByRole('link', { name: 'Create recipe' }).click();
+  await page.locator('.plan-summary summary').first().click();
   await page.getByText('157 packages', { exact: false }).first().waitFor();
   assert.equal(await page.locator('.pilot-choice input').first().isChecked(), false);
 
@@ -44,6 +45,7 @@ async function verify(page, origin) {
   assert.equal(await page.getByLabel(/Elsa.Activities.Scheduling.dll/).isChecked(), true);
   await capabilities.click();
   const query = page.getByRole('searchbox', { name: 'Search capabilities' });
+  await page.locator('#navigation summary').filter({ hasText: 'Host setup' }).click();
   await page.getByRole('link', { name: 'Host mappings' }).click();
   await page.getByRole('link', { name: 'Recreate Scheduling' }).click();
   const matches = page.getByText('Matches built-in Scheduling on all targets.');
@@ -77,6 +79,7 @@ async function verify(page, origin) {
   await builtIn.getByRole('link', { name: 'Run on a schedule' }).click();
   await page.locator('#breadcrumbs a[href="#/capabilities"]').click();
   await builtIn.getByRole('link', { name: 'Create recipe' }).click();
+  await page.locator('.plan-summary summary').first().click();
   await page.getByText('158 packages', { exact: false }).first().waitFor();
   assert.equal(await page.locator('.pilot-choice input').first().isChecked(), true);
 
