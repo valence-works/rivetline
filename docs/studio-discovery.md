@@ -6,9 +6,9 @@ Use the [local Studio worker](studio.md#start-studio) for this guide. Catalog au
 
 | I need to… | Where to start | What to check |
 | --- | --- | --- |
-| Add Scheduling to Core | **Host pairs**, then **Application presets** | Review the registered pair and its existing mapping. Check the planned changes for Backend and Studio before building. |
+| Add Scheduling to Core | **Host pairs** → **Register host pair** → **Run on a schedule** → **Save as preset** | Review the registered pair and its existing mapping. Check the planned changes for Backend and Studio before building. |
 | Reuse an existing capability | **Shared catalogs** → **Review import** | Check the publisher, version, digest and required contributions. Confirm a mapping exists for your host. |
-| See what a package provides | **Contributions** → **Create contribution** → **Discover from package sources** | Choose a connected feed, search for a package, choose an exact version and select **Inspect package**. Include prereleases for preview feeds. |
+| See what a package provides | **Contributions** → **Create contribution** → **Host mapping** → enable **Map to…** → **Discover from package sources** | Choose a connected feed, use **Find packages**, choose an exact version and select **Inspect package**. Include prereleases for preview feeds. |
 | Build on a different host | **Base images** → **Register base image** | Copy the digest-pinned image reference from the publisher. Confirm host layout and platform support. |
 | Publish an image | **Container registries** → **Add registry** | Configure the destination and credentials on the worker. Use [the publishing guide](studio.md#push-verified-images-to-a-container-registry) before pushing. |
 
