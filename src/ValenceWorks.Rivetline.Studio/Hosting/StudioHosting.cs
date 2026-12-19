@@ -10,6 +10,19 @@ internal interface IStudioHost : IShellFeature
     void Configure(WebApplication app);
 }
 
+internal interface IWorkerFeature : IShellFeature
+{
+    void MapEndpoints(RouteGroupBuilder api);
+}
+
+// Report the composed features to the workspace, including dependencies enabled by CShells.
+internal sealed class WorkerFeatures(IEnumerable<IWorkerFeature> features)
+{
+    internal bool GitSync { get; } = features.Any(f => f is GitSyncFeature);
+    internal bool RegistryPublishing { get; } = features.Any(f => f is RegistryPublishingFeature);
+    internal bool RuntimeValidation { get; } = features.Any(f => f is RuntimeValidationFeature);
+}
+
 internal static class StudioHosting
 {
     internal static WebApplication Build(WebApplicationBuilder builder)
@@ -19,13 +32,16 @@ internal static class StudioHosting
 
         var host = SelectHost(builder);
         var features = FeatureDiscovery.DiscoverFeatures([typeof(StudioHosting).Assembly]).ToDictionary(f => f.Id);
-        var root = features.Values.Single(f => f.StartupType == host.GetType());
-        var ordered = new FeatureDependencyResolver().GetOrderedFeatures([root.Id], features);
+        var selected = host is WorkerFeature worker ? worker.SelectedFeatures() : [];
+        var roots = selected.Prepend(host.GetType()).Select(type => features.Values.Single(f => f.StartupType == type).Id);
+        var ordered = new FeatureDependencyResolver().GetOrderedFeatures(roots.ToArray(), features);
         foreach (var id in ordered)
         {
             var type = features[id].StartupType ?? throw new InvalidOperationException($"Missing startup type for {id}.");
-            var feature = id == root.Id ? host : (IShellFeature)Activator.CreateInstance(type)!;
+            var feature = type == host.GetType() ? host : (IShellFeature)Activator.CreateInstance(type)!;
             feature.ConfigureServices(builder.Services);
+            if (feature is IWorkerFeature extension)
+                builder.Services.AddSingleton(extension);
         }
 
         var app = builder.Build();

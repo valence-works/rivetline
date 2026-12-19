@@ -45,14 +45,14 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
         return job.RuntimeValidation!;
     }
 
-    public override async Task StartAsync(CancellationToken token)
+    internal static async Task<RuntimeValidation> InterruptAsync(RuntimeValidation check)
     {
-        foreach (var build in workspace.Builds().Where(b => b.RuntimeValidation?.Active == true))
+        var cleaned = check.Status == ValidationStatus.Queued || await CleanupAsync(check.Id);
+        return check with
         {
-            var cleaned = await CleanupAsync(build.RuntimeValidation!.Id);
-            Record(build, ValidationStatus.Interrupted, cleaned ? "The worker restarted. Run the check again." : CleanupWarning(build));
-        }
-        await base.StartAsync(token);
+            Status = ValidationStatus.Interrupted, UpdatedAt = DateTimeOffset.UtcNow,
+            Message = cleaned ? "The worker restarted before the check finished." : CleanupWarning(check.Id)
+        };
     }
 
     private void Record(StudioBuild build, ValidationStatus status, string? message = null) =>
@@ -85,15 +85,15 @@ internal sealed class RuntimeValidator(Workspace workspace, ILogger<RuntimeValid
             if (!await CleanupAsync(build.RuntimeValidation!.Id))
             {
                 status = ValidationStatus.Failed;
-                message = CleanupWarning(build);
+                message = CleanupWarning(build.RuntimeValidation!.Id);
             }
             Record(build, status, message);
         }
     }
 
     private static string Name(Guid id) => $"rivetline-check-{id:N}";
-    private static string CleanupWarning(StudioBuild build) =>
-        $"Could not confirm cleanup. Check Docker for {Name(build.RuntimeValidation!.Id)}.";
+    private static string CleanupWarning(Guid id) =>
+        $"Could not confirm cleanup. Check Docker for {Name(id)}.";
 
     private static Task<string> Docker(CancellationToken token, params string[] args) =>
         Command.RunAsync("docker", args, Path.GetTempPath(), token, captureOutput: true);

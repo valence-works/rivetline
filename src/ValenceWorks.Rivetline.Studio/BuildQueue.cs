@@ -3,18 +3,21 @@ using System.Threading.Channels;
 namespace ValenceWorks.Rivetline.Studio;
 
 // Based on the Nuplane Image Builder workbench's job and progress model.
-internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder builder, ImagePublisher publisher, ILogger<BuildQueue> logger) : BackgroundService
+internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder builder, ILogger<BuildQueue> logger,
+    ImagePublisher? publisher = null) : BackgroundService
 {
     private readonly Channel<StudioBuild> jobs = Channel.CreateUnbounded<StudioBuild>(new UnboundedChannelOptions { SingleReader = true });
 
-    public override Task StartAsync(CancellationToken cancellationToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        workspace.Recover();
-        return base.StartAsync(cancellationToken);
+        await workspace.RecoverAsync();
+        await base.StartAsync(cancellationToken);
     }
 
     internal async Task<StudioBuild> EnqueueAsync(Guid edition, string? approval, CancellationToken token, PushRequest? push = null)
     {
+        if (push is not null && publisher is null)
+            throw new ArgumentException("Registry publishing is disabled on this worker.");
         var build = await workspace.QueueBuildAsync(edition, approval, token, push);
         jobs.Writer.TryWrite(build);
         return build;
@@ -40,7 +43,7 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
             var verified = running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion,
                 Receipt = result.Receipt, Push = running.Push is { } push ? push with { Status = PushStatus.Queued } : null };
             workspace.Save(verified);
-            if (verified.Push is not null) publisher.Enqueue(verified);
+            if (verified.Push is not null) publisher!.Enqueue(verified);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

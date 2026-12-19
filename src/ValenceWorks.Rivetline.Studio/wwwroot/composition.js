@@ -276,7 +276,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       editing ? 'One build will produce ' + count(targets.length, 'image') + ' with a single lock and receipt.' : name.value,
       hosts, changes, technical, error,
       p(editing ? 'Saving creates the recipe. You can review and start a build from its overview.'
-        : 'Approving saves this exact plan and starts a build. Publishing requires a separate choice.', 'hint'),
+        : 'Approving saves this exact plan and starts a build.' +
+          (ui.state.settings.registryPublishing ? ' Publishing requires a separate choice.' : ''), 'hint'),
       node('div', { class: 'journey-actions' }, back, editing ? save : control));
   }
 

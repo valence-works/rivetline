@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml;
+using ValenceWorks.Rivetline.Studio.Hosting;
 
 namespace ValenceWorks.Rivetline.Studio;
 
@@ -19,7 +20,8 @@ internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset Crea
     DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
-internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null)
+internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
+    WorkerFeatures? features = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -37,7 +39,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal object Settings => new
     {
         application = Presentation(),
-        gitRecipes = GitEnabled,
+        gitRecipes = features?.GitSync == true,
+        registryPublishing = features?.RegistryPublishing == true,
+        runtimeValidation = features?.RuntimeValidation == true,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
         platforms = Platforms,
@@ -233,16 +237,28 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         return (succeeded, failed);
     }
 
-    internal void Recover()
+    // A worker can restart with fewer features. Settle unfinished work even when its
+    // original service is disabled, without replaying a push or starting a new check.
+    internal async Task RecoverAsync()
     {
         RecoverTrashDeletes();
         RecoverWorkspaceImports();
-        foreach (var build in AllBuilds().Where(build => build.Status is BuildStatus.Queued or BuildStatus.Running))
+        foreach (var original in AllBuilds())
         {
-            var receipt = Path.Combine(Output(build.Id), "build-receipt.json");
-            Save(File.Exists(receipt)
-                ? build with { Status = BuildStatus.Verified, Receipt = Read<DistributionBuildReceipt>(receipt) }
-                : build with { Status = BuildStatus.Interrupted });
+            var build = original;
+            if (build.Status is BuildStatus.Queued or BuildStatus.Running)
+            {
+                var receipt = Path.Combine(Output(build.Id), "build-receipt.json");
+                build = File.Exists(receipt)
+                    ? build with { Status = BuildStatus.Verified, Receipt = Read<DistributionBuildReceipt>(receipt) }
+                    : build with { Status = BuildStatus.Interrupted };
+            }
+            if (build.Push is { Active: true } push && !(push.Status == PushStatus.Waiting && build.Status == BuildStatus.Interrupted))
+                build = build with { Push = push with { Status = PushStatus.Interrupted,
+                    Message = "Worker restarted. Check the registry before pushing again." } };
+            if (build.RuntimeValidation is { Active: true } check)
+                build = build with { RuntimeValidation = await RuntimeValidator.InterruptAsync(check) };
+            if (build != original) Save(build);
         }
     }
 
@@ -478,17 +494,17 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     private string BuildDirectory(Guid id) => Path.Combine(root, "builds", $"{id:N}");
     private string Input(Guid id) => Path.Combine(BuildDirectory(id), "input");
 
-    private static IEnumerable<T> ReadDirectory<T>(string directory) =>
+    internal static IEnumerable<T> ReadDirectory<T>(string directory) =>
         Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json").Select(Read<T>) : [];
 
-    private static T Read<T>(string path)
+    internal static T Read<T>(string path)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException();
         return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json) ?? throw new JsonException("Invalid workspace record.");
     }
 
-    private static void Write<T>(string path, T value)
+    internal static void Write<T>(string path, T value)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";

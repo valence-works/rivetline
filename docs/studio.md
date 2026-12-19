@@ -30,7 +30,7 @@ Studio uses CShells to discover compiled C# features and order their dependencie
 | Process | Startup setting | Features |
 | --- | --- | --- |
 | Local web app | Default | `Studio.Local` serves the UI and forwards API calls to the worker |
-| Local worker | `RIVETLINE_STUDIO_WORKER=true` | `Studio.Worker` adds local builds and publishing to `Studio.Core` |
+| Local worker | `RIVETLINE_STUDIO_WORKER=true` | `Studio.Worker` adds local builds to `Studio.Core` |
 | Catalog service | `RIVETLINE_CATALOG_HOST=true` | `Studio.Catalog` serves shared catalogs independently |
 | Hosted web app | `Cloud__Enabled=true` | `Studio.Cloud` requires `Studio.Core` and `Studio.Entitlements` |
 
@@ -39,6 +39,28 @@ Enabling more than one mode in a process stops startup. The `run-cloud-build` co
 The hosting features live in [Hosting](../src/ValenceWorks.Rivetline.Studio/Hosting). The [Entitlements feature](../src/ValenceWorks.Rivetline.Studio/Entitlements/EntitlementsFeature.cs) owns the policy. Workspace access, trusted sources, platform support and backup safety remain responsibilities of the host and workspace.
 
 Run `dotnet run --project tests/StudioChecks` to check the feature combinations and quota boundaries. For the cloud startup and concurrency checks, set `RIVETLINE_CHECK_DATABASE` to an Npgsql connection string for a disposable PostgreSQL database named `rivetline_checks` on `127.0.0.1`. The checks create the Studio schema and sample records. Studio CI runs both sets of checks.
+
+### Optional worker features
+
+Set the following variables in the Compose project’s `.env` file. The local worker selects these CShells features independently at startup. The hosted app and standalone catalog ignore these switches.
+
+| Feature | Environment variable | Default | What it enables |
+| --- | --- | --- | --- |
+| `Studio.GitSync` | `RIVETLINE_GIT_SYNC` | `false` | [Link a Git repository](#work-with-recipes-in-git), read recipes and commit edits |
+| `Studio.RegistryPublishing` | `RIVETLINE_REGISTRY_PUBLISHING` | `true` | Connect and browse registries, push verified images and use **Build & Push** |
+| `Studio.RuntimeValidation` | `RIVETLINE_RUNTIME_VALIDATION` | `true` | Run an optional readiness check when the mounted application profile defines one |
+
+For example, to work from Git and leave image publishing and runtime checks to CI, use these settings in `.env`.
+
+```dotenv
+RIVETLINE_GIT_SYNC=true
+RIVETLINE_REGISTRY_PUBLISHING=false
+RIVETLINE_RUNTIME_VALIDATION=false
+```
+
+Finish any active jobs before applying changes. Run `docker compose up --build -d` and refresh Studio. Disabled features have no worker endpoints, and Studio hides their actions. Saved connections and previous build results remain available on disk. A restart marks unfinished pushes and checks as interrupted and never retries a push automatically.
+
+You can still create recipes, register base images by digest, build locally and download OCI archives, receipts, locks and CI bundles with all three features disabled.
 
 ## Create and edit recipes
 

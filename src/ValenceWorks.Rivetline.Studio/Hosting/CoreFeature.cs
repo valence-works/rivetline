@@ -17,11 +17,6 @@ public sealed class CoreFeature : IShellFeature
             {
                 await next(context);
             }
-            catch (GitBranchChangedException error)
-            {
-                context.Response.StatusCode = StatusCodes.Status409Conflict;
-                await context.Response.WriteAsJsonAsync(new { error = error.Message });
-            }
             catch (Exception error) when (error is ArgumentException or BadHttpRequestException or JsonException)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;

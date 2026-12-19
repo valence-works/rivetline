@@ -9,14 +9,6 @@ internal sealed class ImagePublisher(Workspace workspace, RegistrySecrets secret
 
     internal void Enqueue(StudioBuild job) => jobs.Writer.TryWrite(job);
 
-    public override Task StartAsync(CancellationToken token)
-    {
-        foreach (var build in workspace.Builds().Where(b => b.Push?.Active == true))
-            workspace.Save(build with { Push = build.Push! with { Status = PushStatus.Interrupted,
-                Message = "Worker restarted. Check the registry before pushing again." } });
-        return base.StartAsync(token);
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await foreach (var job in jobs.Reader.ReadAllAsync(stoppingToken))

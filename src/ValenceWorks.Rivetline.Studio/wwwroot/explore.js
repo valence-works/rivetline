@@ -27,7 +27,7 @@ export async function explorePage(ui, tab, params) {
 }
 
 async function images(ui, page, params) {
-  const { node, p, link, primaryLink, button, state, api, registerBase, navigate, cloud, zero } = ui;
+  const { node, p, link, primaryLink, button, state, api, registerBase, navigate, zero } = ui;
   const bases = state.bases.filter(b => !b.archived);
   const registry = node('div', { class: 'explore-surface stack' });
   const saved = node('div', { class: 'explore-surface' },
@@ -38,8 +38,8 @@ async function images(ui, page, params) {
       node('div', { class: 'pills' }, b.platforms.map(t => node('span', { class: 'status' }, t))),
       link('Create recipe', '#/recipes/new?base=' + b.id, 'button'))),
     !bases.length ? p('No saved images. Register a digest to start a recipe.', 'hint') : null);
-  page.replaceChildren(...(cloud ? [saved] : [registry, saved]));
-  if (cloud) return;
+  if (!state.settings.registryPublishing) return page.replaceChildren(saved);
+  page.replaceChildren(registry, saved);
   const registries = await api('/registries');
   const publicHub = { id: zero, name: 'Docker Hub · Public', host: 'docker.io', namespace: '' };
   const options = [publicHub, ...registries];

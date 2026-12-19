@@ -269,7 +269,7 @@ async function navigate(hash, message, error = false) {
   }
 }
 
-const registryUi = { api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
+const registryUi = { state, api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
 
 async function startBuild(recipe, push) {
   const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
@@ -1025,7 +1025,7 @@ async function recipePage(id, query, token, deriving = false) {
   showShells();
 
   let pendingPush;
-  const control = cloudWorkspace ? submit : buildControl(registryUi, submit, () => {
+  const control = buildControl(registryUi, submit, () => {
     if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
     choosePush(registryUi, name.value, null, push => {
       pendingPush = push;
@@ -1379,6 +1379,8 @@ function sourcesPage(id) {
 
 function runtimePanel(build, token) {
   const check = build.runtimeValidation;
+  if (!state.settings.runtimeValidation)
+    return check ? panel('Runtime validation', status(check.status), p(check.message ?? formatTime(check.updatedAt), 'hint')) : null;
   const run = button(check ? 'Run again' : 'Validate runtime', async () => {
     run.disabled = true;
     try {
@@ -1426,7 +1428,7 @@ function buildPage(id, token) {
     ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
       apiRoot + '/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  if (!cloudWorkspace && image && !build.archived && !activeBuild(build)) {
+  if (state.settings.registryPublishing && image && !build.archived && !activeBuild(build)) {
     actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
       choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
         await api('/builds/' + id + '/push', input);
@@ -1573,6 +1575,10 @@ async function route() {
       builds.push(await api('/builds/' + id));
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
+    for (const [section, enabled] of [['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+      const entry = document.querySelector('#navigation [data-section="' + section + '"]');
+      if (entry) entry.hidden = !enabled;
+    }
     useApplication(settings.application);
     connection(true);
     if (section === 'explore') {
@@ -1641,6 +1647,9 @@ async function route() {
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
+    else if (section === 'registries' && !settings.registryPublishing)
+      view.replaceChildren(heading('Registry publishing is disabled', 'Enable RIVETLINE_REGISTRY_PUBLISHING on the worker to manage registries.',
+        [link('View base images', '#/bases', 'button')]));
     else if (section === 'registries') await registryPage(registryUi);
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();

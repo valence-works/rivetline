@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Text.Json;
 using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
 using Microsoft.Extensions.Configuration;
@@ -22,15 +23,39 @@ try
     await using (var local = StudioHosting.Build(Builder()))
     {
         Check(local.Services.GetService<IStudioEntitlements>() is null, "Local applied a plan");
+        CheckWorkerFeatures(local, false, false, false);
         Check(HasRoute(local, "/api/{**path}") && !HasRoute(local, "/cloud"), "Local proxy routes");
     }
 
     await using (var worker = StudioHosting.Build(Builder(worker: true)))
     {
         Check(worker.Services.GetService<IStudioEntitlements>() is null, "Worker applied a plan");
+        CheckWorkerFeatures(worker, false, true, true);
         Check(HasRoute(worker, "/api/settings") && HasRoute(worker, "/api/capabilities/preview")
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
+
+    foreach (var git in new[] { false, true })
+    foreach (var registry in new[] { false, true })
+    foreach (var validation in new[] { false, true })
+    {
+        var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_GIT_SYNC"] = git.ToString();
+        builder.Configuration["RIVETLINE_REGISTRY_PUBLISHING"] = registry.ToString();
+        builder.Configuration["RIVETLINE_RUNTIME_VALIDATION"] = validation.ToString();
+        await using var app = StudioHosting.Build(builder);
+        CheckWorkerFeatures(app, git, registry, validation);
+        var workspace = app.Services.GetRequiredService<Workspace>();
+        var settings = JsonSerializer.SerializeToElement(workspace.Settings);
+        Check(settings.GetProperty("gitRecipes").GetBoolean() == git &&
+              settings.GetProperty("registryPublishing").GetBoolean() == registry &&
+              settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
+        Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
+        _ = app.Services.GetRequiredService<BuildQueue>();
+        if (!git && !registry && !validation)
+            await CheckDisabledRestartAsync(app, workspace);
+    }
+    Console.WriteLine("Passed all eight worker feature combinations and recovery with features disabled.");
 
     Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(worker: true, cloud: true)));
     Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(catalog: true, cloud: true)));
@@ -39,6 +64,7 @@ try
     // Compose the actual Azure registrations without starting dispatchers or accessing external services.
     await using (var production = StudioHosting.Build(Builder(cloud: true, production: true)))
     {
+        CheckWorkerFeatures(production, false, false, false);
         Check(production.Services.GetRequiredService<IStudioEntitlements>() is PreviewEntitlements, "Production policy");
         _ = production.Services.GetRequiredService<CloudBuildJobs>();
         _ = production.Services.GetRequiredService<CloudWorkspaceFiles>();
@@ -108,6 +134,11 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     var config = builder.Configuration;
     config["Cloud:Enabled"] = cloud.ToString();
     config["RIVETLINE_STUDIO_WORKER"] = worker.ToString();
+    config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
+    // Confirm worker-only settings cannot activate features on another host.
+    config["RIVETLINE_GIT_SYNC"] = worker ? null : "true";
+    config["RIVETLINE_REGISTRY_PUBLISHING"] = worker ? null : "true";
+    config["RIVETLINE_RUNTIME_VALIDATION"] = worker ? null : "true";
     config["RIVETLINE_CATALOG_HOST"] = catalog.ToString();
     config["RIVETLINE_FEED_SECRETS"] = root.FullName;
     config["RIVETLINE_SAMPLE"] = root.FullName;
@@ -123,7 +154,57 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["Cloud:KeyVault"] = "https://vault.example.test";
     config["Cloud:KeyVaultKey"] = "https://vault.example.test/keys/session";
     config["Cloud:ServiceBus"] = "bus.example.test";
+    config["Cloud:BatchEndpoint"] = "https://batch.example.test";
+    config["Cloud:BatchVmSize"] = "test";
     return builder;
+}
+
+static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, bool validation)
+{
+    var services = app.Services;
+    var hosted = services.GetServices<IHostedService>().ToArray();
+    Check(HasRoute(app, "/api/git-repositories") == git &&
+          HasRoute(app, "/api/git-repositories/{id:guid}/recipe") == git &&
+          (services.GetService<GitRecipes>() is not null) == git, "Git Sync composition");
+    Check(HasRoute(app, "/api/registries") == registry &&
+          HasRoute(app, "/api/registries/{id:guid}/browse") == registry &&
+          HasRoute(app, "/api/editions/{id:guid}/build-and-push") == registry &&
+          HasRoute(app, "/api/builds/{id:guid}/push") == registry &&
+          (services.GetService<RegistrySecrets>() is not null) == registry &&
+          (services.GetService<ImagePublisher>() is not null) == registry &&
+          hosted.OfType<ImagePublisher>().Count() == (registry ? 1 : 0), "Registry Publishing composition");
+    Check(HasRoute(app, "/api/builds/{id:guid}/validate-runtime") == validation &&
+          (services.GetService<RuntimeValidator>() is not null) == validation &&
+          hosted.OfType<RuntimeValidator>().Count() == (validation ? 1 : 0), "Runtime Validation composition");
+}
+
+static async Task CheckDisabledRestartAsync(WebApplication app, Workspace workspace)
+{
+    var edition = new Edition(Guid.NewGuid(), "Example", "linux/amd64", true);
+    var destination = new RegistryEntry(Guid.NewGuid(), "Test", "registry.example.test", "", false);
+    var push = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Verified,
+        Push: new ImagePush(destination, "test", [], PushStatus.Running));
+    var check = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Verified,
+        RuntimeValidation: new RuntimeValidation(Guid.NewGuid(), "example", ValidationStatus.Queued, DateTimeOffset.UtcNow));
+    workspace.Save(push);
+    workspace.Save(check);
+    await app.StartAsync();
+    try
+    {
+        Check(workspace.Build(push.Id).Push?.Status == PushStatus.Interrupted &&
+              workspace.Build(check.Id).RuntimeValidation?.Status == ValidationStatus.Interrupted,
+            "Disabling features must not leave jobs active");
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        foreach (var path in new[] { "/api/registries", "/api/git-repositories" })
+            Check((await http.GetAsync(path)).StatusCode == HttpStatusCode.NotFound, path);
+        foreach (var path in new[] { $"/api/builds/{push.Id}/push", $"/api/builds/{check.Id}/validate-runtime",
+                                     $"/api/editions/{edition.Id}/build-and-push" })
+            Check((await http.PostAsync(path, null)).StatusCode == HttpStatusCode.NotFound, path);
+    }
+    finally
+    {
+        await app.StopAsync();
+    }
 }
 
 static bool HasRoute(WebApplication app, string path) =>
