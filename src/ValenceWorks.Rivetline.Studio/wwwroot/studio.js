@@ -1,3 +1,4 @@
+import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
 import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
 import { contributionsPage } from './contributions.js';
@@ -13,7 +14,7 @@ import { repositoriesPage } from './repositories.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -31,7 +32,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -481,8 +482,8 @@ function trashPage() {
   view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.', [empty]), contents);
 }
 
-function browsePackages(source, selection = null, onSelectionChange = () => {}) {
-  const manage = !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
+function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null) {
+  const manage = !inspect && !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
   const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Company.*' });
   const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
     [...(selection?.values() ?? [])].some(item => item.version.includes('-')) });
@@ -565,7 +566,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}) 
         updateSelection();
       });
       return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
-        node('td', { class: 'catalog-package' }, item.id), node('td', {}, node('code', {}, item.version)),
+        node('td', { class: 'catalog-package' }, inspect ? button(item.id, () => inspect(item), 'text-action') : item.id), node('td', {}, node('code', {}, item.version)),
         node('td', {}, node('button', { type: 'button', class: 'text-action', 'aria-label': 'Versions for ' + item.id,
           onclick: () => showVersions(item.id) }, 'Versions')));
     }));
@@ -602,6 +603,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}) 
       const chosenIndex = versions.findIndex(item => item.version === chosen?.version);
       if (chosenIndex >= 0) version.value = chosenIndex;
       versionPanel.lastChild.replaceWith(node('div', { class: 'actions package-version' }, label('Package version', version),
+        inspect ? button('Inspect package', () => inspect(versions[Number(version.value)]), 'primary') : null,
         selection ? button('Use this version', () => {
           const picked = versions[Number(version.value)];
           selection.set(picked.id.toLowerCase(), picked);
@@ -856,6 +858,9 @@ async function recipePage(id, query, token, deriving = false) {
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping, pair });
   }
+  const picked = !recipe && query.get('package') && query.get('version') && query.get('source');
+  if (picked && !state.sources.some(item => item.id === picked && !item.archived))
+    return view.replaceChildren(heading('Package source unavailable', 'Choose an active source in Explore.', [link('Explore packages', '#/explore/packages')]));
   const samplePreset = query.get('preset') === 'hello';
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
@@ -978,6 +983,7 @@ async function recipePage(id, query, token, deriving = false) {
     const chosenSource = sourceById(source.value);
     const sample = state.settings.package;
     const initial = useSavedSelection && recipe?.sourceId === chosenSource.id ? (recipe.packages ?? (chosenSource.builtIn ? [sample] : []))
+      : useSavedSelection && picked === chosenSource.id ? [{ id: query.get('package'), version: query.get('version') }]
       : chosenSource.builtIn ? [sample] : [];
     for (const { id, version } of initial)
       selectedVersions.set(id.toLowerCase(), { id, version });
@@ -1101,11 +1107,11 @@ function resolvedPackages(review) {
   return result;
 }
 
-function registerBase() {
-  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Company CShells Host' });
-  const reference = node('input', { required: true, maxlength: 512, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
-  const platforms = state.settings.platforms.map(platform => ({
-    platform, input: node('input', { type: 'checkbox', checked: platform === state.settings.defaultPlatform })
+function registerBase(pin) {
+  const name = node('input', { required: true, maxlength: 60, value: pin?.name, placeholder: 'For example, Company CShells Host' });
+  const reference = node('input', { required: true, maxlength: 512, value: pin?.reference, readonly: !!pin?.reference, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
+  const platforms = (pin?.platforms ?? state.settings.platforms).map(platform => ({
+    platform, input: node('input', { type: 'checkbox', checked: !!pin?.platforms || platform === state.settings.defaultPlatform })
   }));
   task('Register a pinned base image', [
     p('Choose a registry image that follows the CShells host layout. Studio will verify the digest and target platform during the build.', 'hint'),
@@ -1140,7 +1146,7 @@ function basesPage(id) {
     return;
   }
   view.replaceChildren(heading('Base images', 'Register immutable host images so recipes can select a known base.',
-    [button('Register base image', registerBase, 'primary')]),
+    [link('Explore images', '#/explore/images', 'button'), button('Register base image', () => registerBase(), 'primary')]),
   table(['Base image', 'Platforms'], state.bases.filter(isVisible).map(item => ({
     id: item.id, name: item.name,
     search: item.name + ' ' + item.reference + ' ' + item.platforms.join(' '),
@@ -1270,7 +1276,8 @@ function sourcesPage(id) {
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
     source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
-    source.archived ? null : panel('Packages', browsePackages(source))].filter(Boolean));
+    source.archived ? null : panel('Packages',
+      link('Explore packages', '#/explore/packages?source=' + source.id), browsePackages(source))].filter(Boolean));
     return;
   }
   view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
@@ -1482,6 +1489,11 @@ async function route() {
     Object.assign(state, { settings, recipes, bases, sources, builds });
     useApplication(settings.application);
     connection(true);
+    if (section === 'explore') {
+      breadcrumbs(section, ({ packages: 'Packages', capabilities: 'Capabilities' })[id] ?? 'Images');
+      return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,
+        connectFeed, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
+    }
     if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Mount a Keelchart profile on the worker to use the application catalog.'));

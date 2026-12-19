@@ -91,6 +91,11 @@ else if (workerMode)
     builder.Services.AddSingleton<IFeedSecrets>(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
     builder.Services.AddSingleton(services => new RegistrySecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
     builder.Services.AddSingleton<ImagePublisher>();
+    builder.Services.AddHttpClient("docker-hub", client =>
+    {
+        client.BaseAddress = new Uri("https://hub.docker.com/v2/namespaces/");
+        client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddSingleton<RemoteNuGet>();
     builder.Services.AddSingleton<IDistributionBuilder, DistributionBuilder>();
     builder.Services.AddSingleton<Workspace>();
@@ -312,6 +317,8 @@ if (workerMode || cloudMode)
             workspace.PushGitRecipeAsync(id, change, token));
         api.MapPost("/editions/{id:guid}/builds", async (Guid id, string? approval, BuildQueue queue, CancellationToken token) =>
             Results.Accepted(value: await queue.EnqueueAsync(id, approval, token)));
+        api.MapPost("/registries/{id:guid}/browse", (Guid id, RegistryQuery query, Workspace workspace,
+            IHttpClientFactory clients, CancellationToken token) => workspace.BrowseRegistryAsync(id, query, clients, token));
         api.MapGet("/registries", (Workspace workspace) => workspace.Registries());
         api.MapPost("/registries", (RegisterRegistry input, Workspace workspace) => workspace.Register(input));
         api.MapPost("/registries/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace) =>

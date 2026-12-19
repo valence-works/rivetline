@@ -386,3 +386,33 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 @media (min-width: 921px) {
   .git-workspace { grid-template-columns: minmax(210px, .34fr) minmax(0, 1fr); }
 }
+
+/* Discovery uses the same workspace controls as the recipe editors. */
+.explore-icon { border-radius: 50%; position: relative; }
+.explore-icon::after { content: ''; position: absolute; inset: .1rem .27rem; background: currentColor; transform: rotate(38deg); clip-path: polygon(50% 0,100% 55%,50% 100%,0 45%); }
+.explore-tabs { display: flex; gap: 1.65rem; border-bottom: 1px solid var(--line); margin-bottom: 1.35rem; }
+.explore-tabs a { text-decoration: none; padding: 0 .1rem .67rem; font-size: .91rem; color: var(--muted); border-bottom: 2px solid transparent; }
+.explore-tabs a[aria-current], .explore-tabs a:hover { color: var(--accent-text); border-color: var(--accent); }
+.explore { max-width: 1160px; min-width: 0; gap: 1.25rem; }
+.explore-surface { min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 1.2rem 1.35rem; overflow-wrap: anywhere; }
+.explore .explore-surface > h2, .explore-surface > .explore-bar:first-child { margin-bottom: .6rem; }
+.explore-bar, .explore-row { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; min-width: 0; }
+.explore-bar { justify-content: space-between; }
+.explore-bar > input, .explore-bar > select { flex: 1 1 12rem; min-width: 0; width: auto; }
+.explore-bar > input[aria-label="Image tag"] { flex: 0 1 12rem; }
+.explore-bar > .actions, .explore-bar > button:last-child { margin-left: auto; }
+.explore-row { border-top: 1px solid var(--line); padding: 1rem 0; gap: 1rem; }
+.explore-row > :first-child { flex: 1 1 15rem; min-width: 0; }
+.explore-row:last-child { padding-bottom: 0; }
+.explore-row h3 { margin-bottom: .22rem; }
+.explore-options { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 14rem),1fr)); gap: .4rem; }
+.explore-options button { justify-content: start; text-align: left; overflow-wrap: anywhere; font-weight: 400; }
+.explore .catalog-package button { text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.explore .stack, .explore .explore-row code { min-width: 0; }
+@media (max-width: 650px) {
+  .explore-surface { padding: .9rem; }
+  .explore-tabs { gap: 1rem; }
+  .explore-bar > input[aria-label="Image tag"], .explore-bar > button, .explore-bar > select { flex: 1 1 100%; }
+  .explore-row { gap: .6rem; }
+}
+.explore-row > .status:first-child { flex: 0 0 auto; }

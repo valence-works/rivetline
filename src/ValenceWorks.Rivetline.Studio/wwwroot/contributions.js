@@ -99,7 +99,7 @@ export async function contributionsPage(ui, create, query) {
     inventory = next;
     renderMapping();
     refresh();
-  }, existing ? null : populate);
+  }, existing ? null : populate, query);
   const form = node('div', {}, panel('Declaration', label('Contribution name', name),
     node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)),
     label('Description', description), node('details', {}, node('summary', {}, 'Required contributions'),
@@ -207,7 +207,7 @@ export async function contributionsPage(ui, create, query) {
   refresh();
 }
 
-function sourceBrowser(ui, apply, populate) {
+function sourceBrowser(ui, apply, populate, params) {
   const { node, api, state, p, label, link, button } = ui;
   const sources = state.sources.filter(s => !s.archived && !s.builtIn);
   const box = node('details', {}, node('summary', {}, 'Discover from package sources'));
@@ -265,5 +265,12 @@ function sourceBrowser(ui, apply, populate) {
   box.append(label('Package source', source), query, node('label', { class: 'mapping-feature' }, prerelease, 'Include prereleases'),
     node('div', { class: 'actions' }, button('Find packages', () => run(() => search())),
       button(`Reset to ${app.name}`, () => run(async () => { await apply(null); results.replaceChildren(); }))), results, status);
+  if (params.get('source') && params.get('package') && params.get('version') && sources.some(s => s.id === params.get('source'))) {
+    source.value = params.get('source');
+    box.open = true;
+    query.value = params.get('package');
+    prerelease.checked = params.get('version').includes('-');
+    run(() => inspect({ id: query.value, version: params.get('version') }));
+  }
   return box;
 }

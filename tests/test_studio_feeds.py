@@ -60,10 +60,15 @@ def verify(origin, cli, proof):
         versions = api(origin, prefix + "/versions?" + urllib.parse.urlencode({"package": PACKAGE, "prerelease": "true"}))
         package, = [item for item in versions if item["version"] == VERSION]
         print(f"{source['name']}: found {package['id']} {package['version']}", flush=True)
+        inspection = api(origin, "/discovery/inspect", {"sourceId": source["id"], "package": package})
+        assert "fixture-read-token" not in json.dumps(inspection)
+        assert inspection["package"]["id"] == PACKAGE and inspection["package"]["version"] == VERSION
         recipe = api(origin, "/editions", {"name": source["name"], "platform": settings["defaultPlatform"],
                    "helloEnabled": True, "sourceId": source["id"], "packages": [package]})
         result = build(origin, recipe)
         target, = result["receipt"]["targets"]
+        baked, = [item for item in target["packages"] if item["id"] == PACKAGE]
+        assert baked["sha512"] == inspection["package"]["sha512"]
         results.append(target["packages"])
         if source["authenticated"]:
             bundle = proof / "private-feed-replay.zip"
