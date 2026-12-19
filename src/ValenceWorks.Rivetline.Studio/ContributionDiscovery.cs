@@ -10,6 +10,11 @@ internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package)
 internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
     LocalContribution[] Contributions, string? Diagnostic);
 
+internal sealed record DiscoveredPackage(PackageArchive Package, bool HasAssembly, string? Diagnostic,
+    LocalContribution[] Contributions, bool Included, bool Staged);
+internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? ReviewId, string? GraphSha256,
+    DiscoveredPackage[] Packages);
+
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
@@ -84,7 +89,7 @@ internal sealed partial class Workspace
     private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
         .Single(t => (string?)t!["id"] == App.Primary)!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
 
-    internal object Discovery(Guid? reviewId)
+    internal FeatureInventory Discovery(Guid? reviewId)
     {
         var inventory = PilotDocument("inventory");
         var target = Primary(PilotDocument("preset"));
@@ -108,9 +113,9 @@ internal sealed partial class Workspace
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
             }
-        return new { host = (string)host["id"]!, features = host["features"], reviewId, graphSha256,
-            packages = packages.Select(p => new { p.Package, p.HasAssembly, p.Diagnostic, p.Contributions,
-                included = baseline.Contains(p.Package), staged = staged.Contains(p.Package) }) };
+        return new((string)host["id"]!, host["features"]!.AsArray(), reviewId, graphSha256,
+            packages.Select(p => new DiscoveredPackage(p.Package, p.HasAssembly, p.Diagnostic, p.Contributions,
+                baseline.Contains(p.Package), staged.Contains(p.Package))).ToArray());
     }
 
     private static string GraphPin(DependencyReview review) => Fingerprint(JsonSerializer.SerializeToUtf8Bytes(

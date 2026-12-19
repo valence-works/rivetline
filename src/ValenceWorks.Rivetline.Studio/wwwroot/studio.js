@@ -1588,7 +1588,7 @@ async function route() {
     useApplication(settings.application);
     connection(true);
     if (section === 'explore') {
-      breadcrumbs(section, ({ packages: 'Packages', capabilities: 'Capabilities' })[id] ?? 'Images');
+      breadcrumbs(section, ({ packages: 'Packages', features: 'Features', capabilities: 'Capabilities' })[id] ?? 'Images');
       return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,
         connectFeed, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
     }
@@ -1630,7 +1630,10 @@ async function route() {
     }
     if (section === 'presets' && (id === 'derive' || id === 'new')) {
       breadcrumbs('presets', id === 'new' ? 'Create preset' : 'Derive preset');
-      return await recipePage('new', id === 'new' ? new URLSearchParams() : locationUrl.searchParams, token, id);
+      const query = locationUrl.searchParams;
+      const start = new URLSearchParams();
+      if (query.has('capability')) start.set('capability', query.get('capability'));
+      return await recipePage('new', id === 'new' ? start : query, token, id);
     }
     if (requested === 'inspect' && (id === app?.baseline || id === app?.reference)) {
       breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);

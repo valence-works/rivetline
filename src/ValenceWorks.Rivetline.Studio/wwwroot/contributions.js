@@ -25,7 +25,8 @@ export async function contributionsPage(ui, create, query) {
   view.replaceChildren(heading(create ? existing ? 'Map contribution' : 'Create contribution' : 'Contributions',
     create ? `Describe one reusable behavior and choose how ${app.name} provides it.` :
       'Combine these behaviors in capabilities. Each host supplies its own implementation.',
-    create ? [] : [link('Explore packages', '#/explore/packages', 'button'), primaryLink('Create contribution', home + '/new')]), page);
+    create ? [] : [link('Explore packages', '#/explore/packages', 'button'), link('Explore features', '#/explore/features', 'button'),
+      primaryLink('Create contribution', home + '/new')]), page);
   const snapshot = await api('/composition-inspection');
   const items = await contributionList(api, snapshot);
   if (!page.isConnected) return;

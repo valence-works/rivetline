@@ -43,7 +43,8 @@ export async function catalogPage(ui, section, title) {
     : 'Explore what you can add to an application.', !app ? [] : presets
       ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui)),
          primaryLink('Create preset', '#/presets/new')]
-      : [link('Shared catalogs', '#/catalogs', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
+      : [link('Shared catalogs', '#/catalogs', 'button'), link('Explore features', '#/explore/features', 'button'),
+         primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!app) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
       p('Mount a Keelchart application profile on the worker to enable the catalog.'),

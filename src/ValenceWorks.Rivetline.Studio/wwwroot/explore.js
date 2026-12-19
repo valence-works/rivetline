@@ -2,23 +2,25 @@ import { app, targetName } from './application.js';
 import { pilotEntries } from './catalog.js';
 import { capabilityKey, provides } from './capabilities.js';
 import { contributionList } from './contributions.js';
+import { features } from './features.js';
 import { register } from './registries.js';
 
 const root = '#/explore/';
-const tabs = { images: 'Images', packages: 'Packages', capabilities: 'Capabilities' };
+const tabs = { images: 'Images', packages: 'Packages', features: 'Features', capabilities: 'Capabilities' };
 
 export async function explorePage(ui, tab, params) {
   const { node, view, heading, link, p, button } = ui;
   if (!Object.hasOwn(tabs, tab)) tab = 'images';
   const page = node('div', { class: 'explore stack' });
-  view.replaceChildren(heading('Explore', 'Find a starting point for your recipe.'),
+  view.replaceChildren(heading('Explore', tab === 'features' ? 'Combine features from several packages into a reusable capability.'
+    : 'Find a starting point for your recipe.'),
     node('nav', { class: 'explore-tabs', 'aria-label': 'Explore' },
       Object.entries(tabs).map(([id, title]) => node('a', { href: root + id,
         'aria-current': tab === id ? 'page' : null }, title))), page);
   async function load() {
     page.replaceChildren(p('Loading ' + tabs[tab].toLowerCase() + '…', 'hint'));
     try {
-      await ({ images, packages, capabilities })[tab](ui, page, params);
+      await ({ images, packages, features, capabilities })[tab](ui, page, params);
     } catch (e) {
       page.replaceChildren(p(e.message, 'form-error'), button('Try again', load), link('Recipes', '#/recipes'));
     }
@@ -159,6 +161,11 @@ function packages(ui, page, params) {
         ...data.contributions.map(c => node('div', {}, node('h3', {}, c.title + ' · ' + c.version), p(c.description ?? '', 'hint'))),
         ...(data.contributions.length ? [] : [p('This version declares no ACS contributions.', 'hint')]));
       if (!app) return;
+      if (data.features.length) {
+        const selection = new URLSearchParams(query);
+        selection.set('sha512', data.package.sha512);
+        body.append(link('Explore features', root + 'features?' + selection, 'button primary'));
+      }
       body.append(link('Open in contribution editor', '#/contributions/new?bind=1&' + query, 'button'));
       const profiles = await profilesFor(ui);
       if (turn !== generation || !page.isConnected) return;

@@ -99,14 +99,14 @@ internal sealed partial class Workspace
     }
 
     internal async Task<CapabilityPreview> PreviewCapabilityAsync(LocalCapability input, CancellationToken token,
-        bool save = false, Stream? export = null)
+        bool save = false, Stream? export = null, LocalContribution[]? drafts = null)
     {
         var pin = PilotPin();
         if (input.PilotSha256 is not null && input.PilotSha256 != pin)
             throw new ArgumentException("This capability requires a different application profile revision.");
         var item = input with { Title = Label(input.Title, "capability"), PilotSha256 = pin };
         CheckCapability(item);
-        var definitions = ResolveContributions(item.Contributions);
+        var definitions = ResolveContributions(item.Contributions, drafts);
         if (item.Definitions is not null && !SameBackupRecord(item.Definitions, definitions))
             throw new ArgumentException("The selected contribution definitions changed. Review them again.");
         item = item with { Contributions = item.Contributions.Order(StringComparer.Ordinal).ToArray(), Definitions = definitions };
