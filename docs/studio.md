@@ -23,6 +23,23 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Hosting modes
+
+Studio uses CShells to discover compiled C# features and order their dependencies once at startup. Each process runs one mode with one ASP.NET Core service provider. Compose starts the local web app and worker separately so only the worker needs Docker access.
+
+| Process | Startup setting | Features |
+| --- | --- | --- |
+| Local web app | Default | `Studio.Local` serves the UI and forwards API calls to the worker |
+| Local worker | `RIVETLINE_STUDIO_WORKER=true` | `Studio.Worker` adds local builds and publishing to `Studio.Core` |
+| Catalog service | `RIVETLINE_CATALOG_HOST=true` | `Studio.Catalog` serves shared catalogs independently |
+| Hosted web app | `Cloud__Enabled=true` | `Studio.Cloud` requires `Studio.Core` and `Studio.Entitlements` |
+
+Enabling more than one mode in a process stops startup. The `run-cloud-build` command still runs a single prepared job outside the web host. The [Preview limits](studio-cloud.md#preview-limits) apply only to hosted Studio. The local Docker experience, SDK and CLI require no plan or billing service.
+
+The hosting features live in [Hosting](../src/ValenceWorks.Rivetline.Studio/Hosting). The [Entitlements feature](../src/ValenceWorks.Rivetline.Studio/Entitlements/EntitlementsFeature.cs) owns the policy. Workspace access, trusted sources, platform support and backup safety remain responsibilities of the host and workspace.
+
+Run `dotnet run --project tests/StudioChecks` to check the feature combinations and quota boundaries. For the cloud startup and concurrency checks, set `RIVETLINE_CHECK_DATABASE` to an Npgsql connection string for a disposable PostgreSQL database named `rivetline_checks` on `127.0.0.1`. The checks create the Studio schema and sample records. Studio CI runs both sets of checks.
+
 ## Create and edit recipes
 
 1. Open **Recipes → Create recipe**. Pick a starting point and choose **Continue**. The choices reflect the mounted application profile, registered host pairs, saved presets and available Hello sample. For a single image with your own inputs, choose **Choose your own base image and packages**.
