@@ -811,7 +811,7 @@ function startupPackages(recipe) {
   };
 }
 
-async function recipePage(id, query, token, deriving = false) {
+async function recipePage(id, query, token, presetAction = null) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
   if (recipe?.archived) {
@@ -828,7 +828,7 @@ async function recipePage(id, query, token, deriving = false) {
         hello, presets, pairs, profile: cloudWorkspace ? null : app, resume, query
       });
   }
-  if (!recipe && !deriving && !query.size) return chooseStart();
+  if (!recipe && !presetAction && !query.size) return chooseStart();
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
@@ -859,7 +859,7 @@ async function recipePage(id, query, token, deriving = false) {
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
     return compositionEditor({ chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
-      { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping, pair });
+      { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
   const picked = !recipe && query.get('package') && query.get('version') && query.get('source');
   if (picked && !state.sources.some(item => item.id === picked && !item.archived))
@@ -1539,7 +1539,13 @@ function backupsPage() {
       if (imported.keptSourceRules) messages.push(p('This workspace kept its existing trusted dependency source rules.', 'hint'));
       if (imported.credentialsRequired) messages.push(p('Update credentials for the imported private package sources.', 'hint'));
       messages.push(node('div', { class: 'actions' },
-        link('Open recipes', directions('recipes')), link('Open package sources', directions('sources'))));
+        imported.presets ? link('Open presets', directions('presets')) : null,
+        imported.capabilities ? link('Open capabilities', directions('capabilities')) : null,
+        imported.contributions ? link('Open contributions', directions('contributions')) : null,
+        imported.hostMappings ? link('Open host mappings', directions('mappings')) : null,
+        imported.recipes || !counts.length ? link('Open recipes', directions('recipes')) : null,
+        imported.sources || !counts.length ? link('Open package sources', directions('sources')) : null,
+        imported.bases ? link('Open base images', directions('bases')) : null));
       result.replaceChildren(...messages);
       result.hidden = false;
     } catch (failure) {
@@ -1622,9 +1628,9 @@ async function route() {
       if (!local) return view.replaceChildren(heading('Preset unavailable', 'Import this version in Application presets.'));
       return inspectComposition({ node, p, button, definitions, view, api }, 'local', { params: locationUrl.searchParams, local });
     }
-    if (section === 'presets' && id === 'derive') {
-      breadcrumbs('presets', 'Derive preset');
-      return await recipePage('new', locationUrl.searchParams, token, true);
+    if (section === 'presets' && (id === 'derive' || id === 'new')) {
+      breadcrumbs('presets', id === 'new' ? 'Create preset' : 'Derive preset');
+      return await recipePage('new', id === 'new' ? new URLSearchParams() : locationUrl.searchParams, token, id);
     }
     if (requested === 'inspect' && (id === app?.baseline || id === app?.reference)) {
       breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);

@@ -5,7 +5,7 @@ const encoded = key => encodeURIComponent(key);
 const presetName = entry => entry ? entry.definition.name + ' · ' + entry.definition.version : app.name;
 export const deriveLink = key => '#/presets/derive?preset=' + encoded(key ?? app.preset);
 
-export function savePreset(ui, draft, base, deriving) {
+export function savePreset(ui, draft, base, presetAction) {
   const { node, label, api, task, notice, navigate, p } = ui;
   const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Order service' });
   const id = node('input', { required: true, maxlength: 64, placeholder: 'order-service' });
@@ -20,7 +20,7 @@ export function savePreset(ui, draft, base, deriving) {
   const advanced = (draft.hostMapping?.id !== base?.composition.hostMapping?.id ||
     draft.hostMapping?.version !== base?.composition.hostMapping?.version) || draft.package != null || draft.settingOverride != null || Object.keys(draft.features).length ||
     base?.composition.package != null || base?.composition.settingOverride != null || Object.keys(base?.composition.features ?? {}).length;
-  task(deriving ? 'Save derived preset' : 'Save as preset', [
+  task(presetAction === 'new' ? 'Name your preset' : presetAction ? 'Save derived preset' : 'Save as preset', [
     p('Based on ' + presetName(base) + (draft.includeReference ? ` · Includes built-in ${app.capability}` : '')),
     draft.hostMapping ? p('Host mapping · ' + draft.hostMapping.id + '@' + draft.hostMapping.version, 'hint') : null,
     draft.capabilities?.length ? p('Local capabilities · ' + draft.capabilities.map(c => c.title + ' ' + c.version).join(', '), 'hint') : null,
@@ -33,7 +33,7 @@ export function savePreset(ui, draft, base, deriving) {
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';
-    if (deriving) await navigate('#/presets', message);
+    if (presetAction) await navigate('#/presets', message);
     else notice(message + ' Your recipe is unchanged.');
   });
 }
