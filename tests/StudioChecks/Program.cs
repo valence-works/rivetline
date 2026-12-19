@@ -1,0 +1,374 @@
+using System.IO.Compression;
+using System.Net;
+using System.Text.Json;
+using Azure.Core.Pipeline;
+using Azure.Storage.Blobs;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using ValenceWorks.Rivetline.Studio;
+using ValenceWorks.Rivetline.Studio.Cloud;
+using ValenceWorks.Rivetline.Studio.Entitlements;
+using ValenceWorks.Rivetline.Studio.Hosting;
+
+var root = Directory.CreateTempSubdirectory("rivetline-studio-checks-");
+var database = Environment.GetEnvironmentVariable("RIVETLINE_CHECK_DATABASE");
+try
+{
+    await using (var local = StudioHosting.Build(Builder()))
+    {
+        Check(local.Services.GetService<IStudioEntitlements>() is null, "Local applied a plan");
+        CheckWorkerFeatures(local, false, false, false);
+        Check(HasRoute(local, "/api/{**path}") && !HasRoute(local, "/cloud"), "Local proxy routes");
+    }
+
+    await using (var worker = StudioHosting.Build(Builder(worker: true)))
+    {
+        Check(worker.Services.GetService<IStudioEntitlements>() is null, "Worker applied a plan");
+        CheckWorkerFeatures(worker, false, true, true);
+        Check(HasRoute(worker, "/api/settings") && HasRoute(worker, "/api/capabilities/preview")
+            && !HasRoute(worker, "/cloud"), "Worker routes");
+    }
+
+    await CheckTemplatesAsync();
+    Console.WriteLine("Passed recipe template defaults, policy, persistence, backup and stale edits.");
+
+    foreach (var git in new[] { false, true })
+    foreach (var registry in new[] { false, true })
+    foreach (var validation in new[] { false, true })
+    {
+        var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_GIT_SYNC"] = git.ToString();
+        builder.Configuration["RIVETLINE_REGISTRY_PUBLISHING"] = registry.ToString();
+        builder.Configuration["RIVETLINE_RUNTIME_VALIDATION"] = validation.ToString();
+        await using var app = StudioHosting.Build(builder);
+        CheckWorkerFeatures(app, git, registry, validation);
+        var workspace = app.Services.GetRequiredService<Workspace>();
+        var settings = JsonSerializer.SerializeToElement(workspace.Settings);
+        Check(settings.GetProperty("gitRecipes").GetBoolean() == git &&
+              settings.GetProperty("registryPublishing").GetBoolean() == registry &&
+              settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
+        Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
+        _ = app.Services.GetRequiredService<BuildQueue>();
+        if (!git && !registry && !validation)
+            await CheckDisabledRestartAsync(app, workspace);
+    }
+    Console.WriteLine("Passed all eight worker feature combinations and recovery with features disabled.");
+
+    Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(worker: true, cloud: true)));
+    Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(catalog: true, cloud: true)));
+    Reject<InvalidOperationException>(() => StudioHosting.Build(Builder(catalog: true, worker: true)));
+
+    // Compose the actual Azure registrations without starting dispatchers or accessing external services.
+    await using (var production = StudioHosting.Build(Builder(cloud: true, production: true)))
+    {
+        CheckWorkerFeatures(production, false, false, false);
+        Check(production.Services.GetRequiredService<IStudioEntitlements>() is PreviewEntitlements, "Production policy");
+        _ = production.Services.GetRequiredService<CloudBuildJobs>();
+        _ = production.Services.GetRequiredService<CloudWorkspaceFiles>();
+        Check(HasRoute(production, "/api/w/{workspaceId:guid}/builds/{id:guid}/downloads/{kind}")
+            && !HasRoute(production, "/api/builds"), "Production build routes");
+    }
+
+    var incomplete = Builder(cloud: true, production: true);
+    var cloudOnly = new CloudFeature(incomplete);
+    cloudOnly.ConfigureServices(incomplete.Services);
+    await using (var missingPolicy = incomplete.Build())
+        Reject<InvalidOperationException>(() => cloudOnly.Configure(missingPolicy));
+
+    await using var hosted = StudioHosting.Build(Builder(cloud: true));
+    Check(HasRoute(hosted, "/cloud") && HasRoute(hosted, "/api/w/{workspaceId:guid}/settings")
+        && !HasRoute(hosted, "/api/settings") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/capabilities/preview"),
+        "Cloud must expose only workspace-scoped shared operations");
+    var access = hosted.Services.GetRequiredService<CloudWorkspaceAccess>();
+    var workspaceId = Guid.NewGuid();
+    Check(!access.Open(workspaceId, null).CanManageTemplates && access.Open(workspaceId, null, owner: true).CanManageTemplates,
+        "Only cloud workspace owners can manage templates");
+    Check(HasRoute(hosted, "/api/w/{workspaceId:guid}/recipe-templates/manage") && !HasRoute(hosted, "/api/recipe-templates/manage"),
+        "Cloud templates must be scoped to a workspace");
+    var policy = hosted.Services.GetRequiredService<IStudioEntitlements>();
+    Check(policy is PreviewEntitlements && policy.BuildWindow == TimeSpan.FromHours(24), "Cloud Preview policy");
+    policy.RequireWorkspaceCapacity(4);
+    Reject<ArgumentException>(() => policy.RequireWorkspaceCapacity(5));
+    policy.RequireBuildCapacity(0, 2);
+    Reject<ArgumentException>(() => policy.RequireBuildCapacity(1, 1));
+    Reject<ArgumentException>(() => policy.RequireBuildCapacity(0, 3));
+    const long limit = 2L * 1024 * 1024 * 1024;
+    policy.RequireCatalogCapacity(limit);
+    Reject<IOException>(() => policy.RequireCatalogCapacity(limit + 1));
+    Console.WriteLine("Passed Studio host composition, route isolation and Preview boundaries.");
+
+    if (string.IsNullOrEmpty(database))
+    {
+        Console.WriteLine("Skipped PostgreSQL checks. Set RIVETLINE_CHECK_DATABASE to a disposable local rivetline_checks database.");
+        return;
+    }
+    var target = new NpgsqlConnectionStringBuilder(database);
+    Check(target.Host == "127.0.0.1" && target.Database == "rivetline_checks", "Expected local rivetline_checks database");
+    await hosted.StartAsync();
+    try
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(hosted.Urls.Single()) };
+        Check((await http.GetAsync("/cloud")).StatusCode == HttpStatusCode.OK, "Cloud landing page");
+        Check((await http.GetAsync("/cloud/workspaces")).StatusCode == HttpStatusCode.Unauthorized, "Workspace list access");
+        Check((await http.GetAsync($"/api/w/{Guid.NewGuid()}/settings")).StatusCode == HttpStatusCode.Unauthorized, "Workspace access");
+        await CheckCapacityAsync(hosted.Services, policy);
+        Console.WriteLine("Passed cloud startup, anonymous access checks and PostgreSQL quota races.");
+    }
+    finally
+    {
+        await hosted.StopAsync();
+    }
+}
+finally
+{
+    root.Delete(recursive: true);
+}
+
+WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool catalog = false, bool production = false)
+{
+    var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        EnvironmentName = production ? Environments.Production : Environments.Development,
+        ApplicationName = typeof(StudioHosting).Assembly.GetName().Name,
+        ContentRootPath = root.FullName
+    });
+    builder.Logging.ClearProviders();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    var config = builder.Configuration;
+    config["Cloud:Enabled"] = cloud.ToString();
+    config["RIVETLINE_STUDIO_WORKER"] = worker.ToString();
+    config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
+    // Confirm worker-only settings cannot activate features on another host.
+    config["RIVETLINE_GIT_SYNC"] = worker ? null : "true";
+    config["RIVETLINE_REGISTRY_PUBLISHING"] = worker ? null : "true";
+    config["RIVETLINE_RUNTIME_VALIDATION"] = worker ? null : "true";
+    config["RIVETLINE_CATALOG_HOST"] = catalog.ToString();
+    config["RIVETLINE_FEED_SECRETS"] = root.FullName;
+    config["RIVETLINE_SAMPLE"] = root.FullName;
+    config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
+    config["RIVETLINE_RECIPE_TEMPLATES"] = null;
+    config["RIVETLINE_WORKSPACE"] = root.FullName;
+    config["Cloud:Issuer"] = "https://login.example.test";
+    config["Cloud:PublicOrigin"] = "https://studio.example.test";
+    config["Cloud:ClientId"] = "test";
+    config["Cloud:ClientSecret"] = "test";
+    config["Cloud:KeyRing"] = root.FullName;
+    config["Cloud:WorkspaceRoot"] = root.FullName;
+    config["Cloud:Database"] = production ? "Host=database.example.test;Database=test" : database;
+    config["Cloud:StorageEndpoint"] = "https://storage.example.test";
+    config["Cloud:KeyVault"] = "https://vault.example.test";
+    config["Cloud:KeyVaultKey"] = "https://vault.example.test/keys/session";
+    config["Cloud:ServiceBus"] = "bus.example.test";
+    config["Cloud:BatchEndpoint"] = "https://batch.example.test";
+    config["Cloud:BatchVmSize"] = "test";
+    return builder;
+}
+
+async Task CheckTemplatesAsync()
+{
+    var builder = Builder(worker: true);
+    var folder = Path.Combine(root.FullName, "templates");
+    builder.Configuration["RIVETLINE_WORKSPACE"] = folder;
+    await using var worker = StudioHosting.Build(builder);
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    Check(HasRoute(worker, "/api/recipe-templates") && HasRoute(worker, "/api/recipe-templates/manage"), "Template routes");
+    var initial = workspace.TemplateEditor();
+    Check(initial.Rows is [{ Choice.Key: "sample:hello" }] && initial.AllowManualComposition, "Generic defaults");
+    var image = workspace.RegisterBase(new BaseImageInput("Accounting", "example.test/team/app@sha256:" + new string('a', 64), ["linux/amd64"]));
+    var key = "base:" + image.Id;
+    var editor = workspace.TemplateEditor();
+    TemplateUpdate Changes(params TemplateChoice[] items) => new(editor.Revision, new(items, false));
+    var sample = initial.Rows.Single().Choice;
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample with { Hidden = true })));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample, new TemplateChoice("preset:unknown"))));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample, sample)));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample with { Recommended = true }, new(key, Recommended: true))));
+    var save = Changes(new TemplateChoice(key, "Team service", Recommended: true), sample with { Hidden = true });
+    var saved = workspace.SaveTemplates(save);
+    Reject<ArgumentException>(() => workspace.SaveTemplates(save));
+    var visible = JsonSerializer.SerializeToElement(workspace.RecipeTemplates(), JsonSerializerOptions.Web);
+    Check(visible.GetProperty("items").GetArrayLength() == 1 && visible.GetProperty("items")[0].GetProperty("recommended").GetBoolean()
+        && !visible.GetProperty("manual").GetBoolean(), "Wizard visibility and recommendation");
+    workspace.ArchiveBase(image.Id, true);
+    Check(!workspace.TemplateEditor().Rows.First().Source.Available, "Archived inputs unavailable");
+    workspace.ArchiveBase(image.Id, false);
+    await using var backup = workspace.ExportWorkspace(default);
+    var destination = Builder(worker: true);
+    destination.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, "restored-templates");
+    await using var restored = StudioHosting.Build(destination);
+    var second = restored.Services.GetRequiredService<Workspace>();
+    await second.ImportWorkspaceAsync(backup, default);
+    Check(second.TemplateEditor().Rows.Select(r => r.Choice).SequenceEqual(saved.Rows.Select(r => r.Choice)), "Backup preserves template choices");
+
+    var configured = Builder(worker: true);
+    configured.Configuration["RIVETLINE_WORKSPACE"] = folder;
+    var section = configured.Configuration.GetSection("RecipeTemplates");
+    section["IncludeSamples"] = "false";
+    section["AllowManualComposition"] = "false";
+    section["AllowWorkspaceTemplates"] = "false";
+    section["Items:0:BaseImage"] = Workspace.BaseImage;
+    section["Items:0:Name"] = "Company default";
+    await using var restricted = StudioHosting.Build(configured);
+    var limited = restricted.Services.GetRequiredService<Workspace>();
+    var locked = limited.TemplateEditor();
+    Check(locked.Rows is [{ Choice.Name: "Company default" }] && !locked.CanAdd && !locked.CanEnableManual, "Host policy wins on restart");
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice], true))));
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice, sample], false))));
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice, new(key)], false))));
+    limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice], false)));
+    Check(workspace.TemplateEditor().Rows is [{ Choice.Key: "sample:hello" }], "Removed host defaults stay removed");
+}
+
+static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, bool validation)
+{
+    var services = app.Services;
+    var hosted = services.GetServices<IHostedService>().ToArray();
+    Check(HasRoute(app, "/api/git-repositories") == git &&
+          HasRoute(app, "/api/git-repositories/{id:guid}/recipe") == git &&
+          (services.GetService<GitRecipes>() is not null) == git, "Git Sync composition");
+    Check(HasRoute(app, "/api/registries") == registry &&
+          HasRoute(app, "/api/registries/{id:guid}/browse") == registry &&
+          HasRoute(app, "/api/editions/{id:guid}/build-and-push") == registry &&
+          HasRoute(app, "/api/builds/{id:guid}/push") == registry &&
+          (services.GetService<RegistrySecrets>() is not null) == registry &&
+          (services.GetService<ImagePublisher>() is not null) == registry &&
+          hosted.OfType<ImagePublisher>().Count() == (registry ? 1 : 0), "Registry Publishing composition");
+    Check(HasRoute(app, "/api/builds/{id:guid}/validate-runtime") == validation &&
+          (services.GetService<RuntimeValidator>() is not null) == validation &&
+          hosted.OfType<RuntimeValidator>().Count() == (validation ? 1 : 0), "Runtime Validation composition");
+}
+
+static async Task CheckDisabledRestartAsync(WebApplication app, Workspace workspace)
+{
+    var edition = new Edition(Guid.NewGuid(), "Example", "linux/amd64", true);
+    var destination = new RegistryEntry(Guid.NewGuid(), "Test", "registry.example.test", "", false);
+    var push = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Verified,
+        Push: new ImagePush(destination, "test", [], PushStatus.Running));
+    var check = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Verified,
+        RuntimeValidation: new RuntimeValidation(Guid.NewGuid(), "example", ValidationStatus.Queued, DateTimeOffset.UtcNow));
+    workspace.Save(push);
+    workspace.Save(check);
+    await app.StartAsync();
+    try
+    {
+        Check(workspace.Build(push.Id).Push?.Status == PushStatus.Interrupted &&
+              workspace.Build(check.Id).RuntimeValidation?.Status == ValidationStatus.Interrupted,
+            "Disabling features must not leave jobs active");
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        foreach (var path in new[] { "/api/registries", "/api/git-repositories" })
+            Check((await http.GetAsync(path)).StatusCode == HttpStatusCode.NotFound, path);
+        foreach (var path in new[] { $"/api/builds/{push.Id}/push", $"/api/builds/{check.Id}/validate-runtime",
+                                     $"/api/editions/{edition.Id}/build-and-push" })
+            Check((await http.PostAsync(path, null)).StatusCode == HttpStatusCode.NotFound, path);
+    }
+    finally
+    {
+        await app.StopAsync();
+    }
+}
+
+static bool HasRoute(WebApplication app, string path) =>
+    ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints)
+        .OfType<RouteEndpoint>().Any(e => e.RoutePattern.RawText == path);
+
+static void Check(bool success, string message)
+{
+    if (!success) throw new InvalidOperationException(message);
+}
+
+static void Reject<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new InvalidOperationException($"Expected {typeof(T).Name}.");
+}
+
+static async Task CheckCapacityAsync(IServiceProvider services, IStudioEntitlements policy)
+{
+    var accounts = services.GetRequiredService<CloudAccounts>();
+    var account = await accounts.AccountAsync(new CloudIdentity("https://login.example.test", Guid.NewGuid().ToString()), default);
+    for (var i = 0; i < 4; i++)
+        await accounts.CreateAsync(account, new CloudWorkspaceInput($"Workspace {i}"), default);
+    Task Create() => accounts.CreateAsync(account, new CloudWorkspaceInput("Last slot"), default);
+    var created = await Task.WhenAll(TryAsync(Create), TryAsync(Create));
+    var workspaces = await accounts.ListAsync(account, default);
+    Check(created.Count(x => x) == 1 && workspaces.Count == 5, "Last workspace slot must be atomic");
+
+    var data = services.GetRequiredService<NpgsqlDataSource>();
+    var gate = services.GetRequiredService<CloudWorkspaceLock>();
+    var id = workspaces[0].Id;
+    var configuration = services.GetRequiredService<IConfiguration>();
+    var sample = configuration["RIVETLINE_SAMPLE"]!;
+    File.WriteAllText(Path.Combine(sample, "Dockerfile"), "FROM scratch");
+    var package = new PackageSelection(Workspace.PackageId, Workspace.PackageVersion);
+    using (var archive = ZipFile.Open(Path.Combine(sample, package.FileName), ZipArchiveMode.Create))
+    {
+        using var writer = new StreamWriter(archive.CreateEntry($"{package.Id}.nuspec").Open());
+        writer.Write($"<package><metadata><id>{package.Id}</id><version>{package.Version}</version></metadata></package>");
+    }
+
+    var access = services.GetRequiredService<CloudWorkspaceAccess>();
+    var catalogs = workspaces.Take(2).ToDictionary(w => w.Id, w => access.Open(w.Id, null));
+    var editions = catalogs.ToDictionary(kv => kv.Key, kv => kv.Value.Create(new EditionInput("Test", "linux/amd64", true)));
+    using var uploads = new InputUploads();
+    var blobs = new BlobServiceClient(new Uri("https://storage.example.test"),
+        new BlobClientOptions { Transport = new HttpClientTransport(uploads) });
+    var jobs = new CloudBuildJobs(data, blobs, configuration, policy);
+    Task Queue(Guid workspace) => gate.RunAsync(workspace,
+        () => jobs.StageAsync(workspace, catalogs[workspace], editions[workspace].Id, default), default);
+
+    async Task Update(string sql)
+    {
+        await using var command = data.CreateCommand(sql);
+        command.Parameters.AddWithValue(id);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    var queued = await Task.WhenAll(TryAsync(() => Queue(id)), TryAsync(() => Queue(id)));
+    Check(queued.Count(x => x) == 1, "Only one queued build per workspace");
+    await Update("UPDATE rivetline.builds SET state = 'Running' WHERE workspace_id = $1");
+    Check(!await TryAsync(() => Queue(id)), "Running build must occupy the slot");
+    const string finish = """UPDATE rivetline.builds SET state = 'Failed', document = '{"archived":true}' WHERE workspace_id = $1""";
+    for (var i = 0; i < 2; i++)
+    {
+        await Update(finish);
+        await Queue(id);
+    }
+    await Update(finish);
+    Check(!await TryAsync(() => Queue(id)), "Archived failures must still count in the rolling window");
+    await Queue(workspaces[1].Id);
+    await Update("UPDATE rivetline.builds SET created_at = now() - interval '25 hours' WHERE workspace_id = $1");
+    await Queue(id);
+
+    Check(uploads.Count == 5, "Rejected builds must never upload a build input");
+
+    static async Task<bool> TryAsync(Func<Task> action)
+    {
+        try { await action(); return true; }
+        catch (ArgumentException error) when (error.Message.Contains("Preview", StringComparison.Ordinal)) { return false; }
+    }
+}
+
+// Keep staging and the durable queue real. Only the Blob Storage transport is replaced.
+sealed class InputUploads : HttpMessageHandler
+{
+    private int count;
+    internal int Count => count;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        if (request.Method != HttpMethod.Put || !request.RequestUri!.AbsolutePath.EndsWith("/input.zip", StringComparison.Ordinal))
+            throw new InvalidOperationException("Unexpected storage operation");
+        using var archive = new ZipArchive(await request.Content!.ReadAsStreamAsync(token));
+        if (archive.GetEntry("recipe.json") is null)
+            throw new InvalidOperationException("Missing recipe in build input");
+        Interlocked.Increment(ref count);
+        return new HttpResponseMessage(HttpStatusCode.Created);
+    }
+}

@@ -8,7 +8,7 @@ internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, Pac
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
     DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null,
     LocalPreset[]? Presets = null, LocalCapability[]? Capabilities = null, LocalHostMapping[]? HostMappings = null, LocalContribution[]? Contributions = null,
-    RegisterHostPair[]? HostPairs = null);
+    RegisterHostPair[]? HostPairs = null, TemplatePreferences? RecipeTemplates = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
@@ -61,7 +61,8 @@ internal sealed partial class Workspace
                 }
 
                 var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
-                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray());
+                    archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray(),
+                    CanManageTemplates ? Preferences() : null);
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");

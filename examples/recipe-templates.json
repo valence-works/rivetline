@@ -1,0 +1,7 @@
+{
+  "recipeTemplates": {
+    "includeSamples": true,
+    "allowManualComposition": true,
+    "allowWorkspaceTemplates": true
+  }
+}

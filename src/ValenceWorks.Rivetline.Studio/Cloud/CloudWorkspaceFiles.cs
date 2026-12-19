@@ -2,10 +2,11 @@ using System.IO.Compression;
 using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
-internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration)
+internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements)
 {
     internal async Task RunAsync(Guid workspaceId, HttpContext context, Func<Task> endpoint)
     {
@@ -29,8 +30,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                         return;
                     var updated = Path.Combine(directory, "updated.zip");
                     ZipFile.CreateFromDirectory(catalog, updated, CompressionLevel.NoCompression, includeBaseDirectory: false);
-                    if (new FileInfo(updated).Length > Workspace.MaxBackupBytes)
-                        throw new IOException("The workspace has reached its storage limit.");
+                    entitlements.RequireCatalogCapacity(new FileInfo(updated).Length);
                     await using var stream = File.OpenRead(updated);
                     var conditions = expected is { } etag
                         ? new BlobRequestConditions { IfMatch = etag }

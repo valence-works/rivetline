@@ -1,6 +1,7 @@
-using Npgsql;
 using System.Security.Cryptography;
 using System.Text;
+using Npgsql;
+using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
@@ -8,10 +9,9 @@ internal sealed record CloudIdentity(string Issuer, string Subject);
 internal sealed record CloudWorkspace(Guid Id, string Name, string Role);
 internal sealed record CloudWorkspaceInput(string Name);
 
-internal sealed class CloudAccounts(NpgsqlDataSource data) : IHostedService
+internal sealed class CloudAccounts(NpgsqlDataSource data, IStudioEntitlements entitlements) : IHostedService
 {
     internal const string Owner = "Owner";
-    private const int WorkspaceLimit = 5;
 
     public async Task StartAsync(CancellationToken token)
     {
@@ -118,8 +118,7 @@ internal sealed class CloudAccounts(NpgsqlDataSource data) : IHostedService
         await command.ExecuteScalarAsync(token);
 
         command.CommandText = "SELECT count(*) FROM rivetline.memberships WHERE account_id = $1 AND role = 'Owner'";
-        if ((long)(await command.ExecuteScalarAsync(token))! >= WorkspaceLimit)
-            throw new ArgumentException($"You can create up to {WorkspaceLimit} workspaces during Preview.");
+        entitlements.RequireWorkspaceCapacity((long)(await command.ExecuteScalarAsync(token))!);
 
         var id = Guid.NewGuid();
         command.CommandText = """

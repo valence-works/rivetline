@@ -24,7 +24,7 @@ async function verify(page, id, expected) {
     assert(!/object HTML/.test(await page.locator('#view').innerText()));
     await page.getByRole('button', { name: 'Review build' }).click();
     await page.getByText(count + ' packages', { exact: true }).first().waitFor();
-    await page.getByRole('button', { name: 'Edit recipe' }).click();
+    await page.getByRole('button', { name: 'Back' }).click();
     await page.locator('aside a[href="#/builds/' + id + '"]').click();
   } else {
     await page.goto(origin + '/#/builds/' + id);

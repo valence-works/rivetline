@@ -1,3 +1,4 @@
+import { journey, historyPanel, recipeActions } from './journey.js';
 import { app, targetName, primary } from './application.js';
 import { buildControl, choosePush } from './registries.js';
 import { inspectComposition } from './inspection.js';
@@ -6,8 +7,8 @@ import { capabilityKey, provides } from './capabilities.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
 export function compositionEditor(ui, recipe, current, { addReference, local, deriving, capabilities, add, mappings, mapping, pair }) {
-  const { node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
-    duplicate, archiveTask, startBuild, formatTime, status, notice } = ui;
+  const { node, label, link, p, button, panel, definitions, heading, view, api, navigate, directions,
+    startBuild, status, notice } = ui;
   const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: app.preset, includeReference: false });
   if (pair) draft.hostPair = pair.id;
   if (mapping) draft.hostMapping = mapping;
@@ -27,6 +28,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
   delete draft.approval;
   let revision = 0, review = null, busy = false;
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Order processing' });
+  const nameField = label('Recipe name', name);
+  nameField.classList.add('recipe-name');
   const referenceChoice = node('input', { type: 'checkbox', checked: draft.includeReference });
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = node('p', { class: 'form-error', role: 'alert' });
@@ -44,8 +47,9 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
     advanced.append(label('Host mapping', select, `Applies to built-in and local ${app.capability} contributions.`));
   }
   advanced.append(controls);
-  if (!recipe && !deriving) advanced.append(link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1'));
-  const save = button('Save draft', () => persist(false));
+  const save = button(recipe ? 'Save changes' : 'Save recipe', () => persist(false, null, returnButton), 'primary');
+  let returnButton;
+  const draftSave = button('Save draft', () => persist(false, null, returnButton));
   const author = button(deriving ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, deriving),
     deriving ? 'primary' : '');
   author.disabled = true;
@@ -82,28 +86,41 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       p(local ? local.definition.description || `Local preset based on ${app.name}.` :
         pair ? 'Review and build both pinned hosts together.' : app.description, 'hint')),
     status('Selected'), inspect(app.baseline));
-  const choices = panel(deriving ? 'Base preset' : 'Application preset', preset,
-    !recipe && !deriving ? link('Browse application presets', '#/presets') : null,
-    !recipe && !deriving ? link('Browse host pairs', '#/pairs') : null,
-    !recipe && !deriving && !local && !state.settings.sampleSource.archived && state.bases.some(b => b.builtIn && !b.archived)
-      ? link('Use the Hello sample instead', '#/recipes/new?preset=hello') : null);
-  const recent = state.builds.filter(b => b.edition.id === recipe?.id && !b.archived).slice(0, 5);
-  const content = node('div', { class: 'detail-grid pilot' }, node('div', {}, choices,
-    panel('Capabilities', capability, ...localChoices),
-    advanced, deriving ? null : panel('Recipe', label('Recipe name', name))),
-    node('aside', {}, panel(deriving ? 'Derived preset' : 'Your application', summary, error,
-      node('div', { class: 'actions action-foot' }, deriving ? [author, link('Cancel', '#/presets', 'button')] : [next, save])),
-      recent.length ? panel('Build history', ...recent.map(b => node('div', { class: 'pills action-foot' },
-        link(formatTime(b.createdAt), directions('builds', b.id)), status(b.status),
-        b.runtimeValidation ? node('small', { class: 'hint' }, 'Runtime · ' + b.runtimeValidation.status) : null))) : null));
+  const options = panel('Optional capabilities', capability, ...localChoices);
+  let editing = false;
+
+  function overview() {
+    editing = false;
+    error.textContent = '';
+    next.textContent = 'Review build';
+    const enabled = [draft.includeReference ? app.title : null, ...(draft.capabilities ?? []).map(item => item.title)].filter(Boolean);
+    journey(ui, 0, recipe.name, baseName,
+      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit), author, next),
+      panel('Capabilities', p(enabled.join(', ') || 'Preset defaults', 'hint')),
+      node('aside', {}, panel('Images', summary, error), historyPanel(ui, recipe)),
+      recipeActions(ui, recipe));
+  }
+
   function edit() {
     if (deriving) {
-      view.replaceChildren(heading('Derive preset', 'Change the inherited selections and save a new version. The base stays unchanged.'), content);
+      view.replaceChildren(heading('Derive preset', 'Change the inherited selections and save a new version. The base stays unchanged.'),
+        node('div', { class: 'detail-grid pilot' }, node('div', {}, panel('Base preset', preset), options, advanced),
+          node('aside', {}, panel('Derived preset', summary, error,
+            node('div', { class: 'actions action-foot' }, author, link('Cancel', '#/presets', 'button'))))));
       return;
     }
-    view.replaceChildren(heading(recipe?.name ?? 'Create a recipe', 'Start with a preset, then choose what your application can do.',
-      recipe ? [author, button('Create variant', () => duplicate(recipe)),
-        button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))] : [author]), content);
+    editing = true;
+    returnButton = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
+      : button('Back', () => ui.chooseStart(edit), 'text-action');
+    next.textContent = 'Review recipe';
+    journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : 'Customize ' + baseName,
+      recipe ? 'Changes apply to this recipe only. Review the saved plan before building.'
+        : 'Give your recipe a name and choose the capabilities to include.',
+      nameField, options, advanced,
+      node('details', { class: 'plan-summary' }, node('summary', {}, 'Preview images and packages'), preset, summary, author),
+      p('Packages are baked into the images. No runtime feed is required.', 'hint'),
+      error, node('div', { class: 'journey-actions' },
+        returnButton, recipe ? save : [draftSave, next]));
   }
 
   function override(value, options, update) {
@@ -172,6 +189,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
     review = null;
     error.textContent = '';
     author.disabled = next.disabled = true;
+    draftSave.hidden = true;
+    if (editing) next.textContent = 'Checking recipe…';
     for (const badge of controls.querySelectorAll('[data-feature]')) badge.textContent = '';
     summary.replaceChildren(p('Checking the composition…', 'hint'));
     try {
@@ -187,13 +206,17 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       }
       summary.replaceChildren(installation(data), local && local.composition.includeReference !== draft.includeReference
         ? p(draft.includeReference ? `Adds ${app.capability} to the base preset.` : `Removes inherited ${app.capability}.`, 'hint') : '',
-        previous && previous !== data.digest ? p('This plan needs a new review.', 'hint') : '');
+        previous && previous !== data.digest ? p('This plan needs a new review.', 'hint')
+          : previous ? status('Approved') : recipe ? status('Draft') : null);
       author.disabled = next.disabled = busy;
+      if (editing) next.textContent = 'Review recipe';
     } catch (failure) {
       if (turn !== revision || !current()) return;
       summary.replaceChildren(p(deriving ? 'Resolve the conflict before saving this preset.' :
         'Resolve the conflict before building. You can still save this draft.', 'hint'));
       error.textContent = failure.message;
+      draftSave.hidden = false;
+      if (editing) next.textContent = 'Review recipe';
       if (!initialized) {
         advancedFields(null);
         advanced.open = true;
@@ -205,7 +228,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
     const { plan } = data;
     const target = primary(plan);
     const names = items => items.length ? items.join(', ') : 'None';
-    const technical = node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
+    const technical = node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Technical details'),
       definitions([[`Enabled on ${targetName(app.primary)}`, names(data.addedFeatures)], ['Required by dependencies', names(data.addedDependencies)],
         [`Removed from ${targetName(app.primary)}`, names(data.removedFeatures)],
         ['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
@@ -227,16 +250,20 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
   function showReview() {
     if (!review || !name.reportValidity()) return;
     const customized = Object.keys(draft.features).length || draft.package != null || draft.settingOverride != null;
-    const back = button('Edit recipe', () => {
-      content.querySelector('aside .panel').insertBefore(error, next.parentElement);
-      edit();
-    });
+    const back = button('Back', editing ? edit : overview, 'text-action');
+    returnButton = back;
     const approve = button('Approve and build', () => persist(true, null, approve, back), 'primary');
     const control = buildControl(ui, approve, () => choosePush(ui, name.value, Object.keys(review.contexts),
       push => persist(true, push, approve, back)));
-    const included = panel(baseName, inspect(app.baseline), p(review.plan.targets.map(t => targetName(t.id)).join(' · ') + ' on ' + review.plan.targets[0].platform, 'hint'),
-      node('div', { class: 'stack' }, installation(review)));
-    const changes = panel(`Changes to ${app.name}`, node('div', { class: 'stack' },
+    const targets = review.plan.targets;
+    const hosts = node('section', { class: 'host-list', 'aria-label': 'Output images' }, targets.map(t =>
+      node('div', { class: 'host-row' }, node('span', { class: 'nav-icon base-icon', 'aria-hidden': 'true' }),
+        node('div', {}, node('strong', {}, targetName(t.id)),
+          p(count(t.closure.length, 'feature') + ' · ' + t.platform, 'hint')),
+        node('span', {}, count(t.packages.length, 'package')))));
+    const technical = details(review);
+    technical.querySelector('summary').after(preset, installation(review));
+    const changes = panel('Capabilities', node('div', { class: 'stack' },
       draft.includeReference ? [node('div', { class: 'actions' }, node('strong', {}, app.title), inspect(app.reference)),
         p(app.descriptionOfCapability), p(app.configuration, 'hint')]
         : draft.capabilities?.length ? null : p(app.title + ' is off.'),
@@ -244,17 +271,21 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
         node('strong', {}, item.title + ' · ' + item.version), inspect('authored', item)), p(provides(item), 'hint'))),
       p(count(review.addedFeatures.length, 'feature') + ' enabled directly · ' + review.addedDependencies.length +
         ' required by dependencies · ' + review.removedFeatures.length + ' removed', 'hint'),
-      customized ? p('Check your explicit overrides in Advanced before approving.', 'hint') : null));
-    view.replaceChildren(heading('Review build', name.value), node('div', { class: 'detail-grid pilot' },
-      node('div', {}, changes, details(review)), node('aside', {}, included, error,
-        node('div', { class: 'actions' }, control, back))));
+      customized ? p('Check your overrides in Technical details before approving.', 'hint') : null));
+    journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
+      editing ? 'One build will produce ' + count(targets.length, 'image') + ' with a single lock and receipt.' : name.value,
+      hosts, changes, technical, error,
+      p(editing ? 'Saving creates the recipe. You can review and start a build from its overview.'
+        : 'Approving saves this exact plan and starts a build.' +
+          (ui.state.settings.registryPublishing ? ' Publishing requires a separate choice.' : ''), 'hint'),
+      node('div', { class: 'journey-actions' }, back, editing ? save : control));
   }
 
   async function persist(build, push, ...buttons) {
     if (busy || (!build && !name.reportValidity()) || (build && !review)) return;
     busy = true;
     error.textContent = '';
-    for (const b of [author, save, next, ...buttons]) b.disabled = true;
+    for (const b of [author, save, draftSave, next, ...buttons]) b.disabled = true;
     const intent = { ...draft, approval: build ? review.digest : null };
     let saved;
     try {
@@ -263,7 +294,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       });
       if (build) await startBuild(saved, push);
       else {
-        await navigate(directions('recipes', saved.id), 'Draft saved.');
+        await navigate(directions('recipes', saved.id), 'Recipe saved.');
       }
     } catch (failure) {
       if (saved) {
@@ -271,12 +302,13 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       } else error.textContent = failure.message;
     } finally {
       busy = false;
-      for (const b of [save, next, ...buttons]) b.disabled = false;
+      for (const b of [save, draftSave, next, ...buttons]) b.disabled = false;
       author.disabled = next.disabled = !review;
     }
   }
 
   referenceChoice.onchange = () => { draft.includeReference = referenceChoice.checked; refresh(); };
-  edit();
+  if (recipe && !addReference && !add && !mapping) overview();
+  else edit();
   refresh();
 }

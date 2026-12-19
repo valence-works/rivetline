@@ -1,0 +1,74 @@
+// Run only against a fresh, disposable generic Studio with its default template settings.
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+  const url = process.argv[2];
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+    page.setDefaultTimeout(7500);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const text = value => page.getByText(value, { exact: true });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const check = async () => {
+      assert.doesNotMatch(await page.locator('body').innerText(), /elsa/i);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    };
+    await page.goto(url + '/#/templates');
+    await text('1 visible').waitFor();
+    await check();
+    await button('Add template').click();
+    await page.getByLabel('Template name').fill('Team service');
+    await page.getByLabel('Description').fill('Assemble a service with our standard host.');
+    await page.getByLabel('Recommend and preselect this template').check();
+    await page.locator('dialog').getByRole('button', { name: 'Add template' }).click();
+    await text('2 visible').waitFor();
+    await page.reload();
+    await text('Recommended').waitFor();
+    await text('Preview').click();
+    await text('Template preview').waitFor();
+    assert.equal(await page.locator('.start-card').first().getByRole('radio').isChecked(), false);
+    assert.equal(await page.locator('.start-card').last().getByRole('radio').isChecked(), true);
+    await text('Back to templates').click();
+    await button('Move Team service up').click();
+    await text('Template order saved.').waitFor();
+    await page.getByRole('switch', { name: 'Show Hello sample' }).click();
+    await text('1 visible').waitFor();
+    await page.getByLabel('Allow starting from scratch').uncheck();
+    await text('Creation settings saved.').waitFor();
+    await page.getByRole('switch', { name: 'Show Team service' }).click();
+    await page.getByText('Show at least one available template', { exact: false }).waitFor();
+    await page.goto(url + '/#/recipes/new');
+    await page.locator('.start-card').getByText('Team service', { exact: true }).waitFor();
+    assert.equal(await page.locator('.start-card').count(), 1);
+    assert.equal(await text('Choose your own base image and packages').count(), 0);
+    await check();
+    await page.getByRole('button', {name: /^Continue/}).click();
+    await page.getByText('A recipe needs an available base image', { exact: false }).waitFor();
+    await page.goto(url + '/#/templates');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await text('1 visible').waitFor();
+    await check();
+    await page.getByLabel('Allow starting from scratch').check();
+    await text('Creation settings saved.').waitFor();
+    await page.getByRole('switch', { name: 'Show Hello sample' }).click();
+    await text('2 visible').waitFor();
+    await button('Edit Team service').click();
+    await page.getByLabel('Template name').fill('Revised service');
+    await button('Save changes').click();
+    await text('Revised service').waitFor();
+    await button('Edit Revised service').click();
+    await button('Remove template').click();
+    await page.getByText('Remove template?', { exact: true }).waitFor();
+    await button('Remove template').click();
+    await text('1 visible').waitFor();
+    await page.goto(url + '/#/recipes/new');
+    await page.locator('.start-card').getByText('Hello sample', { exact: true }).waitFor();
+    await check();
+    assert.deepEqual(errors, []);
+    console.log('Passed generic template administration, recommendation, preview, visibility, navigation and mobile layout.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

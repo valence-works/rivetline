@@ -16,10 +16,14 @@ services:
       dockerfile: src/ValenceWorks.Rivetline.Studio/Dockerfile
       target: worker
     environment:
+      RIVETLINE_RECIPE_TEMPLATES: /config/recipe-templates.json
       RIVETLINE_GIT_SYNC: "${RIVETLINE_GIT_SYNC:-false}"
+      RIVETLINE_REGISTRY_PUBLISHING: "${RIVETLINE_REGISTRY_PUBLISHING:-true}"
+      RIVETLINE_RUNTIME_VALIDATION: "${RIVETLINE_RUNTIME_VALIDATION:-true}"
       RIVETLINE_GIT_HOSTS: "${RIVETLINE_GIT_HOSTS:-github.com,gitlab.com,bitbucket.org,dev.azure.com}"
       BUILDX_BUILDER: "${RIVETLINE_BUILDER:-rivetline-studio}"
     volumes:
+      - "${RIVETLINE_RECIPE_TEMPLATES:-./examples/recipe-templates.json}:/config/recipe-templates.json:ro"
       - "${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock"
       - "${RIVETLINE_WORKSPACE:-./.artifacts/studio-workspace}:/workspace"
       - "${RIVETLINE_LOCAL_FEEDS:-./.artifacts/local-feeds}:/feeds:ro"

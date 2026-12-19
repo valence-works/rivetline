@@ -87,6 +87,7 @@ export async function catalogPage(ui, section, title) {
       node('div', { class: 'actions' }, primaryLink('Create recipe',
         '#/recipes/new?preset=' + encodeURIComponent(app.preset) + (presets ? '' : '&add=' + app.reference)),
         presets ? null : addToRecipe(), details,
+        presets && state.settings.templates.canAdd ? link('Use as recipe template', '#/templates?add=' + encodeURIComponent('preset:' + app.preset), 'button') : null,
         presets ? link('Derive preset', deriveLink(), 'button') : link(`Recreate ${app.capability}`, '#/capabilities/new?from=' + app.reference, 'button')),
       node('small', { class: 'hint' }, 'Local pilot · ' + entry.version));
     const prompt = 'Search ' + title.toLowerCase();

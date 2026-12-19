@@ -8,8 +8,10 @@ on:
       - compose.yaml
       - Directory.Build.props
       - Rivetline.slnx
+      - examples/recipe-templates.json
       - examples/StudioHello/**
       - examples/StudioStartupHost/**
+      - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
       - src/**
       - tests/prepare_docker_archive.py
@@ -29,8 +31,10 @@ on:
       - compose.yaml
       - Directory.Build.props
       - Rivetline.slnx
+      - examples/recipe-templates.json
       - examples/StudioHello/**
       - examples/StudioStartupHost/**
+      - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
       - src/**
       - tests/prepare_docker_archive.py
@@ -52,6 +56,17 @@ jobs:
     name: Build Studio editions and replay the exported locks
     runs-on: ubuntu-24.04
     timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: rivetline_checks
+          POSTGRES_PASSWORD: local-studio-checks
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rivetline_checks"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       RIVETLINE_STUDIO_PORT: "5187"
       RIVETLINE_BUILDER: rivetline-studio-worker
@@ -85,6 +100,11 @@ jobs:
           version="$(dotnet msbuild src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj -getProperty:Version)"
           dotnet tool install ValenceWorks.Rivetline.Cli --version "$version" \
             --tool-path "$RUNNER_TEMP/rivetline-bin" --configfile "$RUNNER_TEMP/Rivetline.NuGet.Config"
+
+      - name: Verify Studio hosting modes and Preview limits
+        env:
+          RIVETLINE_CHECK_DATABASE: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=rivetline_checks;Username=postgres;Password=local-studio-checks"
+        run: dotnet run --project tests/StudioChecks -c Release --no-build
 
       - name: Verify the editions and replay the downloaded lock
         env:

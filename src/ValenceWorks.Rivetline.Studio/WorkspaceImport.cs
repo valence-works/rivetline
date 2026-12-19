@@ -63,6 +63,17 @@ internal sealed partial class Workspace
             }
         }
 
+        if (CanManageTemplates && !File.Exists(TemplatePath) && backup.RecipeTemplates is { } templates)
+        {
+            ValidateTemplates(templates);
+            var remapped = templates.Items.Select(item =>
+                item.Key.StartsWith("base:", StringComparison.Ordinal) && Guid.TryParse(item.Key[5..], out var originalId)
+                    && baseMap.TryGetValue(originalId, out var newId) ? item with { Key = "base:" + newId } : item).ToArray();
+            var restored = templates with { Items = remapped };
+            ValidateTemplates(restored);
+            PlanJson(TemplatePath, restored);
+        }
+
         foreach (var original in backup.Reviews)
         {
             var archives = archiveGroups[(BackupArchiveKind.Review, original.Id)];

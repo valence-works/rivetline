@@ -5,12 +5,13 @@ using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Sas;
 using Npgsql;
+using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 internal sealed record CloudBuildMessage(Guid Workspace, Guid Build);
 
-internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient blobs, IConfiguration configuration)
+internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -23,21 +24,7 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
         var build = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Queued);
         await using var connection = await data.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            SELECT count(*) FILTER (WHERE state IN ('Queued', 'Running')),
-                   count(*) FILTER (WHERE created_at >= now() - INTERVAL '24 hours')
-            FROM rivetline.builds WHERE workspace_id = $1
-            """;
-        command.Parameters.AddWithValue(workspaceId);
-        await using (var usage = await command.ExecuteReaderAsync(token))
-        {
-            await usage.ReadAsync(token);
-            if (usage.GetInt64(0) >= 1 || usage.GetInt64(1) >= 3)
-                throw new ArgumentException("Preview allows one active build and three builds per workspace every 24 hours.");
-        }
-
+        await RequireCapacityAsync(transaction, workspaceId, token);
         var recipe = await workspace.PrepareAsync(build, new Progress<DistributionBuildProgress>(), token);
         var input = Blob(workspaceId, build.Id, "input.zip");
         var archive = Path.Combine(Path.GetTempPath(), $"rivetline-input-{build.Id:N}.zip");
@@ -45,10 +32,13 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
         {
             ZipFile.CreateFromDirectory(Path.GetDirectoryName(recipe)!, archive, CompressionLevel.NoCompression, includeBaseDirectory: false);
             await input.UploadAsync(archive, overwrite: false, token);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO rivetline.builds (workspace_id, id, state, document)
                 VALUES ($1, $2, 'Queued', $3::jsonb)
                 """;
+            command.Parameters.AddWithValue(workspaceId);
             command.Parameters.AddWithValue(build.Id);
             command.Parameters.AddWithValue(JsonSerializer.Serialize(build, Json));
             await command.ExecuteNonQueryAsync(token);
@@ -59,6 +49,25 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
         {
             DistributionFiles.TryCleanup(() => File.Delete(archive));
             DistributionFiles.TryCleanup(() => Directory.Delete(Path.GetDirectoryName(recipe)!, recursive: true));
+        }
+    }
+
+    // The workspace lock spans this check, staging and the committed queue entry.
+    private async Task RequireCapacityAsync(NpgsqlTransaction transaction, Guid workspaceId, CancellationToken token)
+    {
+        await using var command = transaction.Connection!.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT count(*) FILTER (WHERE state IN ('Queued', 'Running')),
+                   count(*) FILTER (WHERE created_at >= now() - $2::interval)
+            FROM rivetline.builds WHERE workspace_id = $1
+            """;
+        command.Parameters.AddWithValue(workspaceId);
+        command.Parameters.AddWithValue(entitlements.BuildWindow);
+        await using (var usage = await command.ExecuteReaderAsync(token))
+        {
+            await usage.ReadAsync(token);
+            entitlements.RequireBuildCapacity(usage.GetInt64(0), usage.GetInt64(1));
         }
     }
 

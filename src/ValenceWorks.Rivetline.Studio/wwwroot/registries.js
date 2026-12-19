@@ -55,6 +55,7 @@ export async function registryPage(ui) {
 }
 
 export function buildControl(ui, primary, open) {
+  if (!ui.state.settings.registryPublishing) return primary;
   const { button, node } = ui;
   const more = button('▾', () => toggle(action.hidden), 'primary build-toggle');
   more.setAttribute('aria-label', 'More build options');
