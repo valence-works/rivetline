@@ -407,7 +407,14 @@ static async Task CheckCapacityAsync(IServiceProvider services, IStudioEntitleme
 
     var queued = await Task.WhenAll(TryAsync(() => Queue(id)), TryAsync(() => Queue(id)));
     Check(queued.Count(x => x) == 1, "Only one queued build per workspace");
-    await Update("UPDATE rivetline.builds SET state = 'Running' WHERE workspace_id = $1");
+    var active = (await jobs.ListAsync(id, null, default)).Single();
+    var message = new CloudBuildMessage(id, active.Id);
+    await jobs.SaveAsync(message, active.Record(BuildStep.WaitingForWorker) with { Status = BuildStatus.Running }, default);
+    Check((await jobs.GetAsync(message, default))?.Output?.Last().Step == BuildStep.WaitingForWorker,
+        "Persist output in the hosted build detail");
+    Check((await jobs.ListAsync(id, null, default)).Single().Output is null &&
+        await jobs.GetAsync(new CloudBuildMessage(workspaces[1].Id, active.Id), default) is null,
+        "Build output stays out of lists and other workspaces");
     Check(!await TryAsync(() => Queue(id)), "Running build must occupy the slot");
     const string finish = """UPDATE rivetline.builds SET state = 'Failed', document = '{"archived":true}' WHERE workspace_id = $1""";
     for (var i = 0; i < 2; i++)

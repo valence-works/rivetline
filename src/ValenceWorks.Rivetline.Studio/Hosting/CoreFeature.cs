@@ -89,8 +89,8 @@ public sealed class CoreFeature : IShellFeature
 
     internal static void MapWorkspaceBuilds(RouteGroupBuilder api)
     {
-        api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
-        api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
+        api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id).Select(build => build with { Output = null }));
+        api.MapGet("/builds", (Workspace workspace) => workspace.Builds().Select(build => build with { Output = null }));
         api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
         api.MapPost("/builds/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) => workspace.ArchiveBuild(id, input.Archived));
         api.MapPost("/builds/trash", (TrashBatchInput input, Workspace workspace) =>
