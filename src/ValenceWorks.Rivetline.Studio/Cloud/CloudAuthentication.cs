@@ -76,6 +76,7 @@ internal static class CloudAuthentication
                 options.UsePkce = true;
                 options.MapInboundClaims = false;
                 options.SaveTokens = false;
+                options.Scope.Add("profile");
                 options.Scope.Add("email");
                 options.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
                 options.Events.OnRedirectToIdentityProvider = context =>
@@ -115,11 +116,16 @@ internal static class CloudAuthentication
 
     internal static void MapCloudAccounts(this WebApplication app)
     {
-        app.MapGet("/cloud", (HttpContext context) => Results.Ok(new
+        app.MapGet("/cloud", (HttpContext context) =>
         {
-            preview = true,
-            signedIn = AccountId(context.User) is not null
-        })).AllowAnonymous();
+            var signedIn = AccountId(context.User) is not null;
+            return Results.Ok(new
+            {
+                preview = true,
+                signedIn,
+                suggestedWorkspaceName = signedIn ? SuggestWorkspaceName(context.User) : null
+            });
+        }).AllowAnonymous();
 
         app.MapGet("/cloud/login", (bool? signup) =>
         {
@@ -154,6 +160,23 @@ internal static class CloudAuthentication
                 return Results.BadRequest(new { error = error.Message });
             }
         });
+    }
+
+    internal static string SuggestWorkspaceName(ClaimsPrincipal user)
+    {
+        // Some providers use the email address as the display name. Workspace names are shared with members.
+        foreach (var claim in new[] { "given_name", "name" })
+        {
+            var value = user.FindFirstValue(claim)?.Trim();
+            if (string.IsNullOrEmpty(value) || value.Contains('@') || value.Contains('|') || value.Any(char.IsControl))
+                continue;
+
+            var first = claim == "given_name" ? value : value.Split((char[]?)null, 2)[0];
+            var suggestion = $"{first}’s workspace";
+            if (suggestion.Length <= 60 && first.Any(char.IsLetter))
+                return suggestion;
+        }
+        return "My workspace";
     }
 
     internal static Guid? AccountId(ClaimsPrincipal user) =>

@@ -2,6 +2,8 @@
 
 Choose **Create an account** to sign up with email and password or GitHub through Rivetline’s hosted sign-in page. Create a workspace to start from the stock CShells host, or import an existing Studio backup from **Backups**.
 
+For your first workspace, Studio suggests a name such as **Sipke’s workspace** from your sign-in profile, or **My workspace** if no suitable name is available. You can edit it before selecting **Create workspace**. Invited members can see the name.
+
 A workspace owns its recipes, base image pins, package sources, build history, and artifacts. Use the **Workspaces** menu to switch between them. Workspace owners can create a single-use invitation link. An invitation expires after 24 hours and grants the member access to that workspace after sign-in.
 
 Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello package, uploaded archives, and approved HTTPS package sources and base images. You can import the configuration of a local folder source, then upload its packages to use them on the hosted service. Backups can include private package files and approved dependency reviews. Reconnect private feeds after import. Build-time feed credentials and deployment-time Nuplane credentials are separate.

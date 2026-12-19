@@ -1690,7 +1690,7 @@ async function initialize() {
     const session = await response.json();
     const invitation = /^#\/join\/([0-9a-f]{64})$/.exec(location.hash)?.[1];
     if (invitation) sessionStorage.setItem('rivetline-invite', invitation);
-    if (session.signedIn) await openCloudWorkspace();
+    if (session.signedIn) await openCloudWorkspace(session.suggestedWorkspaceName);
     else showCloudSignIn();
   } catch (error) {
     document.body.classList.add('cloud-entry');
@@ -1724,8 +1724,9 @@ async function cloudRequest(path, body) {
   if (response.status !== 204) return response.json();
 }
 
-async function openCloudWorkspace() {
+async function openCloudWorkspace(suggestedName) {
   const workspaces = await cloudRequest('/workspaces');
+  const showWorkspaces = () => showCloudWorkspaces(workspaces, suggestedName);
   const selection = new URLSearchParams(location.search).get('workspace');
   const invitation = sessionStorage.getItem('rivetline-invite');
   cloudWorkspace = workspaces.find(item => item.id === selection) ?? (!selection ? workspaces[0] : null);
@@ -1733,7 +1734,7 @@ async function openCloudWorkspace() {
   controls.hidden = false;
   const actions = [
     node('span', { class: 'status active' }, 'Preview'),
-    button('Workspaces', () => showCloudWorkspaces(workspaces)),
+    button('Workspaces', showWorkspaces),
     button('Sign out', async () => {
       try {
         await cloudRequest('/logout', {});
@@ -1749,7 +1750,7 @@ async function openCloudWorkspace() {
     return;
   }
   if (!cloudWorkspace) {
-    showCloudWorkspaces(workspaces);
+    showWorkspaces();
     return;
   }
   for (const link of document.querySelectorAll('#navigation [data-section]'))
@@ -1764,11 +1765,13 @@ async function openCloudWorkspace() {
   await route();
 }
 
-function showCloudWorkspaces(workspaces) {
+function showCloudWorkspaces(workspaces, suggestedName) {
   clearTimeout(refreshTimer);
   ++pageChange;
   document.body.classList.add('cloud-entry');
-  const name = node('input', { required: true, maxlength: '60', autocomplete: 'off' });
+  const first = workspaces.length === 0;
+  const name = node('input', { required: true, maxlength: '60', autocomplete: 'off',
+    value: first ? suggestedName || 'My workspace' : '', placeholder: 'For example, Acme Engineering' });
   const create = node('button', { type: 'submit', class: 'primary' }, 'Create workspace');
   const error = node('p', { class: 'form-error', role: 'alert' });
   const form = node('form', { class: 'stack', onsubmit: async event => {
@@ -1782,11 +1785,14 @@ function showCloudWorkspaces(workspaces) {
       error.textContent = failure.message;
       create.disabled = false;
     }
-  } }, label('Workspace name', name), node('div', { class: 'actions' }, create), error);
+  } }, label('Workspace name', name, first
+    ? 'Keep the suggested name or enter your own. People you invite will see it.'
+    : 'Choose a name your team will recognize.'), node('div', { class: 'actions' }, create), error);
   const links = workspaces.map(workspace => node('li', {}, link(workspace.name, '/?workspace=' + workspace.id + '#/recipes')));
-  view.replaceChildren(heading('Your workspaces', 'Recipes, feeds, and build artifacts belong to a workspace.'),
+  view.replaceChildren(heading(first ? 'Create your first workspace' : 'Your workspaces',
+    'A workspace keeps your recipes, package sources and builds together. You can create more for other teams or projects.'),
     ...(links.length ? [panel('Open a workspace', node('ul', { class: 'cloud-workspaces' }, links))] : []),
-    panel('Create a workspace', form));
+    first ? node('section', { class: 'panel' }, form) : panel('Create a workspace', form));
 }
 
 
