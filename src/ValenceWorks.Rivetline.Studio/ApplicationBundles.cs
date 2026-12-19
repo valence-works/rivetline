@@ -7,11 +7,14 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record BundleConfirmation(Guid Review, string Sha256);
 internal sealed record ApplicationFile(string Path, string Sha256, int Mode);
 internal sealed record ApplicationBundle(string Schema, string Id, string Version, string Name, string PlannerRevision,
-    HostTemplate[] Templates, SavePreset[] Presets, ApplicationFile[] Files);
+    HostTemplate[] Templates, SavePreset[] Presets, ApplicationFile[] Files,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BundleLibrary? Library = null);
+internal sealed record BundleLibrary(LocalContribution[] Contributions, LocalCapability[] Capabilities, LocalHostMapping[] Mappings);
 internal sealed record ApplicationTarget(string Name, string Platform, string BaseImage, bool Embedded, int Packages);
 internal sealed record ApplicationVariant(string Name, string Revision, ApplicationTarget[] Targets);
 internal sealed record ApplicationSummary(string Id, string Version, string Name, string Sha256, string PlannerRevision,
-    string[] Templates, string[] Presets, string Capability, string[] Contributions, ApplicationVariant[] Variants);
+    string[] Templates, string[] Presets, string Capability, string[] Contributions, ApplicationVariant[] Variants,
+    string[]? AdditionalCapabilities = null, string[]? HostMappings = null);
 internal sealed record InstalledBundle(ApplicationSummary Summary, HostTemplate[] Templates, LocalPreset[] Presets)
 {
     internal string PlannerRevision => Summary.PlannerRevision;
@@ -80,27 +83,14 @@ internal sealed partial class Workspace
             var manifest = await ExtractApplicationAsync(upload, stage, token);
             File.Delete(upload);
 
-            // Validate against an isolated workspace. The planner path is always supplied by the operator.
-            var profileRoot = Path.Combine(stage, "profile");
-            var profile = ApplicationProfile.Load(profileRoot) ?? throw new InvalidDataException();
-            if (profile.Targets.Count is < 1 or > 16 || profile.Targets.Values.Any(string.IsNullOrWhiteSpace) ||
-                string.IsNullOrWhiteSpace(profile.Name) || string.IsNullOrWhiteSpace(profile.Capability) ||
-                string.IsNullOrWhiteSpace(profile.Manifest) || profile.Labels is null)
-                throw new ArgumentException("Choose a complete application profile with named targets and package conventions.");
-            var candidate = new Workspace(new ConfigurationManager
-            {
-                ["RIVETLINE_WORKSPACE"] = stage, ["RIVETLINE_KEELCHART"] = planner, ["RIVETLINE_SAMPLE"] = sample
-            }, secrets, remote)
-            {
-                active = new(profileRoot, Path.Combine(stage, "pairs"), profile, null)
-            };
+            var candidate = OpenBundleSource(stage);
             var bundle = await candidate.ValidateApplicationAsync(manifest, digest, token);
             // The versioned defaults live in the receipt. Subsequent user-defined presets stay in the workspace.
             if (Directory.Exists(candidate.PresetFolder)) Directory.Delete(candidate.PresetFolder, true);
             Write(Path.Combine(stage, "installed.json"), bundle);
             var confirmation = new BundleConfirmation(Guid.NewGuid(), digest);
             token.ThrowIfCancellationRequested();
-            pendingApplication = new(confirmation, profile, bundle);
+            pendingApplication = new(confirmation, candidate.App, bundle);
             return new { confirmation, bundle.Summary };
         }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or
@@ -113,6 +103,24 @@ internal sealed partial class Workspace
             if (pendingApplication is null) DistributionFiles.TryCleanup(() => Directory.Delete(stage, true));
             applicationGate.Release();
         }
+    }
+
+    private Workspace OpenBundleSource(string stage)
+    {
+        // Validate against an isolated workspace. The planner path is always supplied by the operator.
+        var profileRoot = Path.Combine(stage, "profile");
+        var profile = ApplicationProfile.Load(profileRoot) ?? throw new InvalidDataException();
+        if (profile.Targets.Count is < 1 or > 16 || profile.Targets.Values.Any(string.IsNullOrWhiteSpace) ||
+            string.IsNullOrWhiteSpace(profile.Name) || string.IsNullOrWhiteSpace(profile.Capability) ||
+            string.IsNullOrWhiteSpace(profile.Manifest) || profile.Labels is null)
+            throw new ArgumentException("Choose a complete application profile with named targets and package conventions.");
+        return new Workspace(new ConfigurationManager
+        {
+            ["RIVETLINE_WORKSPACE"] = stage, ["RIVETLINE_KEELCHART"] = planner, ["RIVETLINE_SAMPLE"] = sample
+        }, secrets, remote)
+        {
+            active = new(profileRoot, Path.Combine(stage, "pairs"), profile, null)
+        };
     }
 
     internal async Task<object> FinishApplicationAsync(BundleConfirmation request, bool install, CancellationToken token)
@@ -165,7 +173,8 @@ internal sealed partial class Workspace
         TemplateChoice.ValidateText(bundle.Name, null);
         if (string.IsNullOrWhiteSpace(bundle.Name)) throw new InvalidDataException();
         RecipeTemplatePolicy.ValidateItems(bundle.Templates);
-        lock (edits) CheckInstall(bundle.PlannerRevision);
+        if (PlannerRevision != bundle.PlannerRevision)
+            throw new ArgumentException("This bundle requires a matching Keelchart planner. Ask the worker operator to mount the reviewed revision.");
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var remaining = MaxBackupBytes - manifest.Length;
@@ -203,6 +212,10 @@ internal sealed partial class Workspace
         return bundle;
     }
 
+    private IEnumerable<T> ApplicationDefinitions<T>(string folder) =>
+        ReadDirectory<T>(folder).Concat(active.Bundle is null ? [] :
+            ReadDirectory<T>(Path.Combine(ApplicationDirectory, Path.GetFileName(folder))));
+
     private async Task<InstalledBundle> ValidateApplicationAsync(ApplicationBundle manifest, string digest, CancellationToken token)
     {
         _ = Presentation();
@@ -214,6 +227,20 @@ internal sealed partial class Workspace
         {
             await RegisterPairAsync(new(pair.Id, pair.Fingerprint), token);
             await ValidateVariantAsync(pair);
+        }
+        if (manifest.Library is { } library)
+        {
+            if (library is not { Contributions.Length: <= 256, Capabilities.Length: <= 128, Mappings.Length: <= 64 })
+                throw new ArgumentException("The application library is missing definitions or exceeds the supported size.");
+            // Requirements are exported before their consumers. Re-plan every declaration in isolation.
+            foreach (var contribution in library.Contributions)
+            {
+                if (contribution?.Mapping is not { ReviewId: null, GraphSha256: null })
+                    throw new ArgumentException("Only contributions mapped to packaged host inputs can travel with a bundle.");
+                await ContributionAsync(contribution, true, token);
+            }
+            foreach (var capability in library.Capabilities) await PreviewCapabilityAsync(capability, token, save: true);
+            foreach (var mapping in library.Mappings) await PreviewMappingAsync(mapping, token, save: true);
         }
         foreach (var preset in manifest.Presets)
             await SavePresetAsync(preset, token);
@@ -230,7 +257,9 @@ internal sealed partial class Workspace
             return (string?)App.Labels[id]?["title"] ?? id;
         }).ToArray();
         var summary = new ApplicationSummary(manifest.Id, manifest.Version, manifest.Name, digest, manifest.PlannerRevision,
-            templates, [App.Name, .. manifest.Presets.Select(p => p.Name)], App.Capability, contributions, variants.ToArray());
+            templates, [App.Name, .. manifest.Presets.Select(p => p.Name)], App.Capability,
+            [.. contributions, .. Contributions().Select(c => c.Title)], variants.ToArray(),
+            LocalCapabilities().Select(c => c.Title).ToArray(), LocalMappings().Select(m => m.Name).ToArray());
         return new(summary, manifest.Templates, Definitions());
 
         async Task ValidateVariantAsync(HostPair? pair)

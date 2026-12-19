@@ -74,9 +74,9 @@ async function api(path, body, signal) {
     method: 'POST',
     headers: {
       'X-Rivetline-Studio': '1',
-      'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json'
+      ...(body instanceof FormData ? {} : { 'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json' })
     },
-    body: body instanceof Blob ? body : JSON.stringify(body)
+    body: body instanceof Blob || body instanceof FormData ? body : JSON.stringify(body)
   } : { signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
@@ -1635,8 +1635,8 @@ async function route() {
     connection(true);
     if (section === 'applications') {
       if (!settings.applicationBundles) return navigate('#/recipes');
-      breadcrumbs(section);
-      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange);
+      breadcrumbs(section, id === 'new' ? 'Create bundle' : null);
+      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange, id === 'new');
     }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');

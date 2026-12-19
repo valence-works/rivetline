@@ -6,6 +6,7 @@ using Azure.Storage.Blobs;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -58,6 +59,9 @@ try
         var settings = JsonSerializer.SerializeToElement(workspace.Settings);
         Check(settings.GetProperty("applicationBundles").GetBoolean() == bundles &&
               HasRoute(app, "/api/application-bundles") == bundles &&
+              HasRoute(app, "/api/application-bundles/authoring") == bundles &&
+              HasRoute(app, "/api/application-bundles/prepare") == bundles &&
+              HasRoute(app, "/api/application-bundles/download/{id:guid}") == bundles &&
               HasRoute(app, "/api/application-bundles/review") == bundles &&
               HasRoute(app, "/api/application-bundles/install") == bundles &&
               HasRoute(app, "/api/application-bundles/discard") == bundles, "Application bundle composition");
@@ -95,6 +99,7 @@ try
 
     await using var hosted = StudioHosting.Build(Builder(cloud: true));
     Check(HasRoute(hosted, "/cloud") && HasRoute(hosted, "/api/w/{workspaceId:guid}/settings")
+        && !HasRoute(hosted, "/api/application-bundles/prepare") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/application-bundles/authoring")
         && !HasRoute(hosted, "/api/application-bundles/review") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/application-bundles/install")
         && !HasRoute(hosted, "/api/settings") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/capabilities/preview"),
         "Cloud must expose only workspace-scoped shared operations");
@@ -212,7 +217,26 @@ async Task CheckApplicationBundlesAsync()
     File.WriteAllText(Path.Combine(planner, "revision"), "trusted");
     var review = Path.Combine(folder, ".application-review");
     Directory.CreateDirectory(review);
+    var exports = Path.Combine(folder, ".application-exports");
+    Directory.CreateDirectory(exports);
     await workspace.RecoverAsync();
+    Check(!Directory.Exists(exports), "Prepared exports survived a restart");
+    Check(workspace.DownloadApplication(Guid.NewGuid()) is IStatusCodeHttpResult { StatusCode: 404 },
+        "Unknown downloads must not expose any workspace files");
+    foreach (var name in new[] { "workspace.json", "profile/../test", "profile/cli/code", "pairs/test/.env" })
+    {
+        var request = new DefaultHttpContext().Request;
+        request.ContentType = "multipart/form-data; boundary=example";
+        request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(
+            $"--example\r\nContent-Disposition: form-data; name=\"{Uri.EscapeDataString(name)}\"\r\n\r\ntest\r\n--example--\r\n"));
+        try
+        {
+            await workspace.PrepareBundleAsync(request, default);
+            throw new Exception("Invalid folder passed export");
+        }
+        catch (ArgumentException ex) when (ex.Message.Contains(name.Contains("..") ? "relative profile path" : "unique application files", StringComparison.Ordinal)) { }
+        Check(!Directory.EnumerateFileSystemEntries(exports).Any(), "Invalid folder retained staged files");
+    }
     Check(!Directory.Exists(review), "Abandoned application review survived restart");
     foreach (var (path, revision, message) in new[]
     {

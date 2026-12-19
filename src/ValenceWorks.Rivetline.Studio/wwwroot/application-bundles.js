@@ -1,4 +1,6 @@
-export async function applicationBundles(ui, current) {
+import { bundleCreator } from './bundle-creator.js';
+
+export async function applicationBundles(ui, current, creating) {
   const { node, api, navigate, heading, panel, view, link, primaryLink, button, status, p, state } = ui;
   const path = '/application-bundles';
   const info = await api(path);
@@ -8,7 +10,8 @@ export async function applicationBundles(ui, current) {
   const title = (name, description) => heading(name, description);
   const actions = (...items) => node('div', { class: 'actions' }, items);
   const error = node('p', { class: 'form-error', role: 'alert' });
-  const steps = () => actions(primaryLink('Create recipe', '#/recipes/new'), link('Recipe templates', '#/templates', 'button'),
+  const create = () => primaryLink('Create bundle', '#/applications/new');
+  const steps = () => actions(create(), link('Create recipe', '#/recipes/new', 'button'), link('Recipe templates', '#/templates', 'button'),
     link('Explore capabilities', '#/explore/capabilities', 'button'));
   const setup = () => panel('Connect the planner', p('This worker needs a matching Keelchart planner before it can review an application.'),
     node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Set up the worker in Docker Compose'),
@@ -22,7 +25,9 @@ export async function applicationBundles(ui, current) {
     const facts = node('dl', { class: 'bundle-facts' },
       field('Recipe templates', bundle.templates.join(' · ')),
       field('Presets', bundle.presets.join(' · ')),
-      field('Capability', bundle.capability), field('Contributions', bundle.contributions.join(' · ')));
+      field('Capabilities', [bundle.capability, ...(bundle.additionalCapabilities || [])].join(' · ')),
+      bundle.hostMappings?.length ? field('Host mappings', bundle.hostMappings.join(' · ')) : null,
+      field('Contributions', bundle.contributions.join(' · ')));
     const variants = bundle.variants.map(item => node('details', { class: 'bundle-hosts' },
       node('summary', {}, item.name, node('span', { class: 'hint' }, item.targets[0].platform + ' · ' +
         (item.targets.every(t => t.embedded) ? 'Bases included' : 'Registry access needed'))),
@@ -65,6 +70,8 @@ export async function applicationBundles(ui, current) {
     page.querySelector('h1').focus({ preventScroll: true });
   }
 
+  if (creating && info.plannerRevision) return bundleCreator(ui, current, info, describe, page);
+
   if (info.installed || info.mounted) {
     page.append(title('Application', info.mounted ? 'Your worker operator manages this application.' : 'These templates and capabilities are available in this workspace.'));
     if (info.installed) page.append(describe(info.installed, true));
@@ -101,5 +108,6 @@ export async function applicationBundles(ui, current) {
   page.append(panel('Application bundle', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),
     node('div', { class: 'bundle-picker' }, file, p('ZIP file · Up to 2 GiB', 'hint')),
     error, actions(submit, progress)),
-    p('Already have a workspace backup? Install its application first, then restore your recipes and connections.', 'hint'));
+    p('Already have a workspace backup? Install its application first, then restore your recipes and connections.', 'hint'),
+    panel('Create a bundle', p('Package your own prepared application files into a ZIP for another workspace.'), actions(create())));
 }

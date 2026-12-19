@@ -247,6 +247,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         RecoverWorkspaceImports();
         // Confirmations are deliberately valid only for the lifetime of the reviewing worker.
         if (Directory.Exists(ReviewDirectoryPath)) DistributionFiles.TryCleanup(() => Directory.Delete(ReviewDirectoryPath, true));
+        if (Directory.Exists(ExportDirectory)) DistributionFiles.TryCleanup(() => Directory.Delete(ExportDirectory, true));
         foreach (var original in AllBuilds())
         {
             var build = original;

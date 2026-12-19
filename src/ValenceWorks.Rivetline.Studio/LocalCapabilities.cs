@@ -23,7 +23,7 @@ internal sealed partial class Workspace
     internal LocalCapability[] LocalCapabilities()
     {
         lock (edits)
-            return ReadDirectory<LocalCapability>(CapabilityFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+            return ApplicationDefinitions<LocalCapability>(CapabilityFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(c => Version.Parse(c.Version)).ToArray();
     }
 
@@ -131,7 +131,7 @@ internal sealed partial class Workspace
             {
                 lock (edits)
                 {
-                    if (File.Exists(CapabilityPath(item)))
+                    if (LocalCapabilities().Any(value => value.Key == item.Key))
                         throw new ArgumentException("This capability version already exists. Choose another version or identifier.");
                     Write(CapabilityPath(item), item);
                 }

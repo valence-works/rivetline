@@ -26,7 +26,7 @@ internal sealed partial class Workspace
     internal LocalContribution[] Contributions()
     {
         lock (edits)
-            return ReadDirectory<LocalContribution>(ContributionFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+            return ApplicationDefinitions<LocalContribution>(ContributionFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(c => Version.Parse(c.Version)).ToArray();
     }
 
@@ -110,6 +110,8 @@ internal sealed partial class Workspace
             lock (edits)
             {
                 var file = ContributionPath(item);
+                if (active.Bundle is not null && File.Exists(Path.Combine(ApplicationDirectory, "contributions", item.Key + ".json")))
+                    throw new ArgumentException("This contribution belongs to the installed application. Choose another version.");
                 if (File.Exists(file))
                 {
                     var previous = Read<LocalContribution>(file);

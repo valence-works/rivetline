@@ -10,6 +10,13 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
     public void MapEndpoints(RouteGroupBuilder api)
     {
         api.MapGet("/application-bundles", (Workspace workspace) => workspace.BundleStatus());
+        api.MapGet("/application-bundles/authoring", (Workspace workspace) => workspace.BundleAuthoring());
+        api.MapPost("/application-bundles/prepare", (HttpContext context, Workspace workspace, CancellationToken token) =>
+        {
+            CoreFeature.ConfigureBackupTransfer(context);
+            return workspace.PrepareBundleAsync(context.Request, token);
+        });
+        api.MapGet("/application-bundles/download/{id:guid}", (Guid id, Workspace workspace) => workspace.DownloadApplication(id));
         api.MapPost("/application-bundles/review", (HttpContext context, Workspace workspace, CancellationToken token) =>
         {
             CoreFeature.ConfigureBackupTransfer(context);

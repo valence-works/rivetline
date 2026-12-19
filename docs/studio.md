@@ -48,7 +48,7 @@ Set the following variables in the Compose project’s `.env` file. The local wo
 | --- | --- | --- | --- |
 | `Studio.GitSync` | `RIVETLINE_GIT_SYNC` | `false` | [Link a Git repository](#work-with-recipes-in-git), read recipes and commit edits |
 | `Studio.RegistryPublishing` | `RIVETLINE_REGISTRY_PUBLISHING` | `true` | Connect and browse registries, push verified images and use **Build & Push** |
-| `Studio.ApplicationBundles` | `RIVETLINE_APPLICATION_BUNDLES` | `true` | [Review and install application bundles](#application-bundles) |
+| `Studio.ApplicationBundles` | `RIVETLINE_APPLICATION_BUNDLES` | `true` | [Create, review and install application bundles](#application-bundles) |
 | `Studio.RuntimeValidation` | `RIVETLINE_RUNTIME_VALIDATION` | `true` | Run an optional readiness check when the active application profile defines one |
 
 For example, to work from Git and leave image publishing and runtime checks to CI, use these settings in `.env`.
@@ -132,6 +132,20 @@ On smaller screens, open **Menu** to navigate. **Library → Host setup** groups
 
 Use **Administration → Application** to add an application to a generic local Studio. An application ZIP carries its own templates, presets, capabilities, contributions, host mappings, package archives and build contexts. A base can travel inside the ZIP as an OCI layout or be referenced by an immutable registry digest. Installing leaves your manual recipes, connections and build history in place.
 
+### Create a bundle in Studio
+
+Open **Administration → Application → Create bundle** on a local worker with a [trusted planner](#prepare-a-generic-local-worker). You can use an installed or mounted application, or start with a publisher’s prepared input folder. You can do the entire packaging step in the browser.
+
+1. **Application** — Name the application and choose a lowercase identifier and a three-part version. For example, use `elsa.core` and `1.1.0`. Studio suggests the next patch version of an installed application. Open **Customize the profile** to change the baseline name, host labels, capability instructions and contribution descriptions for this export.
+2. **Contents** — Select the host pairs and saved presets. For Elsa, keep **Elsa Core** and the **Elsa Foundation · Backend and Studio** pair. If you already have **Elsa Core + Scheduling**, keep it selected. Otherwise choose **Add preset**, start from **Elsa Core**, enable **Include Scheduling** and name the preset **Elsa Core + Scheduling**. To share a customized recipe, choose it under **Start from** and give the resulting preset an identifier and version. Studio preserves its host pair and parent versions. It leaves the original recipe and build approvals alone.
+3. Under **Additional library items**, select any other portable capabilities, contributions and host mappings. Studio includes the dependencies of selected presets automatically. A binding that relies on a workspace feed review needs packaged host inputs before it can travel. To share the host’s optional smoke test, review the profile environment and enable **Include the runtime readiness check**. This option starts off because the values will travel in the ZIP.
+4. **Templates** — Select the starting points recipients should see, edit names and descriptions, arrange them with the arrows and choose a recommendation. Unchecking a template keeps the underlying preset or pair in the application. Sample templates and manual composition follow the recipient’s host policy.
+5. **Export** — Choose **Prepare bundle**. Studio packages the pinned inputs, opens the result in an isolated workspace and runs the import checks. Review the host details and choose **Download bundle**. Save the ZIP before preparing another one or restarting the worker. Use **Back** to change a selection. If somebody changed the source in the meantime, reopen **Create bundle** to refresh it.
+
+For a first bundle on a generic worker, select a prepared profile folder or its parent containing `profile/` and `pairs/<pair-id>/`. **Add another host pair** also accepts a separate prepared pair directory. The folder picker reads the profile and recipe metadata locally. Studio transfers the selected inputs when you choose **Prepare bundle**. A prepared profile supplies the [application conventions](#application-profiles), ACS declarations, pinned packages, contexts and any embedded OCI layouts. The wizard creates the bundle manifest. It requires the actual build inputs even on a clean worker.
+
+Check the contexts, packages and configuration for private material before sharing. Workspace feed credentials, Git and registry connections, build history and the planner executable stay out of the bundle. This is separate from a workspace backup or a locked CI build. Preparing an export never installs the result or publishes an image.
+
 ### Import and try a bundle
 
 1. Choose an application ZIP from a trusted publisher and select **Review bundle**. A new workspace also has an import link under **Recipes → Create recipe**.
@@ -157,9 +171,11 @@ cp -R "$TRUSTED/cli" "$TRUSTED/revision" "$RIVETLINE_KEELCHART/"
 docker compose -p rivetline-applications up --build -d
 ```
 
-Open [Application](http://127.0.0.1:5187/#/applications). Keep these settings for subsequent Compose runs. Set `RIVETLINE_APPLICATION_BUNDLES=false` to disable the local installation UI and endpoints. Existing installations remain usable. Cloud Studio has no application installation endpoint.
+Open [Application](http://127.0.0.1:5187/#/applications). Keep these settings for subsequent Compose runs. Set `RIVETLINE_APPLICATION_BUNDLES=false` to disable local bundle creation and installation. Existing installations remain usable. Cloud Studio does not expose these endpoints.
 
 ### Package an application
+
+For automated packaging, use the script below. For an interactive export, see [Create a bundle in Studio](#create-a-bundle-in-studio).
 
 The [packaging tool](../examples/pack-application.py) accepts a descriptor, a prepared profile, a new output path and optional `--pair` directories. The [Elsa descriptor](../examples/elsa-core/bundle.json) uses the existing Studio preset and template contracts. Each preset supplies the same composition choices as **Save as preset**. Template references use the profile preset ID, an exact saved preset key or the name of a pair directory. Keep the capability model in the application's ACS declarations.
 
@@ -177,10 +193,12 @@ The example supplies **Elsa Core** and **Elsa Core + Scheduling** with embedded 
 
 The packer includes the declared contexts, local package directories, optional layouts and composition declarations. Check those directories for secrets before packaging. The worker limits both transfer and expanded contents to 2 GiB and accepts up to 10,000 ZIP entries. It checks declared file hashes, the planner revision, ACS plans, package hashes, contexts and embedded base images in a temporary directory. Each template must refer to an included preset or host pair. The current profile supports one editable target and one reference capability. The remaining targets keep their pinned inputs.
 
-To exercise the Elsa import with Playwright, use a **disposable** generic worker. The test installs the bundle and saves a recipe. Append `--build` to build both images locally.
+To exercise a full browser round trip with Playwright, use a **disposable** generic worker. The first test creates a bundle from the prepared Core and Foundation folders. The second installs it and saves a recipe. Append `--build` to the second command to build both images locally.
 
 ```bash
-node tests/test_studio_application_bundle.cjs http://127.0.0.1:5187 .artifacts/elsa-4-arm64.rivetline.zip
+node tests/test_studio_bundle_creation.cjs http://127.0.0.1:5187 .artifacts/studio-export.zip \
+  .artifacts/keelchart .artifacts/composition-pairs/elsa-foundation
+node tests/test_studio_application_bundle.cjs http://127.0.0.1:5187 .artifacts/studio-export.zip
 ```
 
 ## Application profiles

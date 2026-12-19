@@ -58,7 +58,17 @@ const assert = require('node:assert/strict');
     assert.equal(installed.variants.length, 2);
     assert.equal(installed.capability, 'Scheduling');
     assert.equal((await api('host-pairs'))[0].registered, true);
-    assert.equal((await api('presets'))[0].composition.includeReference, true);
+    assert.ok((await api('presets')).some(item => item.composition.includeReference));
+    if (installed.templates.includes('Clean Foundation starter')) {
+      const options = await api('application-bundles/authoring');
+      const starter = options.templates.find(item => item.choice.name === 'Clean Foundation starter');
+      assert.ok(starter.choice.recommended);
+      const clean = (await api('presets')).find(item => 'preset:' + item.key === starter.source.key);
+      assert.equal(clean.composition.hostPair, 'elsa-foundation');
+      assert.equal(clean.composition.includeReference, false);
+      if (installed.additionalCapabilities?.includes('Timer only'))
+        assert.ok(options.includedLibrary.includes('capability:acme.timer@1.0.0'));
+    }
     await page.getByRole('link', { name: 'Create recipe' }).click();
     await page.getByText('Elsa Core + Scheduling', { exact: true }).click();
     await screenshot('templates');
