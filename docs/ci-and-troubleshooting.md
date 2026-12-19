@@ -2,13 +2,13 @@
 
 ## Build and qualify
 
-1. Pin the Rivetline tool version, .NET SDK and Buildx builder. For the unpublished preview, pack the tool at an exact source commit into a job-local feed. Use a scoped tool manifest or an isolated tool path for the qualification job.
+1. Pin the Rivetline tool version, .NET SDK and Buildx builder. For a source build, pack the tool at an exact source commit into a job-local feed. Use a scoped tool manifest or an isolated tool path for the qualification job.
 2. Commit or retain the reviewed recipe and lock. Replay with an explicit path and `--locked`. Select the build platform deliberately.
 3. Require a successful process exit and `build-receipt.json`. Check the OCI archive hashes in the receipt before upload or import.
 4. Import the original artifacts, or a separately derived Docker-compatible transport copy, into a clean image store. Verify the imported image identities, then run product-owned acceptance tests on the intended platforms.
 5. Retain the lock, receipt, exact image digests, and acceptance evidence. Promote the same qualified artifacts between environments.
 
-The [hosted workflow](https://github.com/valence-works/rivetline/blob/929b8230bd073c343dd4b07ce18ef14e405d0d4e/.github/workflows/ci.yml) shows locked restore, contract tests, tool packing, and a native matrix for the packed SDK witness. A classic Docker image store may need a transport tar with Docker import metadata. The [witness script](https://github.com/valence-works/rivetline/blob/929b8230bd073c343dd4b07ce18ef14e405d0d4e/tests/test_real_build.sh) keeps the original OCI archive intact when it builds that transport copy.
+The [hosted workflow](../.github/workflows/ci.yml) shows locked restore, contract tests, tool packing, and a native matrix for the packed SDK witness. A classic Docker image store may need a transport tar with Docker import metadata. The [witness script](../tests/test_real_build.sh) keeps the original OCI archive intact when it builds that transport copy.
 
 ## Diagnose a stopped build
 

@@ -2,7 +2,7 @@
 
 This example exercises the CLI with a small image. For a host that loads features from baked NuGet packages, see [Package a modular ASP.NET Core app](modular-apps.md).
 
-Build a Linux container from a pinned Alpine base, then replay its lock. This example uses a local copy of the preview tool and downloads the base from Docker Hub.
+Build a Linux container from a pinned Alpine base, then replay its lock. This example uses a local copy of the tool and downloads the base from Docker Hub.
 
 ## Prerequisites
 
@@ -10,13 +10,12 @@ Build a Linux container from a pinned Alpine base, then replay its lock. This ex
 - Docker Engine and Buildx with an OCI exporter, such as a `docker-container` builder.
 - A shell, Git, and access to NuGet.org and Docker Hub for this example. Run the commands in Bash or Zsh.
 
-## Pack and install the preview tool
+## Pack and install the tool
 
 ```sh
 work=$(cd "$(mktemp -d)" && pwd -P)
 git clone https://github.com/valence-works/rivetline.git "$work/rivetline"
 repo="$work/rivetline"
-git -C "$repo" switch --detach 929b8230bd073c343dd4b07ce18ef14e405d0d4e
 
 dotnet restore "$repo/Rivetline.slnx" --locked-mode
 dotnet build "$repo/Rivetline.slnx" -c Release --no-restore
@@ -33,7 +32,7 @@ cat > "$work/NuGet.Config" <<EOF_CONFIG
 EOF_CONFIG
 
 dotnet tool install ValenceWorks.Rivetline.Cli \
-  --version 0.1.0-preview.1 \
+  --version "$(dotnet msbuild "$repo/src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj" -getProperty:Version)" \
   --tool-path "$work/bin" \
   --configfile "$work/NuGet.Config"
 ```
@@ -97,7 +96,7 @@ rivetline="$work/bin/rivetline"
 
 The first build creates `distribution.lock.json`, `greeting.oci.tar`, and `build-receipt.json`. Replay keeps the supplied lock bytes intact and writes a new archive and receipt under `replay`. Review the receipt before handing off any archive. On failure, a directory can contain a lock or partial artifacts without a success receipt.
 
-The [native SDK witness](https://github.com/valence-works/rivetline/blob/929b8230bd073c343dd4b07ce18ef14e405d0d4e/tests/test_real_build.sh) demonstrates importing from an empty Docker image store. It adds Docker import metadata to a copy for compatibility with the classic image store and keeps the original OCI archive intact.
+The [native SDK witness](../tests/test_real_build.sh) demonstrates importing from an empty Docker image store. It adds Docker import metadata to a copy for compatibility with the classic image store and keeps the original OCI archive intact.
 
 If you created a builder for this walkthrough, remove it when finished.
 

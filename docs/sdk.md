@@ -1,13 +1,13 @@
 # Use the C# SDK
 
-Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. The preview package can be packed locally from the [pinned source snapshot referenced by the quickstart](quickstart.md#pack-and-install-the-preview-tool).
+Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
 
 ```sh
 dotnet pack src/ValenceWorks.Rivetline \
   -c Release -p:RestoreLockedMode=true -o /path/to/local-feed
 ```
 
-Reference version `0.1.0-preview.1` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](https://github.com/valence-works/rivetline/tree/929b8230bd073c343dd4b07ce18ef14e405d0d4e/examples/LocalConsumer) and [native test script](https://github.com/valence-works/rivetline/blob/929b8230bd073c343dd4b07ce18ef14e405d0d4e/tests/test_real_build.sh) show the local feed mapping.
+Reference version `1.0.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
 
 ## Build a distribution
 

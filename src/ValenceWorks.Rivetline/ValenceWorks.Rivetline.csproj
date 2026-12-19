@@ -3,9 +3,14 @@
     <PackageId>ValenceWorks.Rivetline</PackageId>
     <Description>Build portable OCI distributions from recipes and locked NuGet inputs.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Authors>Valence Works</Authors>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/valence-works/rivetline</PackageProjectUrl>
+    <PackageTags>oci;docker;buildx;nuget;distribution</PackageTags>
     <RepositoryUrl>https://github.com/valence-works/rivetline</RepositoryUrl>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../docs/package.md" Pack="true" PackagePath="README.md" />
     <PackageReference Include="NuGet.Versioning" Version="7.9.0" />
   </ItemGroup>
   <ItemGroup>

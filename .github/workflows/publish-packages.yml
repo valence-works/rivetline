@@ -39,14 +39,14 @@ jobs:
           set -euo pipefail
           component='(0|[1-9][0-9]*)'
           core_pattern="^${component}\.${component}\.${component}$"
+          project_version="$(dotnet msbuild src/ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj -getProperty:Version)"
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             version="${RELEASE_TAG#v}"
-            if [[ ! "$version" =~ $core_pattern ]]; then
-              echo "::error::Use a stable release tag in vMAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH form."
+            if [[ ! "$version" =~ $core_pattern || "$RELEASE_TAG" != "v$project_version" ]]; then
+              echo "::error::Use vMAJOR.MINOR.PATCH matching the project version v$project_version."
               exit 1
             fi
           else
-            project_version="$(dotnet msbuild src/ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj -getProperty:Version)"
             base_version="${project_version%%-*}"
             if [[ ! "$base_version" =~ $core_pattern ]]; then
               echo "::error::The Rivetline project version must have a MAJOR.MINOR.PATCH core."

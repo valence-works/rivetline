@@ -4,11 +4,13 @@ The [Publish packages workflow](../.github/workflows/publish-packages.yml) build
 
 | GitHub event | Version | Destination |
 | --- | --- | --- |
-| Push to `main` | `0.1.0-preview.ci.42`, using the project’s version core and the workflow run number | Configured Feedz repository |
-| Publish a stable GitHub release tagged `v0.1.0` or `0.1.0` | `0.1.0`, built from the tagged revision | [NuGet.org](https://www.nuget.org/) |
+| Push to `main` | `1.0.0-preview.ci.42`, using the project’s version core and the workflow run number | Configured Feedz repository |
+| Publish a stable GitHub release tagged `v1.0.0` | `1.0.0`, built from the tagged revision | [NuGet.org](https://www.nuget.org/) |
 | Pull request changing the workflow | Preview-format version | GitHub Actions artifact |
 
-A tag push alone does not publish packages. GitHub prereleases skip publication. A stable release requires a three-part numeric version in its tag.
+A tag push alone does not publish packages. GitHub prereleases skip publication. Use a tag of the form `vMAJOR.MINOR.PATCH` matching the project version. Only version tags can access the NuGet environment.
+
+The first stable SDK and CLI version is `1.0.0`. Follow [Semantic Versioning](https://semver.org/). Increment the patch for compatible fixes, the minor for compatible additions and the major for breaking SDK, CLI or documented file contract changes. After release, advance the project version to the next intended version before publishing new previews. Studio and Cloud Preview have separate maturity and release cycles.
 
 ## Set up the registries
 

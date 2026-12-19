@@ -4,7 +4,7 @@ Rivetline builds Docker images for modular ASP.NET Core apps. Use its .NET tool 
 
 The same builder can assemble one or more Linux images from a recipe. It captures the selected inputs in a distribution lock, verifies the exported OCI archives, and writes one receipt when the whole build succeeds.
 
-**Availability.** The examples describe preview source at [commit `929b8230`](https://github.com/valence-works/rivetline/tree/929b8230bd073c343dd4b07ce18ef14e405d0d4e). Build `0.1.0-preview.1` into a local feed using the quickstart. The SDK and tool are unpublished.
+The SDK and .NET tool share a [version and release process](publishing.md). The quickstart uses an isolated local feed so you can test the exact checkout before publication.
 
 ## Start here
 
