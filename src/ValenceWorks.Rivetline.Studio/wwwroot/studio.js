@@ -689,7 +689,9 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
           empty.replaceChildren(p(result.inventory.folder ? 'No valid NuGet packages found in this folder or its subfolders.'
             : 'No packages have been uploaded to this source.'));
         } else {
-          empty.replaceChildren(p('No matching packages. Try another search.'));
+          empty.replaceChildren(p(!result.inventory && !prerelease.checked
+            ? 'No matching packages. Try another search or include prerelease versions.'
+            : 'No matching packages. Try another search.'));
         }
       } else if (!page.length) {
         message.textContent = nextOffset !== null ? 'No matches in this part of the feed. Try the next page or refine the search.'

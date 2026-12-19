@@ -382,18 +382,28 @@ In the local Studio, select items in **Trash** and choose **Delete permanently**
 | --- | --- | --- |
 | A public NuGet feed | **Connect NuGet feed** | Enter its service index, such as `https://api.nuget.org/v3/index.json`. Use NuGet v3 by default or select v2 for a legacy service endpoint. |
 | A private NuGet feed | **Connect NuGet feed** | Enter the HTTPS endpoint and the provider’s Basic authentication username and password or read token. Use **Update credentials** when rotating a token. |
-| A folder of `.nupkg` archives | **Connect folder** | Mount the host directory into the worker, then enter a relative folder. Use `.` for the root of the mount. |
+| A folder of `.nupkg` archives | **Connect folder** | In self-hosted Studio, browse the worker’s feed mount, open the folder you want and give the source a name. |
 | Individual package archives | **Create upload source** | Add the `.nupkg` files through **Add package archive**. |
 
 Feedz, Azure Artifacts, GitHub Packages, and registry proxies can use their NuGet endpoints and the provider’s supported Basic credentials. Interactive sign-in and provider-specific credential plugins are outside this connection flow. Read the provider’s instructions for choosing a token with package read access. [NuGet guidance for authenticated feeds](https://learn.microsoft.com/en-us/nuget/consume-packages/consuming-packages-authenticated-feeds)
 
-For a folder outside the default `.artifacts/local-feeds` mount:
+### Browse a mounted folder
+
+In self-hosted Studio, open **Explore → Packages → Connect folder** or use **Connections → Package sources → Connect folder**. Start at **Mount root**, select a subfolder, or choose **Enter path** if you know its relative location. The picker shows the number of `.nupkg` files directly in the current folder. Select **Connect folder** to include its subfolders too.
+
+The worker reads folders on the machine running Docker. Compose mounts `.artifacts/local-feeds` at `/feeds` by default. To use a different host directory, set `RIVETLINE_LOCAL_FEEDS` when you start Compose.
 
 ```bash
 RIVETLINE_LOCAL_FEEDS=/absolute/path/to/nuget-archives docker compose up -d
 ```
 
-The worker reads the mount without writing to it. Flat folders and hierarchical NuGet feeds work, including a network share already mounted on the Docker host.
+Compose mounts that directory read-only. For example, selecting `team` connects `/feeds/team` to `/absolute/path/to/nuget-archives/team`. Studio saves only `team` with the source. It skips symbolic links. A network share works if it is already mounted on the Docker host.
+
+**Explore → Packages** shows the worker path and the host path supplied by Compose. A relative host path is relative to the Compose project. If you override the volume mapping, match the worker’s `RIVETLINE_FEED_MOUNT_LABEL` to the host folder or leave it empty to hide the host path. This label is for display only. Anyone with access to local Studio can browse the mount, so mount only the directory you want to share.
+
+Studio Cloud offers NuGet feeds and uploads. You can import the relative location of a mounted source in a backup, but you cannot browse or connect to a server folder there.
+
+### Browse packages
 
 Open the source to browse its packages, or choose **Use in a recipe** to select several packages at once. Search by name or use case-insensitive ID patterns such as `Elsa.Activities.*` or `MyPackage.?`. The browser shows up to 20 results at a time. **Select page** adds the visible packages at the versions shown. Use **Versions** to choose a different pin. Your selections carry across pages, searches, and changes to the prerelease filter.
 

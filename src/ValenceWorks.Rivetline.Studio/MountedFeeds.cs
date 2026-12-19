@@ -1,7 +1,7 @@
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record MountedFolder(string Location, string WorkerPath, string? HostPath);
-internal sealed record FolderPage(MountedFolder Folder, string[] Children, int? NextOffset);
+internal sealed record FolderPage(MountedFolder Folder, string[] Children, int ArchiveCount, int? PreviousOffset, int? NextOffset);
 
 internal sealed partial class Workspace
 {
@@ -30,16 +30,20 @@ internal sealed partial class Workspace
         try
         {
             var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-            var names = new DirectoryInfo(path).EnumerateDirectories("*", options)
-                .Select(child =>
-                {
-                    token.ThrowIfCancellationRequested();
-                    return child.Name;
-                })
-                .Where(name => IsValidLocation(prefix + name))
-                .Order(StringComparer.OrdinalIgnoreCase).ThenBy(name => name, StringComparer.Ordinal)
-                .Skip(offset).Take(pageSize + 1).ToArray();
-            return new FolderPage(folder, names.Take(pageSize).ToArray(), names.Length > pageSize ? offset + pageSize : null);
+            var names = new List<string>();
+            var archives = 0;
+            foreach (var child in new DirectoryInfo(path).EnumerateFileSystemInfos("*", options))
+            {
+                token.ThrowIfCancellationRequested();
+                if (child is DirectoryInfo && IsValidLocation(prefix + child.Name))
+                    names.Add(child.Name);
+                else if (child is FileInfo && child.Extension.Equals(".nupkg", StringComparison.OrdinalIgnoreCase))
+                    archives++;
+            }
+            var children = names.Order(StringComparer.OrdinalIgnoreCase).ThenBy(name => name, StringComparer.Ordinal)
+                .Skip(offset).Take(pageSize).ToArray();
+            return new FolderPage(folder, children, archives, offset > 0 ? Math.Max(0, offset - pageSize) : null,
+                names.Count > offset + pageSize ? offset + pageSize : null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

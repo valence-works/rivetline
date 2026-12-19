@@ -1,6 +1,7 @@
 services:
   worker:
     environment:
+      RIVETLINE_FEED_MOUNT_LABEL: "${STUDIO_FEED_FIXTURE_ROOT}/folder"
       SSL_CERT_FILE: /fixture-ca.pem
     volumes:
       - "${STUDIO_FEED_FIXTURE_ROOT:?Set the Studio feed fixture directory}/ca-bundle.pem:/fixture-ca.pem:ro"

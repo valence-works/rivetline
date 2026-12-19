@@ -25,6 +25,10 @@ The local worker protects saved credentials. BuildKit needs its own pull access 
 
 ## Find out what a package provides
 
+In self-hosted Studio, [connect a mounted folder](studio.md#browse-a-mounted-folder) to explore packages on your worker. **Connected** means the worker could read the folder. If it becomes unavailable, check the mount and permissions, then choose **Retry search**.
+
+For mounted folders and uploads, the totals count distinct package IDs, their versions and prerelease versions across the source. Search and paging only change the rows. If all matches are prereleases, **Show prerelease packages** keeps your search and reveals them. An empty folder and a search with no matches have separate messages.
+
 1. Open **Packages**, choose a source or **Connect feed**, and search by ID or wildcard such as `Elsa.*`. Enable **Include prerelease versions** for preview feeds.
 2. Select a package ID to inspect the displayed version. For another version, choose **Versions**, select the version and choose **Inspect package**.
 3. Check the source, SHA-512, declared ACS contributions and host feature requirements. The worker reads bounded JSON metadata without loading package assemblies. An [application profile](studio.md#application-profiles) supplies the host manifest convention. A package can declare contributions, host features, both or neither.

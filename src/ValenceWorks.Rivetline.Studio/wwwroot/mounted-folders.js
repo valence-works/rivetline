@@ -16,6 +16,19 @@ export function chooseFolder({ api, node, button, p, label, task, navigate }) {
   });
   open('.');
 
+  function enterPath(path) {
+    current = null;
+    submit.disabled = true;
+    const input = node('input', { value: path, maxlength: 512, spellcheck: false });
+    const go = () => open(input.value.trim() || '.');
+    input.onkeydown = event => {
+      if (event.key === 'Enter') { event.preventDefault(); go(); }
+    };
+    picker.replaceChildren(label('Folder within the mount', input, 'For example, team/packages. Use . for the root.'),
+      node('div', { class: 'actions' }, button('Open folder', go), button('Back', () => open(path))));
+    input.select();
+  }
+
   async function open(path, offset = 0) {
     request?.abort();
     request = new AbortController();
@@ -27,7 +40,7 @@ export function chooseFolder({ api, node, button, p, label, task, navigate }) {
     try {
       const result = await api('/mounted-folders?' + new URLSearchParams({ path, offset }), undefined, signal);
       if (signal.aborted || !picker.isConnected) return;
-      const { folder, children, nextOffset } = result;
+      const { folder, children, archiveCount, previousOffset, nextOffset } = result;
       current = folder;
       const parts = folder.location === '.' ? [] : folder.location.split('/');
       const trail = node('nav', { class: 'folder-trail', 'aria-label': 'Selected folder' });
@@ -36,15 +49,18 @@ export function chooseFolder({ api, node, button, p, label, task, navigate }) {
         trail.append(level === parts.length ? node('span', { 'aria-current': 'location' }, part)
           : button(part, () => open(parts.slice(0, level).join('/') || '.'), 'text-action'));
       }
+      trail.append(button('Enter path', () => enterPath(folder.location), 'text-action folder-jump'));
       const list = node('div', { class: 'folder-list' });
       for (const child of children) {
         const row = button(child, () => open([...parts, child].join('/')), 'folder-row');
         row.append(node('span', { 'aria-hidden': 'true' }, '›'));
         list.append(row);
       }
-      if (!children.length) list.append(p('No subfolders here.', 'hint'));
+      if (archiveCount || !children.length) list.append(p(archiveCount
+        ? archiveCount.toLocaleString() + ' .nupkg ' + (archiveCount === 1 ? 'file' : 'files') + ' in this folder'
+        : 'No package archives or subfolders here.', 'hint'));
       const pages = node('div', { class: 'actions' },
-        offset ? button('Previous folders', () => open(path, Math.max(0, offset - 50))) : null,
+        previousOffset != null ? button('Previous folders', () => open(path, previousOffset)) : null,
         nextOffset != null ? button('Next folders', () => open(path, nextOffset)) : null);
       picker.replaceChildren(trail, list);
       if (pages.childElementCount) picker.append(pages);
@@ -52,6 +68,8 @@ export function chooseFolder({ api, node, button, p, label, task, navigate }) {
         node('span', {}, 'Worker folder'), node('code', {}, folder.workerPath),
         folder.hostPath ? [node('span', {}, 'Host folder'), node('code', {}, folder.hostPath)] : null));
       submit.disabled = false;
+      if (document.activeElement === document.body || document.activeElement === picker.closest('dialog'))
+        (list.querySelector('button') || name).focus({ preventScroll: true });
     } catch (error) {
       if (signal.aborted || !picker.isConnected) return;
       picker.replaceChildren(p(error.message, 'form-error'),

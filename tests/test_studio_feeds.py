@@ -26,6 +26,10 @@ def verify(origin, cli, proof):
     else:
         raise AssertionError("The private feed accepted an invalid credential.")
 
+    root = api(origin, "/mounted-folders")
+    assert "team" in root["children"] and root["folder"]["workerPath"] == "/feeds"
+    team = api(origin, "/mounted-folders?path=team")
+    assert team["folder"]["workerPath"] == "/feeds/team" and team["archiveCount"] == 1
     definitions = [
         {"name": "Public v3 fixture", "kind": "NuGet", "location": ROOT + "/public/index.json"},
         {"name": "Private v3 fixture", "kind": "NuGet", "location": ROOT + "/private/index.json",
@@ -52,6 +56,11 @@ def verify(origin, cli, proof):
             matches = api(origin, prefix + "/browse?" + query)
             assert [item["id"] for item in matches["packages"]] == [f"Rivetline.Browse.Item{i:02}" for i in range(5, 46, 10)]
             assert matches["nextOffset"] is None
+        if source["kind"] == "Folder":
+            stable = api(origin, prefix + "/browse")
+            assert not stable["packages"]
+            assert stable["inventory"] == {"packages": 1, "versions": 1, "prereleases": 1,
+                                             "hasMatchingPrereleases": True, "folder": team["folder"]}
         if source["authenticated"] or source["kind"] == "Folder":
             page = api(origin, prefix + "/browse?prerelease=true")
             assert PACKAGE in {item["id"] for item in page["packages"]}, page
