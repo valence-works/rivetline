@@ -17,6 +17,7 @@ services:
       target: worker
     environment:
       RIVETLINE_RECIPE_TEMPLATES: /config/recipe-templates.json
+      RIVETLINE_FEED_MOUNT_LABEL: "${RIVETLINE_LOCAL_FEEDS:-./.artifacts/local-feeds}"
       RIVETLINE_GIT_SYNC: "${RIVETLINE_GIT_SYNC:-false}"
       RIVETLINE_REGISTRY_PUBLISHING: "${RIVETLINE_REGISTRY_PUBLISHING:-true}"
       RIVETLINE_RUNTIME_VALIDATION: "${RIVETLINE_RUNTIME_VALIDATION:-true}"

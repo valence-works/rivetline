@@ -13,7 +13,8 @@ using NuGet.Versioning;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record FeedCredentials(string Username, string Secret);
-internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null);
+internal sealed record PackageInventory(int Packages, int Versions, int Prereleases, bool HasMatchingPrereleases, MountedFolder? Folder);
+internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null, PackageInventory? Inventory = null);
 internal sealed class FeedConnectionException(string message) : ArgumentException(message);
 
 internal interface IFeedSecrets
@@ -210,9 +211,6 @@ internal sealed class RemoteNuGet
 
 internal sealed partial class Workspace
 {
-    private readonly string mountedFeeds = Path.TrimEndingDirectorySeparator(
-        Path.GetFullPath(config["RIVETLINE_LOCAL_FEED_ROOT"] ?? "/feeds"));
-
     internal async Task<PackageSourceEntry> UpdateCredentialsAsync(Guid id, FeedCredentials credentials, CancellationToken token)
     {
         var source = GetSource(id);
@@ -255,13 +253,19 @@ internal sealed partial class Workspace
         if (source.Kind == FeedKind.NuGet)
             return remote.BrowseAsync(source, Credentials(source), query, prerelease, offset, pageSize, wildcard, token);
 
-        var page = Packages(id).Where(item => (prerelease || !NuGetVersion.Parse(item.Version).IsPrerelease) &&
-                (wildcard ? FileSystemName.MatchesSimpleExpression(query, item.Id) : item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        var packages = Packages(id);
+        var matches = packages.Where(item => wildcard ? FileSystemName.MatchesSimpleExpression(query, item.Id)
+            : item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        static bool IsPrerelease(PackageSelection item) => NuGetVersion.Parse(item.Version).IsPrerelease;
+        var page = matches.Where(item => prerelease || !IsPrerelease(item))
             .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
             .OrderBy(versions => versions.Key, StringComparer.OrdinalIgnoreCase)
             .Skip(offset).Take(pageSize + 1)
             .Select(versions => versions.MaxBy(item => NuGetVersion.Parse(item.Version), VersionComparer.VersionRelease)!).ToArray();
-        return Task.FromResult(new PackagePage(page.Take(pageSize).ToArray(), page.Length > pageSize ? offset + pageSize : null));
+        var inventory = new PackageInventory(packages.Select(item => item.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            packages.Count, packages.Count(IsPrerelease), matches.Any(IsPrerelease),
+            source.Kind == FeedKind.Folder ? DescribeFolder(ValidateFolderLocation(source.Location)) : null);
+        return Task.FromResult(new PackagePage(page.Take(pageSize).ToArray(), page.Length > pageSize ? offset + pageSize : null, inventory));
     }
 
     internal Task<PackageSelection[]> VersionsAsync(Guid id, string package, bool prerelease, CancellationToken token)
@@ -297,31 +301,6 @@ internal sealed partial class Workspace
         return address.AbsoluteUri;
     }
 
-    private string ResolveFolder(string? location)
-    {
-        var path = ValidateFolderLocation(location);
-        if (!Directory.Exists(path))
-            throw new FeedConnectionException("That folder is unavailable under the worker's mounted feeds directory.");
-        for (var directory = new DirectoryInfo(path); directory.FullName != mountedFeeds; directory = directory.Parent!)
-        {
-            if (directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                throw new FeedConnectionException("Choose a mounted folder without symbolic links in its path.");
-        }
-        return path;
-    }
-
-    private string ValidateFolderLocation(string? location)
-    {
-        if (string.IsNullOrWhiteSpace(location) || location.Length > 512 || Path.IsPathRooted(location)
-            || location.Contains('\\') || location.Any(char.IsControl))
-            throw new FeedConnectionException("Enter a folder relative to the mounted feeds directory. Use . for its root.");
-        var path = Path.GetFullPath(location, mountedFeeds);
-        var relative = Path.GetRelativePath(mountedFeeds, path);
-        if (relative == ".." || relative.StartsWith("../", StringComparison.Ordinal))
-            throw new FeedConnectionException("That folder is unavailable under the worker's mounted feeds directory.");
-        return path;
-    }
-
     private IEnumerable<(PackageSelection Package, string Path)> LocalArchives(PackageSourceEntry source)
     {
         if (source.Kind == FeedKind.NuGet)
@@ -332,6 +311,7 @@ internal sealed partial class Workspace
         var options = new EnumerationOptions
         {
             RecurseSubdirectories = source.Kind == FeedKind.Folder,
+            IgnoreInaccessible = source.Kind != FeedKind.Folder,
             AttributesToSkip = FileAttributes.ReparsePoint,
             MatchCasing = MatchCasing.CaseInsensitive
         };

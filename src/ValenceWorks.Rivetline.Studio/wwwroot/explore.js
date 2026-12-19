@@ -130,9 +130,11 @@ function packages(ui, page, params) {
   const choose = node('select', { 'aria-label': 'Package source' }, sources.map(s => new Option(s.name, s.id)));
   choose.onchange = () => navigate(root + 'packages?source=' + choose.value);
   const details = node('div', { class: 'explore-surface stack', hidden: true, 'aria-live': 'polite' });
-  const actions = node('div', { class: 'actions' }, button('Connect feed', connectFeed), link('Manage sources', '#/sources'));
+  const actions = node('div', { class: 'actions' }, button('Connect feed', connectFeed),
+    ui.cloud ? null : button('Connect folder', ui.connectFolder), link('Manage sources', '#/sources'));
   if (!source) return page.replaceChildren(ui.panel('Connect a package source',
-    p('Search a NuGet feed, browse a mounted folder or upload package archives.', 'hint'), actions));
+    p(ui.cloud ? 'Search a NuGet feed or upload package archives.'
+      : 'Search a NuGet feed, browse a mounted folder or upload package archives.', 'hint'), actions));
   choose.value = source.id;
   let generation = 0;
   const catalog = browsePackages(source, null, undefined, async item => {

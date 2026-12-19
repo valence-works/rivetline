@@ -96,7 +96,7 @@ internal sealed partial class Workspace
             await remote.CheckAsync(source, input.Credentials, token);
         }
         else if (source.Kind == FeedKind.Folder && input.Credentials is null)
-            ResolveFolder(source.Location);
+            source = source with { Location = DescribeFolder(ResolveFolder(source.Location)).Location };
         else if (source.Kind != FeedKind.Offline || source.Location is not null || source.Authenticated)
             throw new ArgumentException("Choose a supported package source type.");
 
@@ -138,8 +138,15 @@ internal sealed partial class Workspace
         var source = GetSource(id);
         if (source.BuiltIn)
             return [SamplePackage];
-        return LocalArchives(source).Select(item => item.Package).Where(package => !PackageInTrash(source, package)).Distinct()
-            .OrderBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Version).ToArray();
+        try
+        {
+            return LocalArchives(source).Select(item => item.Package).Where(package => !PackageInTrash(source, package)).Distinct()
+                .OrderBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.Version).ToArray();
+        }
+        catch (Exception error) when (source.Kind == FeedKind.Folder && error is IOException or UnauthorizedAccessException)
+        {
+            throw new FeedConnectionException("Cannot read all packages. Check the worker’s feed mount and permissions.");
+        }
     }
 
     private static bool PackageInTrash(PackageSourceEntry source, PackageSelection package) =>

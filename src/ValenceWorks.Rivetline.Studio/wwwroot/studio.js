@@ -1,5 +1,6 @@
 import { templatesPage, previewTemplates } from './templates.js';
 import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
+import { chooseFolder } from './mounted-folders.js';
 import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
 import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
@@ -233,6 +234,7 @@ function task(title, contents, action, callback) {
   element('dialog-error').textContent = '';
   element('dialog-submit').textContent = action;
   element('dialog-submit').hidden = false;
+  element('dialog-submit').disabled = false;
   element('dialog-submit').classList.remove('danger');
   submitTask = callback;
   element('task-dialog').showModal();
@@ -489,6 +491,8 @@ function trashPage() {
 }
 
 function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null) {
+  if (cloudWorkspace && source.kind === 'Folder')
+    return p('This source uses a folder on a self-hosted worker. Upload the packages or connect a NuGet feed instead.', 'hint');
   const manage = !inspect && !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
   const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Company.*' });
   const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
@@ -524,16 +528,23 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
     offsets[pageIndex + 1] = nextOffset;
     loadPage(pageIndex + 1);
   });
+  const summary = node('div', { class: 'feed-summary', hidden: true });
+  const reveal = button('Show prerelease packages', () => {
+    prerelease.checked = true;
+    searchFromStart();
+    prerelease.focus();
+  });
+  const empty = node('div', { class: 'catalog-empty', hidden: true, role: 'status' });
   const retry = button('Retry search', () => loadPage(pageIndex));
   retry.hidden = true;
   const headers = [...(selection ? ['Include'] : []), 'Package', 'Version', ''];
-  const root = node('div', { class: 'package-catalog stack' },
+  const root = node('div', { class: 'package-catalog stack' }, summary,
     node('div', { class: 'catalog-tools' }, query,
       node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
       button('Find exact ID', () => { searchFromStart(); showVersions(query.value.trim()); })),
     selection ? selectedDetails : null,
     versionPanel,
-    message, error, retry,
+    message, error, retry, empty,
     node('div', { class: 'table-panel' },
       selectPage ? node('div', { class: 'toolbar' }, selectPage) : null,
       node('div', { class: 'table-scroll', tabindex: 0, 'aria-label': 'Package results' },
@@ -542,6 +553,24 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
       node('div', { class: 'toolbar catalog-pagination' },
         node('div', { class: 'actions' }, previous, pageLabel, next)))
   );
+
+  const table = root.querySelector('.table-panel');
+
+  function showInventory(inventory) {
+    summary.hidden = !inventory;
+    if (!inventory) return;
+    const { packages, versions, prereleases, folder } = inventory;
+    const count = (n, label) => n.toLocaleString() + ' ' + label + (n === 1 ? '' : 's');
+    const totals = [count(packages, 'package'), count(versions, 'version'), count(prereleases, 'prerelease')].join(' · ');
+    summary.replaceChildren();
+    if (folder) {
+      summary.append(node('div', { class: 'feed-location' },
+        node('span', { class: 'status active' }, 'Connected'),
+        node('code', {}, folder.workerPath)));
+    }
+    summary.append(p(totals, 'hint'));
+    if (folder?.hostPath) summary.append(node('div', { class: 'feed-host hint' }, 'Host folder ', node('code', {}, folder.hostPath)));
+  }
 
   function updateSelection(notify = true) {
     if (!selection) return;
@@ -635,7 +664,8 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
     previous.disabled = next.disabled = true;
     nextOffset = null;
     page = [];
-    retry.hidden = true;
+    retry.hidden = empty.hidden = true;
+    table.hidden = true;
     renderRows();
     error.textContent = '';
     message.textContent = 'Loading packages…';
@@ -647,11 +677,30 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
       page = result.packages;
       nextOffset = result.nextOffset;
       renderRows();
-      message.textContent = page.length ? ''
-        : nextOffset !== null ? 'No matches in this part of the feed. Try the next page or refine the search.'
-        : index ? 'No more matching packages.' : 'No matching packages. Try another search or include prerelease versions.';
+      showInventory(result.inventory);
+      message.textContent = '';
+      table.hidden = !page.length && !index && nextOffset === null;
+      if (table.hidden) {
+        empty.hidden = false;
+        if (!prerelease.checked && result.inventory?.hasMatchingPrereleases) {
+          empty.replaceChildren(p(query.value.trim() ? 'Only prerelease versions match this search.'
+            : 'This source contains only prerelease versions.'), reveal);
+        } else if (result.inventory?.packages === 0) {
+          empty.replaceChildren(p(result.inventory.folder ? 'No valid NuGet packages found in this folder or its subfolders.'
+            : 'No packages have been uploaded to this source.'));
+        } else {
+          empty.replaceChildren(p('No matching packages. Try another search.'));
+        }
+      } else if (!page.length) {
+        message.textContent = nextOffset !== null ? 'No matches in this part of the feed. Try the next page or refine the search.'
+          : 'No more matching packages.';
+      }
     } catch (failure) {
       if (current !== searchSequence || !root.isConnected) return;
+      summary.replaceChildren();
+      summary.hidden = source.kind !== 'Folder';
+      if (!summary.hidden) summary.append(node('div', { class: 'feed-location' },
+        node('span', { class: 'status failed' }, 'Unavailable'), node('code', {}, source.location)));
       error.textContent = failure.message;
       message.textContent = '';
       retry.hidden = false;
@@ -672,6 +721,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
   query.addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchSequence++;
+    empty.hidden = true;
     pageRequest?.abort();
     closeVersions();
     page = [];
@@ -1319,16 +1369,7 @@ function connectFeed() {
 }
 
 function connectFolder() {
-  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Local team packages' });
-  const path = node('input', { required: true, maxlength: 512, value: '.', spellcheck: false });
-  task('Connect a mounted folder', [
-    p('Studio reads from the folder mounted by RIVETLINE_LOCAL_FEEDS in Docker Compose.', 'hint'),
-    label('Package source name', name),
-    label('Folder within the mount', path, 'Use . for the root or a subfolder such as team/packages.')
-  ], 'Connect folder', async () => {
-    const source = await api('/package-sources', { name: name.value, kind: 'Folder', location: path.value });
-    await navigate(directions('sources', source.id));
-  });
+  if (!cloudWorkspace) chooseFolder({ api, node, button, p, label, task, navigate });
 }
 
 function updateCredentials(source) {
@@ -1367,14 +1408,16 @@ function sourcesPage(id) {
         button(source.archived ? 'Restore package source' : 'Delete package source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
-    source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
+    source.location && (source.kind !== 'Folder' || source.archived) ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
     source.archived ? null : panel('Packages',
       link('Explore packages', '#/explore/packages?source=' + source.id), browsePackages(source))].filter(Boolean));
     return;
   }
-  view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
+  view.replaceChildren(heading('Package sources', cloudWorkspace
+    ? 'Connect a NuGet feed or upload package archives.'
+    : 'Connect remote feeds, browse mounted folders, or group uploaded NuGet archives.',
     [button('Set trusted dependency sources', () => dependencyRules().catch(showError)), button('Create upload source', createSource),
-      button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
+      cloudWorkspace ? null : button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
   table(['Package source', 'Type'], state.sources.filter(isVisible).map(item => ({
     id: item.id, name: item.name,
     search: item.name,
@@ -1598,7 +1641,7 @@ async function route() {
     if (section === 'explore') {
       breadcrumbs(section, ({ packages: 'Packages', capabilities: 'Capabilities' })[id] ?? 'Images');
       return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,
-        connectFeed, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
+        connectFeed, connectFolder, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
     }
     if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))

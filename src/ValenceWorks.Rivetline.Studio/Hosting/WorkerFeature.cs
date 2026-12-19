@@ -45,6 +45,8 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
         foreach (var feature in app.Services.GetServices<IWorkerFeature>())
             feature.MapEndpoints(api);
 
+        api.MapGet("/mounted-folders", (string? path, int? offset, Workspace workspace, CancellationToken token) =>
+            workspace.BrowseFolders(path ?? ".", offset ?? 0, token));
         api.MapGet("/catalogs", (CatalogClient client) => client.Sources());
         api.MapGet("/catalogs/{source}", (string source, CatalogClient client, CancellationToken token) => client.ListAsync(source, token));
         api.MapPost("/catalogs/{source}/{action}", (string source, string action, CatalogSelection selection,
