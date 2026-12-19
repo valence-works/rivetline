@@ -36,6 +36,9 @@ try
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
 
+    await BatchLauncherCheck.RunAsync();
+    Console.WriteLine("Passed Azure Batch host task and job cleanup checks.");
+
     await CheckTemplatesAsync();
     Console.WriteLine("Passed recipe template defaults, policy, persistence, backup and stale edits.");
 

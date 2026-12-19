@@ -33,11 +33,12 @@ internal sealed class AzureBatchBuildRunner(HttpClient http, TokenCredential ide
                             targetDedicatedNodes = 1,
                             taskSlotsPerNode = 1,
                             resizeTimeout = "PT10M",
+                            // The host task loads the private worker archive into the VM's Docker daemon.
+                            // Batch containerConfiguration would require containerSettings on every task.
                             virtualMachineConfiguration = new
                             {
                                 imageReference = new { publisher = "microsoft-dsvm", offer = "ubuntu-hpc", sku = "2204", version = "latest" },
-                                nodeAgentSKUId = "batch.node.ubuntu 22.04",
-                                containerConfiguration = new { type = "dockerCompatible" }
+                                nodeAgentSKUId = "batch.node.ubuntu 22.04"
                             }
                         }
                     }
@@ -50,8 +51,9 @@ internal sealed class AzureBatchBuildRunner(HttpClient http, TokenCredential ide
                 commandLine = """
                     /bin/bash -c 'set -euo pipefail;
                     curl --silent --show-error --fail --retry 3 "$RIVETLINE_IMAGE" -o worker.tar;
-                    docker load -i worker.tar;
-                    docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -e BUILDX_BUILDER=rivetline-job
+                    run_docker() { if [[ -w /var/run/docker.sock ]]; then docker "$@"; else sudo -n docker "$@"; fi; };
+                    run_docker load -i worker.tar;
+                    run_docker run --pull=never --rm -v /var/run/docker.sock:/var/run/docker.sock -e BUILDX_BUILDER=rivetline-job
                     rivetline-cloud-task:worker run-cloud-build "$RIVETLINE_INPUT" "$RIVETLINE_OUTPUT"'
                     """.ReplaceLineEndings(" "),
                 userIdentity = new { autoUser = new { scope = "task", elevationLevel = "admin" } },
