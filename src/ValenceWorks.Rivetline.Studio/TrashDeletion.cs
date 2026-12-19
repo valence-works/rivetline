@@ -189,9 +189,10 @@ internal sealed partial class Workspace
             var item = new TrashItem(TrashItemKind.Build, build.Id);
             if (!Includes(item))
                 continue;
-            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running || build.RuntimeValidation?.Active == true;
+            var isActive = build.Status is BuildStatus.Queued or BuildStatus.Running || build.RuntimeValidation?.Active == true || build.Push?.Active == true;
             entries.Add(new TrashDeletionEntry(item, $"{build.Edition.Name} · {build.CreatedAt:u}",
                 ["Build record and any stored inputs, image archives, locks, receipts, and CI bundles"],
+                build.Push?.Active == true ? "A registry push is pending." :
                 build.RuntimeValidation?.Active == true ? "Runtime validation is in progress." :
                     isActive ? "This build is queued or running." : null));
             if (!isActive)

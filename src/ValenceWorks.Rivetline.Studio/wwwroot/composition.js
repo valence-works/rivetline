@@ -1,3 +1,4 @@
+import { buildControl, choosePush } from './registries.js';
 import { inspectComposition } from './inspection.js';
 import { savePreset } from './presets.js';
 import { capabilityKey, provides } from './capabilities.js';
@@ -227,7 +228,9 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
       content.querySelector('aside .panel').insertBefore(error, next.parentElement);
       edit();
     });
-    const approve = button('Approve and build', () => persist(true, approve, back), 'primary');
+    const approve = button('Approve and build', () => persist(true, null, approve, back), 'primary');
+    const control = buildControl(ui, approve, () => choosePush(ui, name.value, Object.keys(review.contexts),
+      push => persist(true, push, approve, back)));
     const included = panel(baseName, inspect('core'), p('Server and Elsa Studio on Linux ARM64', 'hint'),
       node('div', { class: 'stack' }, installation(review)));
     const changes = panel('Changes to Core', node('div', { class: 'stack' },
@@ -242,10 +245,10 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
       customized ? p('Check your explicit overrides in Advanced before approving.', 'hint') : null));
     view.replaceChildren(heading('Review build', name.value), node('div', { class: 'detail-grid pilot' },
       node('div', {}, changes, details(review)), node('aside', {}, included, error,
-        node('div', { class: 'actions' }, approve, back))));
+        node('div', { class: 'actions' }, control, back))));
   }
 
-  async function persist(build, ...buttons) {
+  async function persist(build, push, ...buttons) {
     if (busy || (!build && !name.reportValidity()) || (build && !review)) return;
     busy = true;
     error.textContent = '';
@@ -256,7 +259,7 @@ export function coreEditor(ui, recipe, current, { addScheduling, local, deriving
       saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
         name: name.value, platform: 'linux/arm64', composition: intent
       });
-      if (build) await startBuild(saved);
+      if (build) await startBuild(saved, push);
       else {
         await navigate(directions('recipes', saved.id), 'Draft saved.');
       }

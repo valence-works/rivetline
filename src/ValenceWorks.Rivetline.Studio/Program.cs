@@ -30,11 +30,14 @@ if (workerMode)
     builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio")
         .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(secretRoot, "keys")));
     builder.Services.AddSingleton(services => new FeedSecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton(services => new RegistrySecrets(secretRoot, services.GetRequiredService<IDataProtectionProvider>()));
+    builder.Services.AddSingleton<ImagePublisher>();
     builder.Services.AddSingleton<RemoteNuGet>();
     builder.Services.AddSingleton<IDistributionBuilder, DistributionBuilder>();
     builder.Services.AddSingleton<Workspace>();
     builder.Services.AddSingleton<BuildQueue>();
     builder.Services.AddHostedService(services => services.GetRequiredService<BuildQueue>());
+    builder.Services.AddHostedService(services => services.GetRequiredService<ImagePublisher>());
     builder.Services.AddSingleton<RuntimeValidator>();
     builder.Services.AddHostedService(services => services.GetRequiredService<RuntimeValidator>());
 }
@@ -168,6 +171,19 @@ if (workerMode)
     api.MapGet("/editions/{id:guid}/builds", (Guid id, Workspace workspace) => workspace.Builds(id));
     api.MapPost("/editions/{id:guid}/builds", async (Guid id, string? approval, BuildQueue queue, CancellationToken token) =>
         Results.Accepted(value: await queue.EnqueueAsync(id, approval, token)));
+    api.MapGet("/registries", (Workspace workspace) => workspace.Registries());
+    api.MapPost("/registries", (RegisterRegistry input, Workspace workspace) => workspace.Register(input));
+    api.MapPost("/registries/{id:guid}/credentials", (Guid id, FeedCredentials input, Workspace workspace) =>
+        workspace.ChangeRegistry(id, input));
+    api.MapPost("/registries/{id:guid}/remove", (Guid id, Workspace workspace) => workspace.ChangeRegistry(id, null));
+    api.MapPost("/editions/{id:guid}/build-and-push", async (Guid id, string? approval, PushRequest input, BuildQueue queue, CancellationToken token) =>
+        Results.Accepted(value: await queue.EnqueueAsync(id, approval, token, input)));
+    api.MapPost("/builds/{id:guid}/push", (Guid id, PushRequest input, Workspace workspace, ImagePublisher publisher) =>
+    {
+        var job = workspace.QueuePush(id, input);
+        publisher.Enqueue(job);
+        return Results.Accepted(value: job);
+    });
     api.MapGet("/builds", (Workspace workspace) => workspace.Builds());
     api.MapGet("/builds/{id:guid}", (Guid id, Workspace workspace) => workspace.Build(id));
     api.MapPost("/builds/{id:guid}/validate-runtime", (Guid id, RuntimeValidator validator) =>

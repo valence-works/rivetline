@@ -21,6 +21,7 @@ internal sealed partial class Workspace
             if (build.Archived || build.Status != BuildStatus.Verified || build.Edition.Composition?.Preset != "elsa-core" ||
                 build.Receipt?.Targets.SingleOrDefault(t => t.Name == "server") is not { } target)
                 throw new ArgumentException("Choose a verified Elsa Core build outside Trash.");
+            if (build.Push?.Active == true) throw new ArgumentException("Wait for the registry push to finish.");
             if (build.RuntimeValidation?.Active == true)
                 throw new ArgumentException("This build already has a runtime check in progress.");
             var queued = build with { RuntimeValidation = new(Guid.NewGuid(), target.ImageManifestDigest,

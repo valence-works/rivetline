@@ -3,7 +3,7 @@ using System.Threading.Channels;
 namespace ValenceWorks.Rivetline.Studio;
 
 // Based on the Nuplane Image Builder workbench's job and progress model.
-internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder builder, ILogger<BuildQueue> logger) : BackgroundService
+internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder builder, ImagePublisher publisher, ILogger<BuildQueue> logger) : BackgroundService
 {
     private readonly Channel<StudioBuild> jobs = Channel.CreateUnbounded<StudioBuild>(new UnboundedChannelOptions { SingleReader = true });
 
@@ -13,9 +13,9 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
         return base.StartAsync(cancellationToken);
     }
 
-    internal async Task<StudioBuild> EnqueueAsync(Guid edition, string? approval, CancellationToken token)
+    internal async Task<StudioBuild> EnqueueAsync(Guid edition, string? approval, CancellationToken token, PushRequest? push = null)
     {
-        var build = await workspace.QueueBuildAsync(edition, approval, token);
+        var build = await workspace.QueueBuildAsync(edition, approval, token, push);
         jobs.Writer.TryWrite(build);
         return build;
     }
@@ -37,7 +37,10 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
             var recipe = await workspace.PrepareAsync(running, progress, token);
             var result = await builder.BuildAsync(new DistributionBuildRequest(
                 recipe, workspace.Output(job.Id), Progress: progress), token);
-            workspace.Save(running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Receipt = result.Receipt });
+            var verified = running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion,
+                Receipt = result.Receipt, Push = running.Push is { } push ? push with { Status = PushStatus.Queued } : null };
+            workspace.Save(verified);
+            if (verified.Push is not null) publisher.Enqueue(verified);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

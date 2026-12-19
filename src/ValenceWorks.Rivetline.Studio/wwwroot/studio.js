@@ -1,3 +1,4 @@
+import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
 import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
@@ -9,7 +10,7 @@ import { catalogPage } from './catalog.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -20,7 +21,7 @@ const phases = {
   Completion: 'Receipt committed'
 };
 const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
-const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build);
+const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build) || publishing(build);
 const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
 let pageChange = 0;
 let refreshTimer;
@@ -255,9 +256,11 @@ async function navigate(hash, message, error = false) {
   }
 }
 
-async function startBuild(recipe) {
+const registryUi = { api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
+
+async function startBuild(recipe, push) {
   const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
-  const job = await api('/editions/' + recipe.id + '/builds' + query, {});
+  const job = await api('/editions/' + recipe.id + (push ? '/build-and-push' : '/builds') + query, push ?? {});
   await navigate(directions('builds', job.id));
 }
 
@@ -835,7 +838,7 @@ async function recipePage(id, query, token, deriving = false) {
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
     return coreEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
-      duplicate, archiveTask, startBuild, formatTime, status, notice, task }, recipe, () => pageChange === token,
+      duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addScheduling: query.get('add') === 'scheduling', local, deriving, capabilities, add, mappings, mapping });
   }
   const samplePreset = query.get('preset') === 'hello';
@@ -986,6 +989,14 @@ async function recipePage(id, query, token, deriving = false) {
   showPlatforms();
   showShells();
 
+  let pendingPush;
+  const control = buildControl(registryUi, submit, () => {
+    if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
+    choosePush(registryUi, name.value, null, push => {
+      pendingPush = push;
+      try { form.requestSubmit(submit); } finally { pendingPush = null; }
+    });
+  });
   const form = node('form', {},
     panel('Choose what to build', node('div', { class: 'fields' },
       label('Recipe name', name), label('Target platform', platform),
@@ -998,11 +1009,12 @@ async function recipePage(id, query, token, deriving = false) {
     startup.panel,
     panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField))),
     error,
-    node('div', { class: 'actions action-foot' }, submit, save)
+    node('div', { class: 'actions action-foot' }, control, save)
   );
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (resolving) return;
+    const push = pendingPush;
     const request = dependencyRequest();
     if (event.submitter?.value === 'review') {
       await resolveDependencies(request);
@@ -1023,7 +1035,7 @@ async function recipePage(id, query, token, deriving = false) {
         startup: startup.input(),
         shellsJson: mode.value === 'custom' ? shells.value : null
       });
-      if (event.submitter === submit) await startBuild(saved);
+      if (event.submitter === submit) await startBuild(saved, push);
       else {
         await navigate(directions('recipes', saved.id));
         notice('Recipe saved.');
@@ -1275,7 +1287,7 @@ function runtimePanel(build, token) {
     check ? node('div', { class: 'pills action-foot', role: 'status' }, status(check.status),
       p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking Server readiness…')),
       p(formatTime(check.updatedAt), 'hint')) : null,
-    build.archived || validating(build) ? null : node('div', { class: 'actions action-foot' }, run));
+    build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
 }
 
 function buildPage(id, token) {
@@ -1284,10 +1296,11 @@ function buildPage(id, token) {
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
       id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status].join(' '),
+      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
       columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
         build.edition.platform, [status(build.status), build.runtimeValidation
-          ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null]]
+          ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
+          build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
     })), 'Search builds', 'builds'));
     if (state.builds.some(build => !build.archived && activeBuild(build))) scheduleBuildRefresh(token);
     return;
@@ -1298,12 +1311,20 @@ function buildPage(id, token) {
   const phase = phases[build.phase];
   const targets = build.receipt?.targets ?? [];
   const image = targets[0];
+  const targetLabel = target => target.name.charAt(0).toUpperCase() + target.name.slice(1);
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
-    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : (target.name === 'server' ? 'Server OCI' : 'Elsa Studio OCI'),
+    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
       '/api/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  actions.push(button(build.archived ? 'Restore build' : 'Delete build',
+  if (image && !build.archived && !activeBuild(build)) {
+    actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
+      choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
+        await api('/builds/' + id + '/push', input);
+        if (pageChange === token) await route();
+      }, build.push ?? null)));
+  }
+  if (!publishing(build)) actions.push(button(build.archived ? 'Restore build' : 'Delete build',
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
   view.replaceChildren(...[heading(build.edition.name + ' build',
     (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
@@ -1313,10 +1334,11 @@ function buildPage(id, token) {
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
+    build.push ? pushPanel(registryUi, build.push) : null,
     build.status === 'Verified' && build.edition.composition?.preset === 'elsa-core' &&
       targets.some(t => t.name === 'server') && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
     ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
-      (target.name === 'server' ? 'Server image' : 'Elsa Studio image'),
+      targetLabel(target) + ' image',
       definitions([['Archive', target.archive], ['Platform', target.platform],
         ['Manifest digest', node('code', {}, target.imageManifestDigest)],
         ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
@@ -1358,7 +1380,7 @@ function scheduleBuildRefresh(token, id) {
 
 function buildSignature(id, builds) {
   return builds.filter(build => !id || build.id === id)
-    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status].join('/')).join('|');
+    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status, build.push?.status, build.push?.images.filter(i => i.digest).length].join('/')).join('|');
 }
 
 function backupsPage() {
@@ -1492,6 +1514,7 @@ async function route() {
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
+    else if (section === 'registries') await registryPage(registryUi);
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();
     else if (section === 'trash') trashPage();

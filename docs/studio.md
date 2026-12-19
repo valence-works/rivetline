@@ -269,6 +269,16 @@ docker run --rm -p 8080:8080 --env RIVETLINE_FEED_PRIVATE your-image:tag
 
 Nuplane resolves the requested packages against the chosen feeds with the baked lock enforced. It records the combined graph in `/app/.nuplane/startup.lock.json`, then loads it under strict locking. Startup fails if it cannot restore the additional graph or preserve the baked pins. Additional packages and their dependencies are downloaded at deployment and are excluded from the image’s distribution lock. CI can still replay the image build offline from the exported bundle.
 
+## Push verified images to a container registry
+
+1. Open **Advanced → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
+2. For Docker Hub, use `docker.io`, your username or organization as the namespace, and your Docker username and a write-enabled access token. For Azure Container Registry, use the registry's login server (for example `myteam.azurecr.io`) and a client ID and secret with permission to push. A namespace can prefix all repositories. Leave both credential fields empty only for registries that permit anonymous uploads.
+3. On the recipe’s final build button, open the arrow and choose **Build & Push**. You can also use **Push to registry** on a verified build. Choose a registry, enter one repository per target and a shared tag, then review the full image references before confirming. Check repository visibility and existing tags. The registry may allow the tag to be overwritten.
+
+The main Build action stays local. Studio checks every archive against the receipt before uploading and confirms each remote manifest digest. A failed push leaves the verified build available. Earlier targets may already be published. Check the per-image results, use **Update credentials** if needed, and select **Retry push** to publish again without rebuilding. Studio records the most recent attempt and never automatically resumes an interrupted push.
+
+Registry connections are local to the Studio instance. The worker encrypts credentials in its credentials volume. Protect that volume because it also holds the encryption keys. Register destinations again after moving a workspace. Backups and CI bundles omit connections and credentials. Removing a registry leaves published images intact.
+
 ## Replay a Studio build in CI
 
 Extract the entire bundle. From the extracted directory on a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
