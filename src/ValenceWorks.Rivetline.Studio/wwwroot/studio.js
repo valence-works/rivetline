@@ -1,0 +1,1716 @@
+import { app, targetName, useApplication } from './application.js';
+import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
+import { contributionsPage } from './contributions.js';
+import { hostMappings } from './mappings.js';
+import { capabilityEditor, capabilityKey } from './capabilities.js';
+import { compositionEditor } from './composition.js';
+import { inspectComposition } from './inspection.js';
+import { sharedCatalogs } from './shared-catalogs.js';
+import { catalogPage } from './catalog.js';
+import { hostPairsPage } from './host-pairs.js';
+import { repositoriesPage } from './repositories.js';
+
+const element = id => document.getElementById(id);
+const view = element('view');
+const zero = '00000000-0000-0000-0000-000000000000';
+const sections = { registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+  repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
+const phases = {
+  Inputs: 'Preparing recipe inputs',
+  PackageResolution: 'Verifying baked packages',
+  BaseResolution: 'Checking the pinned base image',
+  Assembly: 'Assembling the image with Buildx',
+  ArtifactVerification: 'Verifying the OCI archive',
+  Completion: 'Receipt committed'
+};
+const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
+const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build) || publishing(build);
+const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
+let pageChange = 0;
+let refreshTimer;
+let submitTask;
+let apiRoot = '/api';
+let cloudWorkspace;
+const cloudSections = new Set(['recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+let listState = { query: '', selected: new Set() };
+
+function node(tag, attributes = {}, ...children) {
+  const part = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith('on')) part.addEventListener(name.slice(2), value);
+    else if (typeof value === 'boolean') part.toggleAttribute(name, value);
+    else if (value !== undefined && value !== null) part.setAttribute(name, value);
+  }
+  part.append(...children.flat().filter(child => child !== null && child !== undefined));
+  return part;
+}
+
+const p = (text, className = '') => node('p', { class: className }, text);
+const label = (title, input, hint) => node('label', { class: 'field' }, title, input, hint ? node('span', { class: 'hint' }, hint) : null);
+const link = (text, href, className = 'entity') => node('a', { href, class: className }, text);
+const button = (text, onclick, className = '') => node('button', { type: 'button', onclick, class: className }, text);
+const primaryLink = (text, href) => link(text, href, 'button primary');
+const status = text => node('span', { class: 'status ' + text.toLowerCase() }, text);
+const isVisible = entry => !entry.archived;
+const directions = (section, id) => '#/' + section + (id ? '/' + id : '');
+const baseById = id => state.bases.find(base => base.id === (id ?? zero));
+const sourceById = id => id === zero ? state.settings.sampleSource : state.sources.find(source => source.id === id);
+const formatTime = value => new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const shortReference = value => value.split('@')[0];
+const latestBuild = id => state.builds.find(build => !build.archived && build.edition.id === id);
+const sourceType = source => source.builtIn ? 'Built-in sample'
+  : source.kind === 'Folder' ? 'Mounted folder'
+  : source.kind === 'NuGet' ? 'NuGet v' + source.protocol + (source.authenticated ? ' · Authenticated' : ' · Anonymous')
+  : 'Uploaded archives';
+
+async function api(path, body, signal) {
+  const post = body !== undefined;
+  const response = await fetch(apiRoot + path, post ? {
+    method: 'POST',
+    headers: {
+      'X-Rivetline-Studio': '1',
+      'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json'
+    },
+    body: body instanceof Blob ? body : JSON.stringify(body)
+  } : { signal });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || 'Studio could not complete this request.');
+  }
+  return response.json();
+}
+
+function notice(text = '', error = false) {
+  element('notice').textContent = text;
+  element('notice').classList.toggle('error', error);
+}
+
+function showError(error) {
+  notice(error.message, true);
+}
+
+function connection(ready) {
+  element('connection-dot').classList.toggle('ready', ready);
+  element('connection').textContent = ready ? (cloudWorkspace ? 'Cloud workspace connected' : 'Local worker connected') : 'Worker unavailable';
+}
+
+function heading(title, description, actions = []) {
+  return node('div', { class: 'page-title' },
+    node('div', {}, node('h1', {}, title), description ? p(description) : null),
+    node('div', { class: 'actions' }, actions)
+  );
+}
+
+function breadcrumbs(section, detail) {
+  const main = link(sections[section], directions(section), '');
+  const list = detail ? [main, node('span', { 'aria-hidden': 'true' }, '/'), node('span', { 'aria-current': 'page' }, detail)]
+    : [node('span', { 'aria-current': 'page' }, sections[section])];
+  element('breadcrumbs').replaceChildren(...list);
+  for (const item of element('navigation').querySelectorAll('a')) {
+    if (item.dataset.section === section) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+}
+
+function panel(title, ...children) {
+  return node('section', { class: 'panel' }, node('h2', {}, title), children);
+}
+
+function definitions(rows, className = '') {
+  return node('dl', { class: className }, rows.flatMap(([term, value]) => [node('dt', {}, term), node('dd', {}, value)]));
+}
+
+function table(headers, rows, searchLabel, section) {
+  const saved = section ? listState : { query: '', selected: new Set() };
+  const restoringTrash = section === 'trash';
+  const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel, value: saved.query });
+  const body = node('tbody');
+  const entries = new Set(rows.map(row => row.id));
+  for (const id of saved.selected) {
+    if (!entries.has(id)) saved.selected.delete(id);
+  }
+  const selectShown = section ? node('input', { type: 'checkbox', 'aria-label': 'Select all matching items' }) : null;
+  const count = node('span', { class: 'hint', role: 'status' });
+  const clear = button('Clear selection', () => {
+    saved.selected.clear();
+    for (const checkbox of boxes.values()) checkbox.checked = false;
+    updateSelection();
+    search.focus();
+  });
+  const action = button(restoringTrash ? 'Restore selected' : 'Move to Trash', async () => {
+    const chosen = rows.filter(row => saved.selected.has(row.id));
+    if (!restoringTrash) {
+      bulkTrashTask(section, chosen, saved);
+      return;
+    }
+    restoring = true;
+    updateSelection();
+    try {
+      await restoreSelected(chosen, saved);
+    } catch (error) {
+      if (listState === saved) showError(error);
+    } finally {
+      restoring = false;
+      updateSelection();
+    }
+  });
+  const purge = restoringTrash && state.settings.permanentTrash
+    ? button('Delete permanently', event => showTrashDeletion(event.currentTarget, false, rows.filter(row => saved.selected.has(row.id))))
+    : null;
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action, purge);
+  const boxes = new Map();
+  let visible = [];
+  let restoring = false;
+
+  function updateSelection() {
+    if (!section) return;
+    const shown = visible.filter(row => saved.selected.has(row.id)).length;
+    const hidden = saved.selected.size - shown;
+    selectShown.disabled = visible.length === 0;
+    selectShown.checked = shown > 0 && shown === visible.length;
+    selectShown.indeterminate = shown > 0 && shown < visible.length;
+    count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
+    clear.hidden = saved.selected.size === 0;
+    action.disabled = clear.hidden || restoring;
+    if (purge) purge.disabled = action.disabled;
+    if (restoringTrash) action.textContent = restoring ? 'Restoring…' : 'Restore selected';
+  }
+
+  selectShown?.addEventListener('change', () => {
+    for (const [id, checkbox] of boxes) {
+      checkbox.checked = selectShown.checked;
+      if (checkbox.checked) saved.selected.add(id);
+      else saved.selected.delete(id);
+    }
+    updateSelection();
+  });
+
+  function update() {
+    saved.query = search.value;
+    const query = saved.query.toLowerCase().trim();
+    visible = rows.filter(row => row.search.toLowerCase().includes(query));
+    boxes.clear();
+    body.replaceChildren(...(visible.length
+      ? visible.map(row => {
+        const cells = row.columns.map(value => node('td', {}, value));
+        if (section) {
+          const checkbox = node('input', { type: 'checkbox', 'aria-label': 'Select ' + row.name, checked: saved.selected.has(row.id) });
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) saved.selected.add(row.id);
+            else saved.selected.delete(row.id);
+            updateSelection();
+          });
+          boxes.set(row.id, checkbox);
+          cells.unshift(node('td', { class: 'selection-cell' }, checkbox));
+        }
+        return node('tr', {}, cells);
+      })
+      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No items match this view.'))]));
+    updateSelection();
+  }
+
+  search.addEventListener('input', update);
+  update();
+  return node('section', { class: 'table-panel' },
+    node('div', { class: 'toolbar' }, search, section ? actions : null),
+    node('div', { class: 'table-scroll' }, node('table', { class: section ? 'selectable-table' : '' },
+      node('thead', {}, node('tr', {}, section ? node('th', { scope: 'col', class: 'selection-cell' }, selectShown) : null,
+        headers.map(title => node('th', { scope: 'col' }, title)))), body
+    ))
+  );
+}
+
+function task(title, contents, action, callback) {
+  element('dialog-title').textContent = title;
+  element('dialog-body').replaceChildren(node('div', { class: 'stack' }, contents));
+  element('dialog-error').textContent = '';
+  element('dialog-submit').textContent = action;
+  element('dialog-submit').hidden = false;
+  element('dialog-submit').classList.remove('danger');
+  submitTask = callback;
+  element('task-dialog').showModal();
+}
+
+element('close-dialog').addEventListener('click', () => element('task-dialog').close());
+element('task-dialog').addEventListener('close', () => {
+  if (element('task-dialog').open) return;
+  element('dialog-body').replaceChildren();
+  submitTask = null;
+});
+element('task-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const submit = element('dialog-submit');
+  submit.disabled = true;
+  element('dialog-error').textContent = '';
+  try {
+    const close = await submitTask();
+    if (close === false) return;
+    element('task-dialog').close();
+  } catch (error) {
+    element('dialog-error').textContent = error.message;
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+async function navigate(hash, message, error = false) {
+  if (location.hash === hash) {
+    await route();
+    if (message) notice(message, error);
+  } else {
+    if (message) window.addEventListener('hashchange', () => notice(message, error), { once: true });
+    location.hash = hash;
+  }
+}
+
+const registryUi = { api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
+
+async function startBuild(recipe, push) {
+  const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
+  const job = await api('/editions/' + recipe.id + (push ? '/build-and-push' : '/builds') + query, push ?? {});
+  await navigate(directions('builds', job.id));
+}
+
+async function buildHello(event) {
+  event.currentTarget.disabled = true;
+  const control = event.currentTarget;
+  try {
+    const saved = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
+    if (saved) {
+      await navigate(directions('recipes', saved.id));
+      return;
+    }
+    const hello = await api('/editions', { name: 'Hello', platform: state.settings.defaultPlatform, helloEnabled: true });
+    await startBuild(hello);
+  } catch (error) {
+    showError(error);
+  } finally {
+    control.disabled = false;
+  }
+}
+
+function recipesPage() {
+  const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
+  const sample = hello ? 'Open Hello' : 'Build Hello sample';
+  const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
+  const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const rows = state.recipes.filter(isVisible).map(recipe => {
+    const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
+      (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
+      (recipe.composition.capabilities ?? []).map(c => ' + ' + c.title).join('') } : baseById(recipe.baseId);
+    const build = latestBuild(recipe.id);
+    return {
+      id: recipe.id, name: recipe.name,
+      search: [recipe.name, base?.name, recipe.platform].join(' '),
+      columns: [
+        link(recipe.name, directions('recipes', recipe.id)),
+        base?.name ?? 'Unknown base',
+        recipe.platform,
+        build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'
+      ]
+    };
+  });
+  view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
+    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
+      : node('section', { class: 'empty' }, node('h2', {}, 'No active recipes'),
+        state.recipes.length ? link('Find deleted recipes in Trash', directions('trash')) : null));
+}
+
+function duplicate(recipe) {
+  const name = node('input', { required: true, maxlength: 60, value: (recipe.name + ' copy').slice(0, 60) });
+  task('Create a variant', [
+    p('Start from the same base image, packages, and shell settings. You can change them in the new recipe.', 'hint'),
+    label('New recipe name', name)
+  ], 'Create variant', async () => {
+    const copy = await api('/editions/' + recipe.id + '/duplicate', { name: name.value });
+    await navigate(directions('recipes', copy.id));
+  });
+}
+
+const trashTypes = {
+  recipes: ['recipe', '/editions', 'Build history stays available. Restore deleted recipes to edit them or start a new build.'],
+  bases: ['base image', '/bases', 'Existing recipes keep access to their pinned base images. Restore deleted base images to use them in new recipes.'],
+  sources: ['package source', '/package-sources', 'Existing recipes retain their saved inputs. Restore any trusted sources or update the source rules before resolving dependencies again.'],
+  builds: ['build', '/builds', 'Running builds can finish. Restore deleted builds to download their artifacts.'],
+  packages: ['package version', '/package-sources', 'Existing recipes that use this version keep its archive. Fresh dependency resolution and package selection skip it.']
+};
+
+function confirmTrash() {
+  element('dialog-submit').classList.add('danger');
+  element('close-dialog').focus();
+}
+
+function bulkTrashTask(section, rows, saved) {
+  const [type, endpoint, effect] = trashTypes[section];
+  const plural = type + 's';
+  const count = rows.length + ' ' + (rows.length === 1 ? type : plural);
+  task('Move ' + count + ' to Trash?', [
+    node('ul', { class: 'trash-confirmation-list' }, rows.map(row => node('li', {}, row.name))),
+    p(effect, 'hint')
+  ], 'Move to Trash', async () => {
+    const result = await api(endpoint + '/trash', { ids: rows.map(row => row.id) });
+    for (const id of result.moved) saved.selected.delete(id);
+    const skipped = rows.filter(row => result.notMoved.includes(row.id));
+    if (listState !== saved) return;
+    await route();
+    const moved = result.moved.length;
+    const message = 'Moved ' + moved + ' ' + (moved === 1 ? type : plural) + ' to Trash.';
+    notice(skipped.length ? message + ' Could not move ' + skipped.map(row => row.name).join(', ') + '.' : message, Boolean(skipped.length));
+  });
+  confirmTrash();
+}
+
+function trashItemKey(item) {
+  return JSON.stringify([item.kind, item.id, item.package?.id, item.package?.version]);
+}
+
+async function restoreSelected(rows, saved) {
+  const result = await api('/trash/restore', { items: rows.map(row => row.item) });
+  const restored = new Set(result.restored.map(trashItemKey));
+  const skipped = rows.filter(row => !restored.has(row.id));
+  for (const id of restored) saved.selected.delete(id);
+  if (listState !== saved) return;
+  await route();
+  if (listState !== saved) return;
+  const message = 'Restored ' + restored.size + (restored.size === 1 ? ' item.' : ' items.');
+  notice(skipped.length ? message + ' Could not restore ' + skipped.map(row => row.name).join(', ') + '.' : message, Boolean(skipped.length));
+  view.querySelector('input[type="search"]')?.focus();
+}
+
+async function showTrashDeletion(control, all, rows = []) {
+  const saved = listState;
+  control.disabled = true;
+  const request = { all, items: rows.map(row => row.item) };
+  try {
+    const preview = await api('/trash/delete-preview', request);
+    if (listState !== saved || element('task-dialog').open) return;
+    const ready = preview.entries.filter(entry => !entry.blockedBy);
+    const blocked = preview.entries.filter(entry => entry.blockedBy);
+    const types = { Recipe: 'Recipe', BaseImage: 'Base image', PackageSource: 'Package source', Build: 'Build', PackageVersion: 'Package version' };
+    const itemList = entries => node('ul', { class: 'purge-list' }, entries.map(entry => node('li', {},
+      node('div', {}, entry.name, node('small', { class: 'hint' }, ' · ' + types[entry.item.kind])),
+      entry.blockedBy ? p(entry.blockedBy, 'hint') : node('ul', { class: 'hint' }, entry.details.map(detail => node('li', {}, detail))))));
+    task(all ? 'Empty Trash' : 'Permanently delete selected items?', [
+      p(all ? 'This checks every item in Trash, including items hidden by search.' : 'Review the selected items and what will be removed.'),
+      ready.length ? p('Items listed for deletion cannot be restored from Trash.', 'hint') : p('There are no items ready for permanent deletion.', 'hint'),
+      blocked.length ? p(blocked.length + (blocked.length === 1 ? ' item will stay in Trash.' : ' items will stay in Trash.'), 'hint') : null,
+      node('div', { class: 'purge-preview stack', tabindex: 0, 'aria-label': 'Permanent deletion preview' },
+        ready.length ? node('section', {}, node('h3', {}, 'Will be deleted (' + ready.length + ')'), itemList(ready)) : null,
+        blocked.length ? node('section', {}, node('h3', {}, 'Will stay in Trash (' + blocked.length + ')'), itemList(blocked)) : null)
+    ], 'Delete ' + ready.length + (ready.length === 1 ? ' item' : ' items') + ' permanently', async () => {
+      const dialog = element('task-dialog');
+      const cancel = element('close-dialog');
+      const submit = element('dialog-submit');
+      const label = submit.textContent;
+      const preventCancel = event => event.preventDefault();
+      cancel.disabled = true;
+      submit.textContent = 'Deleting…';
+      dialog.addEventListener('cancel', preventCancel);
+      let result;
+      try {
+        result = await api('/trash/delete', { ...request, fingerprint: preview.fingerprint });
+      } finally {
+        dialog.removeEventListener('cancel', preventCancel);
+        cancel.disabled = false;
+        submit.textContent = label;
+      }
+      for (const item of result.deleted) saved.selected.delete(trashItemKey(item));
+      if (listState !== saved) return;
+      await route();
+      if (listState !== saved) return;
+      const count = result.deleted.length;
+      const message = 'Permanently deleted ' + count + (count === 1 ? ' item.' : ' items.');
+      notice(result.cleanupPending ? message + ' Studio will retry clearing its local storage.' : message, result.cleanupPending);
+    });
+    element('dialog-submit').hidden = ready.length === 0;
+    confirmTrash();
+  } catch (error) {
+    if (listState === saved) showError(error);
+  } finally {
+    control.disabled = !all && !saved.selected.size;
+  }
+}
+
+function archiveTask(section, id, name, isArchived, packageVersion) {
+  const [type, endpoint, effect] = trashTypes[section];
+  const action = isArchived ? 'Restore' : 'Move to Trash';
+  task(isArchived ? 'Restore ' + type : 'Delete ' + type, [
+    p((isArchived ? 'Restore “' + name + '”?' : 'Move “' + name + '” to Trash?')),
+    isArchived ? null : p(effect, 'hint')
+  ], action, async () => {
+    const path = endpoint + '/' + id + (packageVersion ? '/packages' : '') + '/archive';
+    await api(path, { archived: !isArchived, ...(packageVersion ? { package: packageVersion } : {}) });
+    await navigate(isArchived || section === 'packages' ? location.hash : directions(section));
+    notice(isArchived ? 'Restored ' + name + '.' : 'Moved ' + name + ' to Trash.');
+  });
+  if (!isArchived) confirmTrash();
+}
+
+function trashPage() {
+  const rows = [];
+  const kinds = { recipes: 'Recipe', bases: 'BaseImage', sources: 'PackageSource', builds: 'Build', packages: 'PackageVersion' };
+  function add(section, id, name, detail, packageVersion) {
+    const type = trashTypes[section][0];
+    const item = { kind: kinds[section], id, package: packageVersion };
+    rows.push({
+      id: trashItemKey(item), item, name: name + (detail ? ' · ' + detail : ''),
+      search: [name, type, detail].join(' '),
+      columns: [
+        [packageVersion ? name : link(name, directions(section, id)), detail ? node('small', {}, detail) : null],
+        type.charAt(0).toUpperCase() + type.slice(1),
+        node('button', { type: 'button', 'aria-label': 'Restore ' + name + (detail ? ' · ' + detail : ''),
+          onclick: () => archiveTask(section, id, name, true, packageVersion) }, 'Restore')
+      ]
+    });
+  }
+  for (const recipe of state.recipes.filter(item => item.archived)) add('recipes', recipe.id, recipe.name);
+  for (const base of state.bases.filter(item => item.archived)) add('bases', base.id, base.name);
+  for (const source of state.sources) {
+    if (source.archived) add('sources', source.id, source.name);
+    for (const item of source.deletedPackages ?? [])
+      add('packages', source.id, item.id + ' ' + item.version, source.name, item);
+  }
+  for (const build of state.builds.filter(item => item.archived))
+    add('builds', build.id, build.edition.name, formatTime(build.createdAt));
+  const contents = rows.length ? table(['Item', 'Type', ''], rows, 'Search Trash', 'trash')
+    : node('section', { class: 'empty' }, node('h2', {}, 'Trash is empty'));
+  contents.classList.add('trash-items');
+  const empty = rows.length && state.settings.permanentTrash
+    ? button('Empty Trash', event => showTrashDeletion(event.currentTarget, true))
+    : null;
+  view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.', [empty]), contents);
+}
+
+function browsePackages(source, selection = null, onSelectionChange = () => {}) {
+  const manage = !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
+  const query = node('input', { type: 'search', maxlength: 100, 'aria-label': 'Search packages', placeholder: 'Search packages, e.g. Company.*' });
+  const prerelease = node('input', { type: 'checkbox', checked: source.builtIn ||
+    [...(selection?.values() ?? [])].some(item => item.version.includes('-')) });
+  const matches = node('tbody');
+  const message = node('p', { class: 'hint', role: 'status' });
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const pageLabel = node('span', { class: 'hint', 'aria-live': 'polite' });
+  const versionPanel = node('div', { class: 'catalog-versions stack', hidden: true });
+  const selectionList = node('div', { class: 'stack' });
+  const selectionTitle = node('summary');
+  const selectedDetails = node('details', { class: 'catalog-selection' }, selectionTitle, selectionList);
+  let page = [];
+  let offsets = [0];
+  let pageIndex = 0;
+  let nextOffset = null;
+  let searchSequence = 0;
+  let versionSequence = 0;
+  let searchTimer;
+  let pageRequest;
+
+  const selectPage = selection ? button('Select page', () => {
+    const clear = page.every(item => selection.has(item.id.toLowerCase()));
+    for (const item of page) {
+      const key = item.id.toLowerCase();
+      if (clear) selection.delete(key);
+      else if (!selection.has(key)) selection.set(key, item);
+    }
+    updateSelection();
+  }) : null;
+  const previous = button('Previous page', () => loadPage(pageIndex - 1));
+  const next = button('Next page', () => {
+    offsets[pageIndex + 1] = nextOffset;
+    loadPage(pageIndex + 1);
+  });
+  const retry = button('Retry search', () => loadPage(pageIndex));
+  retry.hidden = true;
+  const headers = [...(selection ? ['Include'] : []), 'Package', 'Version', ''];
+  const root = node('div', { class: 'package-catalog stack' },
+    node('div', { class: 'catalog-tools' }, query,
+      node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
+      button('Find exact ID', () => { searchFromStart(); showVersions(query.value.trim()); })),
+    selection ? selectedDetails : null,
+    versionPanel,
+    message, error, retry,
+    node('div', { class: 'table-panel' },
+      selectPage ? node('div', { class: 'toolbar' }, selectPage) : null,
+      node('div', { class: 'table-scroll', tabindex: 0, 'aria-label': 'Package results' },
+        node('table', {}, node('thead', {}, node('tr', {},
+          headers.map(title => node('th', { scope: 'col' }, title)))), matches)),
+      node('div', { class: 'toolbar catalog-pagination' },
+        node('div', { class: 'actions' }, previous, pageLabel, next)))
+  );
+
+  function updateSelection(notify = true) {
+    if (!selection) return;
+    selectionTitle.textContent = selection.size + (selection.size === 1 ? ' package selected' : ' packages selected');
+    selectionList.replaceChildren(...Array.from(selection, ([key, item]) =>
+      node('div', { class: 'package-selection' }, node('span', {}, item.id, ' ', node('code', {}, item.version)),
+        node('button', { type: 'button', class: 'text-action', 'aria-label': 'Remove ' + item.id,
+          onclick: () => { selection.delete(key); updateSelection(); } }, 'Remove'))));
+    selectedDetails.hidden = !selection.size;
+    for (const row of matches.querySelectorAll('tr[data-package]')) {
+      const item = page[Number(row.dataset.package)];
+      const chosen = selection.get(item.id.toLowerCase());
+      row.querySelector('input').checked = Boolean(chosen);
+      row.querySelector('code').textContent = chosen?.version ?? item.version;
+    }
+    selectPage.disabled = !page.length;
+    selectPage.textContent = page.length && page.every(item => selection.has(item.id.toLowerCase())) ? 'Clear page' : 'Select page';
+    if (notify) onSelectionChange();
+  }
+
+  function renderRows() {
+    matches.replaceChildren(...page.map((item, index) => {
+      const include = selection ? node('input', { type: 'checkbox', 'aria-label': 'Include ' + item.id }) : null;
+      const key = item.id.toLowerCase();
+      include?.addEventListener('change', () => {
+        if (include.checked) selection.set(key, item);
+        else selection.delete(key);
+        updateSelection();
+      });
+      return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
+        node('td', { class: 'catalog-package' }, item.id), node('td', {}, node('code', {}, item.version)),
+        node('td', {}, node('button', { type: 'button', class: 'text-action', 'aria-label': 'Versions for ' + item.id,
+          onclick: () => showVersions(item.id) }, 'Versions')));
+    }));
+    updateSelection(false);
+  }
+
+  function closeVersions() {
+    versionSequence++;
+    versionPanel.hidden = true;
+    versionPanel.replaceChildren();
+  }
+
+  async function showVersions(id) {
+    if (!id) {
+      query.focus();
+      return;
+    }
+    const current = ++versionSequence;
+    const dismiss = button('Close versions', closeVersions);
+    const heading = node('h3', {}, 'Versions for ' + id);
+    versionPanel.replaceChildren(node('div', { class: 'pills' }, heading, dismiss), p('Loading versions…', 'hint'));
+    versionPanel.hidden = false;
+    versionPanel.scrollIntoView({ block: 'nearest' });
+    try {
+      const args = new URLSearchParams({ package: id, prerelease: prerelease.checked });
+      const versions = await api('/package-sources/' + source.id + '/versions?' + args);
+      if (current !== versionSequence || !root.isConnected) return;
+      if (!versions.length) {
+        versionPanel.lastChild.textContent = 'No versions found. Check the package ID or include prerelease versions.';
+        return;
+      }
+      const version = node('select', {}, versions.map((item, index) => new Option(item.version, index)));
+      const chosen = selection?.get(id.toLowerCase());
+      const chosenIndex = versions.findIndex(item => item.version === chosen?.version);
+      if (chosenIndex >= 0) version.value = chosenIndex;
+      versionPanel.lastChild.replaceWith(node('div', { class: 'actions package-version' }, label('Package version', version),
+        selection ? button('Use this version', () => {
+          const picked = versions[Number(version.value)];
+          selection.set(picked.id.toLowerCase(), picked);
+          updateSelection();
+          closeVersions();
+        }, 'primary') : null,
+        manage ? button('Delete version', () => {
+          const item = versions[Number(version.value)];
+          archiveTask('packages', source.id, item.id + ' ' + item.version, false, item);
+        }) : null));
+      version.focus({ preventScroll: true });
+    } catch (failure) {
+      if (current === versionSequence && root.isConnected) versionPanel.lastChild.textContent = failure.message;
+    }
+  }
+
+  async function loadPage(index) {
+    const current = ++searchSequence;
+    pageRequest?.abort();
+    pageRequest = new AbortController();
+    pageIndex = index;
+    closeVersions();
+    previous.disabled = next.disabled = true;
+    nextOffset = null;
+    page = [];
+    retry.hidden = true;
+    renderRows();
+    error.textContent = '';
+    message.textContent = 'Loading packages…';
+    pageLabel.textContent = 'Page ' + (index + 1);
+    try {
+      const args = new URLSearchParams({ query: query.value.trim(), prerelease: prerelease.checked, offset: offsets[index] });
+      const result = await api('/package-sources/' + source.id + '/browse?' + args, undefined, pageRequest.signal);
+      if (current !== searchSequence || !root.isConnected) return;
+      page = result.packages;
+      nextOffset = result.nextOffset;
+      renderRows();
+      message.textContent = page.length ? ''
+        : nextOffset !== null ? 'No matches in this part of the feed. Try the next page or refine the search.'
+        : index ? 'No more matching packages.' : 'No matching packages. Try another search or include prerelease versions.';
+    } catch (failure) {
+      if (current !== searchSequence || !root.isConnected) return;
+      error.textContent = failure.message;
+      message.textContent = '';
+      retry.hidden = false;
+    } finally {
+      if (current === searchSequence && root.isConnected) {
+        previous.disabled = index === 0;
+        next.disabled = nextOffset === null;
+      }
+    }
+  }
+
+  function searchFromStart() {
+    clearTimeout(searchTimer);
+    offsets = [0];
+    loadPage(0);
+  }
+
+  query.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchSequence++;
+    pageRequest?.abort();
+    closeVersions();
+    page = [];
+    renderRows();
+    previous.disabled = next.disabled = true;
+    searchTimer = setTimeout(searchFromStart, 250);
+  });
+  query.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchFromStart();
+    }
+  });
+  prerelease.addEventListener('change', searchFromStart);
+  updateSelection(false);
+  searchFromStart();
+  return root;
+}
+
+function startupPackages(recipe) {
+  const sources = state.sources.filter(source => !source.archived && source.kind === 'NuGet'
+    && source.protocol === 3 && source.location.startsWith('https://'));
+  const feeds = new Map((recipe?.startup?.feeds ?? []).map(feed => [feed.id, {
+    source: feed.connected ? sourceById(feed.id) : { id: feed.id, name: feed.name, location: feed.serviceIndex },
+    connected: feed.connected,
+    variable: feed.credentialVariable ?? '',
+    packages: new Map(recipe.startup.packages.filter(item => item.sourceId === feed.id)
+      .map(item => [item.id.toLowerCase(), item]))
+  }]));
+  const mode = node('select', {}, new Option('Baked packages only', 'baked'),
+    new Option('Allow additional packages at startup', 'additional'));
+  mode.value = recipe?.startup ? 'additional' : 'baked';
+  const baseHint = p('Startup downloads are available with the stock CShells Host.', 'hint');
+  const sourceChoice = node('select', { 'aria-label': 'Runtime feed' });
+  const list = node('div', { class: 'stack' });
+  const add = button('Allow feed', () => {
+    const source = sources.find(item => item.id === sourceChoice.value);
+    if (!source) return;
+    feeds.set(source.id, {
+      source,
+      connected: true,
+      variable: source.authenticated ? 'RIVETLINE_FEED_' + source.id.slice(0, 8).toUpperCase() : '',
+      packages: new Map()
+    });
+    renderFeeds();
+  });
+  const controls = node('fieldset', { class: 'startup-feeds stack' },
+    p('Choose which feeds Nuplane may contact and which packages it should request when the app starts. Supply private feed credentials when deploying the container.', 'hint'),
+    node('div', { class: 'actions package-version' }, label('Runtime feed', sourceChoice), add,
+      button('Add deployment feed', addDeploymentFeed)), list);
+
+  function addDeploymentFeed() {
+    const name = node('input', { required: true, maxlength: 60 });
+    const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://packages.example.com/v3/index.json' });
+    task('Add a deployment feed', [label('Feed name', name), label('NuGet v3 service index', url)], 'Add feed', async () => {
+      const location = new URL(url.value);
+      if (location.protocol !== 'https:' || location.username || location.password || location.search || location.hash)
+        throw new Error('Enter an HTTPS URL without embedded credentials, query parameters, or a fragment.');
+      const id = crypto.randomUUID();
+      feeds.set(id, { source: { id, name: name.value, location: location.href }, connected: false, variable: '', packages: new Map() });
+      renderFeeds();
+    });
+  }
+
+  function namePackage(feed) {
+    const id = node('input', { required: true, maxlength: 100, spellcheck: false, placeholder: 'Contoso.Plugin' });
+    const version = node('input', { required: true, maxlength: 100, spellcheck: false, placeholder: '1.2.3' });
+    task('Name a startup package', [label('Package ID', id), label('Exact version', version)], 'Use package', async () => {
+      const key = id.value.trim();
+      feed.packages.set(key.toLowerCase(), { id: key, version: version.value.trim() });
+      renderFeeds();
+    });
+  }
+
+  function choosePackages(feed) {
+    const selection = new Map(feed.packages);
+    task('Choose startup packages', [browsePackages(feed.source, selection)], 'Use selected packages', async () => {
+      feed.packages = selection;
+      renderFeeds();
+    });
+  }
+
+  function renderFeeds() {
+    const available = sources.filter(source => !feeds.has(source.id));
+    sourceChoice.replaceChildren(new Option(available.length ? 'Choose a connected feed' : 'No additional feeds available', ''),
+      ...available.map(source => new Option(source.name, source.id)));
+    add.disabled = true;
+    sourceChoice.disabled = !available.length;
+    list.replaceChildren(...Array.from(feeds.values(), feed => {
+      const variable = node('input', { value: feed.variable, maxlength: 64, spellcheck: false, autocomplete: 'off', disabled: feed.source.archived,
+        placeholder: 'RIVETLINE_FEED_TEAM', pattern: 'RIVETLINE_FEED_[A-Z0-9_]{1,48}', required: feed.source.authenticated });
+      variable.addEventListener('input', () => { feed.variable = variable.value; });
+      const names = Array.from(feed.packages, ([key, item]) => node('div', { class: 'package-selection' },
+        node('span', {}, item.id, ' ', node('code', {}, item.version)),
+        node('button', { type: 'button', class: 'text-action', 'aria-label': 'Remove startup package ' + item.id,
+          onclick: () => { feed.packages.delete(key); renderFeeds(); } }, 'Remove')));
+      return node('section', { class: 'panel' }, node('h3', {}, feed.source.name),
+        feed.source.archived ? p('This feed is in Trash. Restore it to add startup packages.', 'hint') : null,
+        label('Deployment credential variable', variable,
+          feed.source.authenticated ? 'Supply the value as a deployment secret.' : 'Leave empty if the feed is public.'),
+        names.length ? node('div', { class: 'stack' }, names) : p('No direct startup packages selected for this feed.', 'hint'),
+        node('div', { class: 'actions action-foot' },
+          feed.connected && !feed.source.archived ? button('Choose packages', () => choosePackages(feed)) : null,
+          !feed.source.archived ? button('Name a package', () => namePackage(feed)) : null,
+          button('Remove feed', () => { feeds.delete(feed.source.id); renderFeeds(); })));
+    }));
+  }
+
+  function showMode() {
+    controls.hidden = mode.value === 'baked';
+    controls.disabled = controls.hidden;
+  }
+
+  sourceChoice.addEventListener('change', () => { add.disabled = !sourceChoice.value; });
+  mode.addEventListener('change', showMode);
+  renderFeeds();
+  showMode();
+
+  return {
+    panel: panel('Startup packages', label('Nuplane startup mode', mode), baseHint, controls),
+    setBase(image) {
+      const supported = image.reference === state.settings.baseImage;
+      mode.options[1].disabled = !supported;
+      baseHint.hidden = supported;
+      if (!supported) mode.value = 'baked';
+      showMode();
+    },
+    input() {
+      if (mode.value === 'baked') return { enabled: false };
+      return {
+        enabled: true,
+        feeds: Array.from(feeds.values(), feed => ({ sourceId: feed.source.id, credentialVariable: feed.variable,
+          ...(!feed.connected ? { name: feed.source.name, serviceIndex: feed.source.location } : {}) })),
+        packages: Array.from(feeds.values()).flatMap(feed => Array.from(feed.packages.values(),
+          ({ id, version }) => ({ sourceId: feed.source.id, id, version })))
+      };
+    }
+  };
+}
+
+async function recipePage(id, query, token, deriving = false) {
+  const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
+  if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
+  if (recipe?.archived) {
+    view.replaceChildren(heading(recipe.name, 'This recipe is in Trash.',
+      [button('Restore recipe', () => archiveTask('recipes', recipe.id, recipe.name, true)),
+        link('Open Trash', directions('trash'), 'button')]));
+    return;
+  }
+  if (!recipe && !app && !query.size) {
+    const hello = !state.settings.sampleSource.archived && !baseById(zero).archived;
+    view.replaceChildren(heading('Create a recipe', 'Choose an application preset to get started.'),
+      panel('Application presets', node('div', { class: 'stack' },
+        hello ? node('div', {}, node('h3', {}, 'Hello'), p('A sample HTTP endpoint on the CShells host.', 'hint'),
+          primaryLink('Use Hello', '#/recipes/new?preset=hello')) : null,
+        p('Mount a Keelchart application profile to enable additional presets.', 'hint'))),
+      node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Advanced'),
+        link('Start a manual recipe with your own inputs', '#/recipes/new?advanced=1')));
+    return;
+  }
+  if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
+      !query.has('advanced') && query.get('preset') !== 'hello')) {
+    if (!app || recipe && recipe.composition.preset !== app.preset)
+      return view.replaceChildren(heading('Preset unavailable', 'Mount the matching application profile to edit this recipe.'));
+    const key = recipe ? recipe.composition.localPreset : query.get('preset');
+    const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
+    if (pageChange !== token) return;
+    if (local === undefined) {
+      view.replaceChildren(heading('Preset unavailable', 'Import this preset version or choose another starting point.',
+        [link('Application presets', '#/presets', 'button')]));
+      return;
+    }
+    const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
+    const [capabilities, mappings, pairs] = await Promise.all([
+      pairId ? [] : api('/capabilities'), pairId ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
+    ]);
+    if (pageChange !== token) return;
+    const pair = pairs.find(p => p.id === pairId && p.registered);
+    if (pairId && !pair)
+      return view.replaceChildren(heading('Host pair unavailable', 'Mount and register the pinned pair before opening this recipe.',
+        [link('Host pairs', '#/pairs', 'button')]));
+    const mapped = query.get('mapping');
+    const mapping = mappings.find(m => m.id + '@' + m.version === mapped);
+    if (mapped && !mapping)
+      return view.replaceChildren(heading('Mapping unavailable', 'Open Host mappings to choose a local version.'));
+    const add = query.get('capability');
+    if (add && !capabilities.some(c => capabilityKey(c) === add))
+      return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
+    return compositionEditor({ node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+      duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
+      { addReference: query.get('add') === app.reference, local, deriving, capabilities, add, mappings, mapping, pair });
+  }
+  const samplePreset = query.get('preset') === 'hello';
+  const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
+  const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
+  const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
+  if (recipe?.sourceId === zero || (!recipe && !state.settings.sampleSource.archived &&
+      (samplePreset || !sources.length))) sources.unshift(sourceById(zero));
+  if (!bases.length || !sources.length) {
+    view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
+      [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
+        link('Restore inputs from Trash', directions('trash'), 'button')]));
+    return;
+  }
+  const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
+  const source = node('select', { 'aria-label': 'Package source' },
+    sources.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
+  base.value = bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? bases[0].id;
+  source.value = sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? sources[0].id;
+  const platform = node('select');
+  const packageList = node('div', { class: 'packages' });
+  const selectedVersions = new Map();
+  let review = recipe?.dependencyReviewId ? await api('/dependency-reviews/' + recipe.dependencyReviewId) : null;
+  if (pageChange !== token) return;
+  const startup = startupPackages(recipe);
+  let approved = review;
+  let resolving = false;
+  const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !recipe && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
+  const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
+    pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
+  const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
+  const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
+  const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
+  const mode = node('select', {}, new Option('Hello preset', 'hello'), new Option('Custom shell settings', 'custom'));
+  mode.value = recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
+  const shells = node('textarea', { rows: 12, spellcheck: false, required: true }, recipe?.shellsJson ?? JSON.stringify({
+    CShells: { Shells: { default: { Configuration: { WebRouting: { Path: 'demo' } }, Features: {} } } }
+  }, null, 2));
+  const helloField = node('label', { class: 'check' }, hello, 'Enable the Hello endpoint in the default shell');
+  const customField = label('Shell settings JSON', shells, 'Use the CShells schema expected by the selected host.');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const save = node('button', { type: 'submit', value: 'save' }, recipe ? 'Save recipe' : 'Create recipe');
+  const submit = node('button', { type: 'submit', value: 'build', class: 'primary' },
+    recipe ? 'Save and build' : 'Create and build');
+
+  function showPlatforms() {
+    const previous = platform.value || recipe?.platform || state.settings.defaultPlatform;
+    const image = baseById(base.value);
+    const available = image.platforms;
+    startup.setBase(image);
+    platform.replaceChildren(...available.map(value => new Option(value)));
+    if (available.includes(previous)) platform.value = previous;
+  }
+
+  function dependencyRequest() {
+    return { baseId: base.value, sourceId: source.value, platform: platform.value, targetFramework: framework.value,
+      packages: [...selectedVersions.values()] };
+  }
+
+  function requestKey(request) {
+    const packages = request.packages.map(item => item.id.toLowerCase() + '@' + item.version.toLowerCase()).sort();
+    return JSON.stringify([request.baseId, request.sourceId, request.platform, request.targetFramework, packages]);
+  }
+
+  function updateReview() {
+    const request = dependencyRequest();
+    const matches = saved => saved && requestKey(saved.request) === requestKey(request);
+    const ready = resolve.checked && matches(approved);
+    const needsReview = resolve.checked && !ready;
+    const canBuild = request.packages.length > 0 && !resolving;
+    framework.disabled = !resolve.checked;
+    frameworkField.hidden = !resolve.checked;
+    save.disabled = !canBuild || needsReview;
+    submit.disabled = !canBuild;
+    submit.value = needsReview ? 'review' : 'build';
+    submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
+      : ready ? 'Build reviewed packages' : recipe ? 'Save and build' : 'Create and build';
+    if (!resolve.checked) {
+      dependencyReview.replaceChildren();
+    } else if (resolving) {
+      dependencyReview.replaceChildren(p('NuGet is resolving the selected packages against your trusted sources.', 'hint'));
+    } else if (ready) {
+      const count = approved.packages.length;
+      dependencyReview.replaceChildren(p(count + (count === 1 ? ' package approved.' : ' packages approved.')),
+        node('details', {}, node('summary', {}, 'See approved packages'), resolvedPackages(approved)),
+        button('Resolve again', () => resolveDependencies(request)));
+    } else if (matches(review)) {
+      dependencyReview.replaceChildren(panel('Review resolved packages',
+        p('Check the exact versions and their sources. The build will bake these archives.', 'hint'),
+        resolvedPackages(review), button('Approve resolution', () => { approved = review; updateReview(); }, 'primary')));
+      submit.disabled = true;
+    } else {
+      dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
+    }
+  }
+
+  async function resolveDependencies(request) {
+    if (resolving || !form.reportValidity()) return;
+    error.textContent = '';
+    resolving = true;
+    updateReview();
+    try {
+      review = await api('/dependency-reviews', request);
+      approved = null;
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      resolving = false;
+      updateReview();
+      dependencyReview.querySelector('button')?.focus();
+    }
+  }
+
+  function showShells() {
+    helloField.hidden = mode.value === 'custom';
+    customField.hidden = mode.value !== 'custom';
+    shells.disabled = mode.value !== 'custom';
+  }
+
+  function showPackages(useSavedSelection) {
+    selectedVersions.clear();
+    const chosenSource = sourceById(source.value);
+    const sample = state.settings.package;
+    const initial = useSavedSelection && recipe?.sourceId === chosenSource.id ? (recipe.packages ?? (chosenSource.builtIn ? [sample] : []))
+      : chosenSource.builtIn ? [sample] : [];
+    for (const { id, version } of initial)
+      selectedVersions.set(id.toLowerCase(), { id, version });
+    if (chosenSource.archived) {
+      packageList.replaceChildren(p('This source is in Trash. Restore it to change the package selection.', 'hint'),
+        node('ul', {}, Array.from(selectedVersions.values(), item => node('li', {}, item.id, ' ', node('code', {}, item.version)))));
+    } else {
+      packageList.replaceChildren(browsePackages(chosenSource, selectedVersions, updateReview));
+    }
+    updateReview();
+  }
+
+  base.addEventListener('change', () => { showPlatforms(); updateReview(); });
+  platform.addEventListener('change', updateReview);
+  resolve.addEventListener('change', updateReview);
+  framework.addEventListener('input', updateReview);
+  source.addEventListener('change', () => {
+    if (source.value !== zero) mode.value = 'custom';
+    if (!resolve.disabled) resolve.checked = sourceById(source.value).kind === 'NuGet';
+    showShells();
+    showPackages(false);
+  });
+  mode.addEventListener('change', showShells);
+  showPlatforms();
+  showShells();
+
+  let pendingPush;
+  const control = cloudWorkspace ? submit : buildControl(registryUi, submit, () => {
+    if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
+    choosePush(registryUi, name.value, null, push => {
+      pendingPush = push;
+      try { form.requestSubmit(submit); } finally { pendingPush = null; }
+    });
+  });
+  const form = node('form', {},
+    panel('Choose what to build', node('div', { class: 'fields' },
+      label('Recipe name', name), label('Target platform', platform),
+      label('Pinned base image', base), label('Package source', source))),
+    node('details', { class: 'panel pilot-advanced', open: query.has('advanced') || query.has('source') || query.has('base') },
+    node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and startup')),
+    panel('Select packages to bake', node('div', { class: 'stack' }, packageList,
+      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
+      button('Set trusted dependency sources', () => dependencyRules().catch(showError)), dependencyReview)),
+    startup.panel,
+    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField))),
+    error,
+    node('div', { class: 'actions action-foot' }, control, save)
+  );
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (resolving) return;
+    const push = pendingPush;
+    const request = dependencyRequest();
+    if (event.submitter?.value === 'review') {
+      await resolveDependencies(request);
+      return;
+    }
+    if (resolve.checked && (!approved || requestKey(approved.request) !== requestKey(request))) return;
+    error.textContent = '';
+    save.disabled = submit.disabled = true;
+    try {
+      const saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
+        name: name.value,
+        platform: platform.value,
+        helloEnabled: hello.checked,
+        baseId: base.value,
+        sourceId: source.value,
+        packages: request.packages,
+        dependencyReviewId: resolve.checked ? approved.id : null,
+        startup: startup.input(),
+        shellsJson: mode.value === 'custom' ? shells.value : null
+      });
+      if (event.submitter === submit) await startBuild(saved, push);
+      else {
+        await navigate(directions('recipes', saved.id));
+        notice('Recipe saved.');
+      }
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      updateReview();
+    }
+  });
+
+  const related = recipe ? state.builds.filter(build => !build.archived && build.edition.id === recipe.id) : [];
+  const side = [
+    recipe ? panel('Build history', related.length ? node('div', { class: 'stack' }, related.slice(0, 6).map(build =>
+      node('div', { class: 'pills' }, link(formatTime(build.createdAt), directions('builds', build.id)), status(build.status))))
+      : p('Build this recipe to generate a lock and verified OCI archive.', 'hint')) : null,
+    panel('Inputs', node('div', { class: 'stack' },
+      link('Manage base images', directions('bases')), link('Manage package sources', directions('sources'))))
+  ];
+  view.replaceChildren(
+    heading(recipe?.name ?? (samplePreset ? 'Hello preset' : 'Manual recipe'),
+      'Choose the host, decide what to ship, and configure what starts.',
+      recipe ? [
+        button('Create variant', () => duplicate(recipe)),
+        button('Delete recipe', () => archiveTask('recipes', recipe.id, recipe.name, false))
+      ] : [link('Change preset', '#/recipes/new', 'button')]),
+    node('div', { class: 'detail-grid' }, form, node('aside', {}, side))
+  );
+  showPackages(true);
+}
+
+function resolvedPackages(review) {
+  const dependents = new Map();
+  for (const parent of review.packages) {
+    for (const [id, range] of Object.entries(parent.dependencies)) {
+      const key = id.toLowerCase();
+      if (!dependents.has(key)) dependents.set(key, []);
+      dependents.get(key).push(parent.id + ' ' + range);
+    }
+  }
+  const result = table(['Package', 'Version', 'Required by', 'Source'], review.packages.map(item => {
+    const parents = dependents.get(item.id.toLowerCase()) ?? [];
+    const reason = item.direct ? 'Selected in recipe' : parents.join(', ') || 'NuGet dependency';
+    return { search: [item.id, item.version, item.sourceName, reason].join(' '),
+      columns: [item.id, node('code', {}, item.version), reason, item.sourceName] };
+  }), 'Filter resolved packages');
+  result.querySelector('input').addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
+  return result;
+}
+
+function registerBase() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Company CShells Host' });
+  const reference = node('input', { required: true, maxlength: 512, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
+  const platforms = state.settings.platforms.map(platform => ({
+    platform, input: node('input', { type: 'checkbox', checked: platform === state.settings.defaultPlatform })
+  }));
+  task('Register a pinned base image', [
+    p('Choose a registry image that follows the CShells host layout. Studio will verify the digest and target platform during the build.', 'hint'),
+    label('Base image name', name), label('Pinned OCI reference', reference),
+    node('div', { class: 'stack' }, node('h3', {}, 'Supported platforms'),
+      platforms.map(({ platform, input }) => node('label', { class: 'check' }, input, platform)))
+  ], 'Register base image', async () => {
+    const base = await api('/bases', { name: name.value, reference: reference.value,
+      platforms: platforms.filter(item => item.input.checked).map(item => item.platform) });
+    await navigate(directions('bases', base.id));
+  });
+}
+
+function basesPage(id) {
+  const base = id ? baseById(id) : null;
+  if (id && !base) throw new Error('This base image could not be found.');
+  if (base) {
+    const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
+    view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
+      [
+        base.archived ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
+        button(base.archived ? 'Restore base image' : 'Delete base image',
+          () => archiveTask('bases', base.id, base.name, base.archived))
+      ]),
+    panel('Image identity', definitions([
+      ['Status', base.archived ? 'In Trash' : 'Available'], ['Pinned reference', node('code', {}, base.reference)],
+      ['Declared platforms', base.platforms.join(', ')]
+    ])),
+    panel('Recipes using this base', users.length
+      ? node('div', { class: 'stack' }, users.map(recipe => link(recipe.name, directions('recipes', recipe.id))))
+      : p('No recipes use this base yet.', 'hint')));
+    return;
+  }
+  view.replaceChildren(heading('Base images', 'Register immutable host images so recipes can select a known base.',
+    [button('Register base image', registerBase, 'primary')]),
+  table(['Base image', 'Platforms'], state.bases.filter(isVisible).map(item => ({
+    id: item.id, name: item.name,
+    search: item.name + ' ' + item.reference + ' ' + item.platforms.join(' '),
+    columns: [[link(item.name, directions('bases', item.id)), node('small', {}, shortReference(item.reference))],
+      item.platforms.join(', ')]
+  })), 'Search base images', 'bases'));
+}
+
+async function dependencyRules() {
+  const rules = await api('/dependency-source-rules');
+  const entries = node('div', { class: 'stack' });
+  const rows = new Set();
+  function add(rule) {
+    const pattern = node('input', { value: rule?.pattern ?? '', placeholder: 'Contoso.*', required: true, spellcheck: false });
+    const sources = state.sources.filter(item => !item.archived || item.id === rule?.sourceId);
+    if (rule?.sourceId === zero) sources.unshift(sourceById(zero));
+    const source = node('select', { required: true }, new Option('Choose a source', ''),
+      sources.map(item => new Option(item.name + (item.archived ? ' (in Trash)' : ''), item.id)));
+    source.value = rule?.sourceId ?? '';
+    const row = { pattern, source };
+    rows.add(row);
+    const fields = node('div', { class: 'pills rule-row' }, label('Package ID or prefix', pattern), label('Trusted source', source),
+      button('Remove rule', () => { rows.delete(row); fields.remove(); }));
+    entries.append(fields);
+    return pattern;
+  }
+  for (const rule of rules) add(rule);
+  task('Set trusted dependency sources', [
+    p('Route internal packages to their private feed with a pattern like Contoso.*. Use * for your default feed. Rules apply to new resolutions across this workspace.', 'hint'),
+    entries, button('Add source rule', () => add().focus())
+  ], 'Save source rules', async () => {
+    await api('/dependency-source-rules', [...rows].map(row => ({ sourceId: row.source.value, pattern: row.pattern.value })));
+    notice('Trusted dependency sources saved.');
+  });
+}
+
+function createSource() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Product features' });
+  task('Create an upload source', [
+    p('Group exact NuGet archives you want to make available to recipes.', 'hint'),
+    label('Package source name', name)
+  ], 'Create source', async () => {
+    const source = await api('/package-sources', { name: name.value });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function credentialFields() {
+  const username = node('input', { maxlength: 255, autocomplete: 'off', required: true });
+  const secret = node('input', { type: 'password', autocomplete: 'new-password', required: true });
+  return {
+    fields: node('div', { class: 'stack' }, label('Feed username', username),
+      label('Password or read token', secret, 'Use the feed provider’s NuGet download credentials.')),
+    value: () => ({ username: username.value, secret: secret.value })
+  };
+}
+
+function connectFeed() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, NuGet.org' });
+  const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
+  const protocol = node('select', {}, new Option('NuGet v3', '3'), new Option('NuGet v2 (legacy)', '2'));
+  const requiresAuth = node('input', { type: 'checkbox' });
+  const credentials = credentialFields();
+  function updateAuth() {
+    credentials.fields.hidden = !requiresAuth.checked;
+    for (const input of credentials.fields.querySelectorAll('input')) input.disabled = !requiresAuth.checked;
+  }
+  requiresAuth.addEventListener('change', updateAuth);
+  updateAuth();
+  task('Connect a NuGet feed', [
+    label('Package source name', name), label('Feed URL', url), label('Protocol', protocol),
+    node('label', { class: 'check' }, requiresAuth, 'This feed requires sign-in'), credentials.fields
+  ], 'Connect feed', async () => {
+    const source = await api('/package-sources', { name: name.value, kind: 'NuGet', location: url.value,
+      protocol: Number(protocol.value), credentials: requiresAuth.checked ? credentials.value() : null });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function connectFolder() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Local team packages' });
+  const path = node('input', { required: true, maxlength: 512, value: '.', spellcheck: false });
+  task('Connect a mounted folder', [
+    p('Studio reads from the folder mounted by RIVETLINE_LOCAL_FEEDS in Docker Compose.', 'hint'),
+    label('Package source name', name),
+    label('Folder within the mount', path, 'Use . for the root or a subfolder such as team/packages.')
+  ], 'Connect folder', async () => {
+    const source = await api('/package-sources', { name: name.value, kind: 'Folder', location: path.value });
+    await navigate(directions('sources', source.id));
+  });
+}
+
+function updateCredentials(source) {
+  const credentials = credentialFields();
+  task('Update feed credentials', [credentials.fields], 'Save credentials', async () => {
+    await api('/package-sources/' + source.id + '/credentials', credentials.value());
+    await route();
+    notice('Feed credentials updated.');
+  });
+}
+
+function addArchive(source) {
+  const file = node('input', { type: 'file', accept: '.nupkg', required: true });
+  task('Add a NuGet package archive', [
+    p('Upload the version you want recipes to bake. Existing package versions keep their original bytes.', 'hint'),
+    label('Package archive', file)
+  ], 'Add archive', async () => {
+    const archive = file.files[0];
+    if (!archive || !archive.name.toLowerCase().endsWith('.nupkg')) throw new Error('Choose a .nupkg archive.');
+    await api('/package-sources/' + source.id + '/packages', archive);
+    await route();
+    notice('Package archive added. It is now available when creating a recipe.');
+  });
+}
+
+function sourcesPage(id) {
+  if (id) {
+    const source = state.sources.find(entry => entry.id === id);
+    if (!source) throw new Error('This package source could not be found.');
+    view.replaceChildren(...[heading(source.name, source.archived ? 'This package source is in Trash.' : 'Browse available packages and start a recipe from this source.',
+      [
+        source.kind === 'Offline' && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
+        !source.archived && source.kind === 'NuGet' && source.location.startsWith('https://')
+          ? button('Update credentials', () => updateCredentials(source)) : null,
+        !source.archived ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        button(source.archived ? 'Restore package source' : 'Delete package source',
+          () => archiveTask('sources', id, source.name, source.archived))
+      ]),
+    source.location ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
+    source.archived ? null : panel('Packages', browsePackages(source))].filter(Boolean));
+    return;
+  }
+  view.replaceChildren(heading('Package sources', 'Connect remote feeds, mount local folders, or group uploaded NuGet archives.',
+    [button('Set trusted dependency sources', () => dependencyRules().catch(showError)), button('Create upload source', createSource),
+      button('Connect folder', connectFolder), button('Connect NuGet feed', connectFeed, 'primary')]),
+  table(['Package source', 'Type'], state.sources.filter(isVisible).map(item => ({
+    id: item.id, name: item.name,
+    search: item.name,
+    columns: [[link(item.name, directions('sources', item.id)), item.location ? node('small', {}, item.location) : null],
+      sourceType(item)]
+  })), 'Search package sources', 'sources'));
+}
+
+function runtimePanel(build, token) {
+  const check = build.runtimeValidation;
+  const run = button(check ? 'Run again' : 'Validate runtime', async () => {
+    run.disabled = true;
+    try {
+      await api('/builds/' + build.id + '/validate-runtime', {});
+      if (pageChange === token) await route();
+    } catch (error) {
+      if (pageChange === token) {
+        run.disabled = false;
+        showError(error);
+      }
+    }
+  });
+  return panel('Runtime validation', p('Optional. Run the trusted ' + targetName(app.readinessTarget) + ' image without network access using temporary development settings. This checks startup and readiness only.', 'hint'),
+    check ? node('div', { class: 'pills action-foot', role: 'status' }, status(check.status),
+      p(check.message ?? (check.status === 'Queued' ? 'Waiting for the worker…' : 'Checking application readiness…')),
+      p(formatTime(check.updatedAt), 'hint')) : null,
+    build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
+}
+
+function buildPage(id, token) {
+  if (!id) {
+    view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
+      [primaryLink('Choose a recipe', directions('recipes'))]),
+    table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
+      id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
+      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
+      columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
+        build.edition.platform, [status(build.status), build.runtimeValidation
+          ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
+          build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
+    })), 'Search builds', 'builds'));
+    if (state.builds.some(build => !build.archived && activeBuild(build))) scheduleBuildRefresh(token);
+    return;
+  }
+  const build = state.builds.find(item => item.id === id);
+  if (!build) throw new Error('This build could not be found.');
+  breadcrumbs('builds', build.edition.name);
+  const phase = phases[build.phase];
+  const targets = build.receipt?.targets ?? [];
+  const image = targets[0];
+  const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
+    ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
+  const actions = image && !build.archived ? [
+    primaryLink('Download CI bundle', apiRoot + '/builds/' + id + '/downloads/bundle'),
+    ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
+      apiRoot + '/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
+  ] : [];
+  if (!cloudWorkspace && image && !build.archived && !activeBuild(build)) {
+    actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
+      choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
+        await api('/builds/' + id + '/push', input);
+        if (pageChange === token) await route();
+      }, build.push ?? null)));
+  }
+  if (!publishing(build)) actions.push(button(build.archived ? 'Restore build' : 'Delete build',
+    () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
+  view.replaceChildren(...[heading(build.edition.name + ' build',
+    (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
+    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null,
+      build.target ? node('code', {}, build.target) : null),
+    build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
+    build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
+    node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
+      ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
+    build.push ? pushPanel(registryUi, build.push) : null,
+    build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
+      targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
+    ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :
+      targetLabel(target) + ' image',
+      definitions([['Archive', target.archive], ['Platform', target.platform],
+        ['Manifest digest', node('code', {}, target.imageManifestDigest)],
+        ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
+          node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
+    image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
+        link('Download lock', apiRoot + '/builds/' + id + '/downloads/lock', 'button'),
+        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'))) : null,
+    build.edition.startup ? panel('Startup packages',
+      p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
+      definitions(build.edition.startup.feeds.map(feed => {
+        const packages = build.edition.startup.packages.filter(item => item.sourceId === feed.id)
+          .map(item => item.id + ' ' + item.version).join(', ');
+        return [feed.name, [packages || 'Dependencies only',
+          feed.credentialVariable ? node('code', {}, ' ' + feed.credentialVariable) : null]];
+      }))) : null,
+    image && !build.archived ? panel('Replay in CI',
+      p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
+      build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
+      node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
+  ].filter(Boolean));
+  if (activeBuild(build)) scheduleBuildRefresh(token, id);
+}
+
+function scheduleBuildRefresh(token, id) {
+  const previous = buildSignature(id, state.builds);
+  refreshTimer = setTimeout(async () => {
+    try {
+      const current = id ? [await api('/builds/' + id)] : await api('/builds');
+      if (pageChange !== token) return;
+      const editingListSearch = !id && document.activeElement?.matches('input[type="search"]');
+      if (buildSignature(id, current) !== previous && !element('task-dialog').open && !editingListSearch) await route();
+      else scheduleBuildRefresh(token, id);
+    } catch (error) {
+      if (pageChange !== token) return;
+      showError(error);
+      scheduleBuildRefresh(token, id);
+    }
+  }, 1400);
+}
+
+function buildSignature(id, builds) {
+  return builds.filter(build => !id || build.id === id)
+    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status, build.push?.status, build.push?.images.filter(i => i.digest).length].join('/')).join('|');
+}
+
+function backupsPage() {
+  const file = node('input', { type: 'file', accept: '.zip,application/zip', required: true });
+  const submit = node('button', { type: 'submit', class: 'primary', disabled: true }, 'Import backup');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const result = node('div', { class: 'backup-summary stack', 'aria-live': 'polite', hidden: true });
+  const form = node('form', { class: 'stack' }, label('Workspace backup ZIP', file),
+    node('div', { class: 'actions' }, submit), error);
+
+  file.addEventListener('change', () => {
+    submit.disabled = !file.files.length;
+    error.textContent = '';
+    result.hidden = true;
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const backup = file.files[0];
+    if (!backup || submit.disabled) return;
+    if (backup.size > 2 * 1024 ** 3) {
+      error.textContent = 'Choose a workspace backup up to 2 GiB.';
+      return;
+    }
+    submit.disabled = file.disabled = true;
+    submit.textContent = 'Importing…';
+    error.textContent = '';
+    result.hidden = true;
+    try {
+      const imported = await api('/workspace-backup', backup);
+      file.value = '';
+      const counts = [
+        [imported.presets, 'local preset'],
+        [imported.contributions, 'contribution', 'contributions'],
+        [imported.hostMappings, 'host mapping', 'host mappings'],
+        [imported.capabilities, 'local capability', 'local capabilities'],
+        [imported.recipes, 'recipe'],
+        [imported.sources, 'package source'],
+        [imported.bases, 'base image'],
+        [imported.archives, 'package archive']
+      ].filter(([count]) => count).map(([count, label, plural]) => count + ' ' + (count === 1 ? label : plural ?? label + 's'));
+      const messages = [node('h3', {}, 'Import complete'),
+        p(counts.length ? `Added ${new Intl.ListFormat('en').format(counts)}.` : 'This backup added no new items.')];
+      if (imported.copies) messages.push(p('Studio marked copies of conflicting items as imported.', 'hint'));
+      if (imported.keptSourceRules) messages.push(p('This workspace kept its existing trusted dependency source rules.', 'hint'));
+      if (imported.credentialsRequired) messages.push(p('Update credentials for the imported private package sources.', 'hint'));
+      messages.push(node('div', { class: 'actions' },
+        link('Open recipes', directions('recipes')), link('Open package sources', directions('sources'))));
+      result.replaceChildren(...messages);
+      result.hidden = false;
+    } catch (failure) {
+      error.textContent = failure.message;
+    } finally {
+      file.disabled = false;
+      submit.disabled = !file.files.length;
+      submit.textContent = 'Import backup';
+    }
+  });
+
+  view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+      p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
+      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', apiRoot + '/workspace-backup'))),
+    panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
+}
+
+async function route() {
+  clearTimeout(refreshTimer);
+  const token = ++pageChange;
+  const legacy = location.hash.startsWith('#edition-');
+  const locationPath = legacy ? '/recipes/' + location.hash.slice('#edition-'.length) : location.hash.slice(1) || '/recipes';
+  const locationUrl = new URL(locationPath, location.origin);
+  const [, requested, id] = locationUrl.pathname.split('/');
+  if (cloudWorkspace && requested && !cloudSections.has(requested)) return navigate('#/recipes');
+  const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
+  try {
+    const [settings, recipes, bases, sources, builds] = await Promise.all([
+      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'), api('/builds')
+    ]);
+    if (section === 'builds' && id && !builds.some(build => build.id === id))
+      builds.push(await api('/builds/' + id));
+    if (pageChange !== token) return;
+    Object.assign(state, { settings, recipes, bases, sources, builds });
+    useApplication(settings.application);
+    connection(true);
+    if (!app && (['inspect', 'contributions', 'mappings', 'catalogs'].includes(requested) ||
+        ['capabilities', 'presets'].includes(section) && id))
+      return view.replaceChildren(heading('Application profile unavailable', 'Mount a Keelchart profile on the worker to use the application catalog.'));
+    if (section === 'catalogs') {
+      breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
+      return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);
+    }
+    if (section === 'contributions') {
+      breadcrumbs('contributions', id === 'new' ? 'Create contribution' : null);
+      return await contributionsPage({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate, state },
+        id === 'new', locationUrl.searchParams);
+    }
+    if (section === 'mappings' || section === 'capabilities' && id === 'mappings') {
+      breadcrumbs('mappings');
+      return await hostMappings({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate },
+        locationUrl.searchParams);
+    }
+    if (section === 'capabilities' && id === 'new') {
+      breadcrumbs('capabilities', 'Create capability');
+      return capabilityEditor({ node, p, button, panel, definitions, view, api, heading, link, label, navigate },
+        locationUrl.searchParams.get('from') === app.reference, locationUrl.searchParams.get('use'));
+    }
+    if (requested === 'inspect' && id === 'authored') {
+      const authored = (await api('/capabilities')).find(c => capabilityKey(c) === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('capabilities', authored?.title);
+      if (!authored) return view.replaceChildren(heading('Capability unavailable', 'Choose a saved local version.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'authored', { params: locationUrl.searchParams, authored });
+    }
+    if (requested === 'inspect' && id === 'local') {
+      const local = (await api('/presets')).find(p => p.key === locationUrl.searchParams.get('key'));
+      if (pageChange !== token) return;
+      breadcrumbs('presets', local?.definition.name);
+      if (!local) return view.replaceChildren(heading('Preset unavailable', 'Import this version in Application presets.'));
+      return inspectComposition({ node, p, button, definitions, view, api }, 'local', { params: locationUrl.searchParams, local });
+    }
+    if (section === 'presets' && id === 'derive') {
+      breadcrumbs('presets', 'Derive preset');
+      return await recipePage('new', locationUrl.searchParams, token, true);
+    }
+    if (requested === 'inspect' && (id === app?.baseline || id === app?.reference)) {
+      breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);
+      return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
+    }
+    const detail = id === 'new' ? 'Create recipe' : id && (
+      section === 'recipes' ? recipes.find(item => item.id === id)?.name
+        : section === 'bases' ? baseById(id)?.name
+        : section === 'sources' ? sourceById(id)?.name : null
+    );
+    breadcrumbs(section, detail);
+    if (section === 'presets' || section === 'capabilities')
+      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
+        section, sections[section]);
+    if (section === 'repositories') return await repositoriesPage(
+      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
+      id, () => pageChange === token);
+    if (section === 'pairs') return await hostPairsPage(
+      { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
+    if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
+    else if (section === 'recipes') recipesPage();
+    else if (section === 'bases') basesPage(id);
+    else if (section === 'registries') await registryPage(registryUi);
+    else if (section === 'sources') sourcesPage(id);
+    else if (section === 'backups') backupsPage();
+    else if (section === 'trash') trashPage();
+    else buildPage(id, token);
+  } catch (error) {
+    if (pageChange !== token) return;
+    if (!state.settings) connection(false);
+    breadcrumbs(section);
+    view.replaceChildren(heading('Workspace unavailable', error.message,
+      [button('Try again', route, 'primary'), link('All recipes', directions('recipes'), 'button')]));
+  }
+}
+
+window.addEventListener('hashchange', () => {
+  listState = { query: '', selected: new Set() };
+  notice();
+  if (!document.body.classList.contains('cloud-entry')) route();
+});
+initialize();
+
+
+async function initialize() {
+  try {
+    const response = await fetch('/cloud');
+    if (response.status === 404) {
+      await route();
+      return;
+    }
+    if (!response.ok) throw new Error('Studio could not open this workspace.');
+    const session = await response.json();
+    const invitation = /^#\/join\/([0-9a-f]{64})$/.exec(location.hash)?.[1];
+    if (invitation) sessionStorage.setItem('rivetline-invite', invitation);
+    if (session.signedIn) await openCloudWorkspace();
+    else showCloudSignIn();
+  } catch (error) {
+    document.body.classList.add('cloud-entry');
+    view.replaceChildren(heading('Studio unavailable', error.message),
+      primaryLink('Try again', location.pathname + location.search));
+  }
+}
+
+function showCloudSignIn() {
+  document.body.classList.add('cloud-entry');
+  const failed = new URLSearchParams(location.search).get('signin') === 'failed';
+  view.replaceChildren(
+    node('span', { class: 'status active' }, 'Preview'),
+    heading('Rivetline Studio Cloud', 'Compose a Nuplane and CShells application from packages and build a Docker image.'),
+    ...(failed ? [node('p', { class: 'form-error', role: 'alert' }, 'Sign-in did not complete. Please try again.')] : []),
+    node('div', { class: 'actions' }, primaryLink('Create an account', '/cloud/login?signup=true'),
+      link('Sign in', '/cloud/login', 'button')));
+}
+
+async function cloudRequest(path, body) {
+  const request = body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'X-Rivetline-Studio': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  };
+  const response = await fetch('/cloud' + path, request);
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw new Error(details.error || 'Studio could not complete this request.');
+  }
+  if (response.status !== 204) return response.json();
+}
+
+async function openCloudWorkspace() {
+  const workspaces = await cloudRequest('/workspaces');
+  const selection = new URLSearchParams(location.search).get('workspace');
+  const invitation = sessionStorage.getItem('rivetline-invite');
+  cloudWorkspace = workspaces.find(item => item.id === selection) ?? (!selection ? workspaces[0] : null);
+  const controls = element('cloud-controls');
+  controls.hidden = false;
+  const actions = [
+    node('span', { class: 'status active' }, 'Preview'),
+    button('Workspaces', () => showCloudWorkspaces(workspaces)),
+    button('Sign out', async () => {
+      try {
+        await cloudRequest('/logout', {});
+        location.assign('/');
+      } catch (error) {
+        showError(error);
+      }
+    })
+  ];
+  controls.replaceChildren(...actions);
+  if (invitation) {
+    showWorkspaceInvitation(invitation);
+    return;
+  }
+  if (!cloudWorkspace) {
+    showCloudWorkspaces(workspaces);
+    return;
+  }
+  for (const link of document.querySelectorAll('#navigation [data-section]'))
+    if (!cloudSections.has(link.dataset.section)) link.remove();
+  for (const label of document.querySelectorAll('#navigation .nav-label'))
+    if (label.nextElementSibling?.matches('.nav-label')) label.remove();
+  element('workspace-name').textContent = cloudWorkspace.name;
+  if (cloudWorkspace.role === 'Owner') controls.append(button('Invite member', showWorkspaceInviteLink));
+  apiRoot = '/api/w/' + cloudWorkspace.id;
+  await route();
+}
+
+function showCloudWorkspaces(workspaces) {
+  clearTimeout(refreshTimer);
+  ++pageChange;
+  document.body.classList.add('cloud-entry');
+  const name = node('input', { required: true, maxlength: '60', autocomplete: 'off' });
+  const create = node('button', { type: 'submit', class: 'primary' }, 'Create workspace');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const form = node('form', { class: 'stack', onsubmit: async event => {
+    event.preventDefault();
+    create.disabled = true;
+    error.textContent = '';
+    try {
+      const workspace = await cloudRequest('/workspaces', { name: name.value });
+      location.assign('/?workspace=' + workspace.id + '#/recipes');
+    } catch (failure) {
+      error.textContent = failure.message;
+      create.disabled = false;
+    }
+  } }, label('Workspace name', name), node('div', { class: 'actions' }, create), error);
+  const links = workspaces.map(workspace => node('li', {}, link(workspace.name, '/?workspace=' + workspace.id + '#/recipes')));
+  view.replaceChildren(heading('Your workspaces', 'Recipes, feeds, and build artifacts belong to a workspace.'),
+    ...(links.length ? [panel('Open a workspace', node('ul', { class: 'cloud-workspaces' }, links))] : []),
+    panel('Create a workspace', form));
+}
+
+
+function showWorkspaceInvitation(invitation) {
+  document.body.classList.add('cloud-entry');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const join = button('Join workspace', async () => {
+    join.disabled = true;
+    try {
+      const workspace = await cloudRequest('/workspaces/join', { code: invitation });
+      sessionStorage.removeItem('rivetline-invite');
+      location.assign('/?workspace=' + workspace.id + '#/recipes');
+    } catch (failure) {
+      error.textContent = failure.message;
+      join.disabled = false;
+    }
+  }, 'primary');
+  view.replaceChildren(heading('Join a workspace', 'Accept the invitation to see the workspace’s recipes, sources, and builds.'),
+    node('div', { class: 'actions' }, join, button('Cancel', () => {
+      sessionStorage.removeItem('rivetline-invite');
+      location.assign('/');
+    })), error);
+}
+
+function showWorkspaceInviteLink() {
+  const box = node('input', { readonly: true });
+  task('Invite a workspace member', [
+    p('Create a single-use link that expires after 24 hours.', 'hint'),
+    label('Invitation link', box)
+  ], 'Create link', async () => {
+    const { code } = await cloudRequest('/workspaces/' + cloudWorkspace.id + '/invite', {});
+    box.value = location.origin + '/#/join/' + code;
+    box.select();
+    const copy = element('dialog-submit');
+    copy.textContent = 'Copy link';
+    submitTask = async () => {
+      await navigator.clipboard.writeText(box.value);
+      element('task-dialog').close();
+      notice('Invitation link copied.');
+    };
+    return false;
+  });
+}

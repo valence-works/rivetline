@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SdkChecks" />
+    <InternalsVisibleTo Include="ValenceWorks.Rivetline.Studio" />
   </ItemGroup>
 </Project>

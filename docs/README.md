@@ -10,6 +10,9 @@ The SDK and .NET tool share a [version and release process](publishing.md). The 
 
 | Guide | What it covers |
 | --- | --- |
+| [Studio](studio.md) | Create a recipe, review a preset and export a CI bundle. |
+| [Find images and features](studio-discovery.md) | Find package declarations, host mappings and pinned images. |
+| [Cloud Preview](studio-cloud.md) | Understand the hosted workspace and its limits. |
 | [Quickstart](quickstart.md) | Pack the tool locally, build a small image, and replay the generated lock. |
 | [Modular ASP.NET Core apps](modular-apps.md) | Bake a NuGet feed into your image and configure startup with Nuplane and CShells. |
 | [Recipes and locks](recipe-and-lock.md) | Specify targets, Linux platforms, base images, package sources, and locked replay. |

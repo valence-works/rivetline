@@ -41,6 +41,16 @@ internal static partial class PackageInputs
             return ([], null);
         }
 
+        var (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token);
+        await CopyLockedAsync(resolved, Directory.EnumerateFiles(archivesDirectory, "*.nupkg", SearchOption.AllDirectories),
+            destination, target, token);
+        return (resolved, nuGetLock);
+    }
+
+    internal static async Task<(IReadOnlyList<PackageArchive> Packages, JsonElement NuGetLock, string ArchiveDirectory)> RestoreAsync(
+        TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, CancellationToken token)
+    {
+        var roots = target.Packages!;
         if (!Framework().IsMatch(target.TargetFramework ?? ""))
             throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' has an invalid .NET target framework.");
         var pins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -125,10 +135,8 @@ internal static partial class PackageInputs
         }
         if (locked is not null && !resolved.SequenceEqual(locked.Packages))
             throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has resolved package bytes different from its distribution lock.");
-        await CopyLockedAsync(resolved, Directory.EnumerateFiles(packages, "*.nupkg", SearchOption.AllDirectories),
-            destination, target, token);
         using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(lockPath, token));
-        return (resolved, document.RootElement.Clone());
+        return (resolved, document.RootElement.Clone(), packages);
     }
 
     private static async Task CopyLockedAsync(IReadOnlyList<PackageArchive> selected, IEnumerable<string> files,

@@ -10,7 +10,8 @@ internal static partial class Command
     private const int OutputLimit = 1024 * 1024;
 
     internal static async Task<string> RunAsync(string file, IReadOnlyList<string> arguments, string directory,
-        CancellationToken cancellationToken, bool captureOutput = false)
+        CancellationToken cancellationToken, bool captureOutput = false,
+        IReadOnlyDictionary<string, string?>? environment = null, bool trimOutput = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var startInfo = new ProcessStartInfo(file)
@@ -22,6 +23,11 @@ internal static partial class Command
         };
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
+
+        if (environment is not null)
+            foreach (var (key, value) in environment)
+                if (value is null) startInfo.Environment.Remove(key);
+                else startInfo.Environment[key] = value;
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("The external tool could not start.");
         var stdout = DrainAsync(process.StandardOutput, OutputLimit);
@@ -50,7 +56,7 @@ internal static partial class Command
         }
         if (captureOutput && output.Truncated)
             throw new InvalidDataException("External tool metadata exceeded the supported size.");
-        return captureOutput ? output.Text.Trim() : "";
+        return !captureOutput ? "" : trimOutput ? output.Text.Trim() : output.Text;
     }
 
     private static async Task<(string Text, bool Truncated)> DrainAsync(StreamReader stream, int limit)

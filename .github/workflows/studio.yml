@@ -1,0 +1,147 @@
+name: Studio
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/studio.yml
+      - .dockerignore
+      - compose.yaml
+      - Directory.Build.props
+      - Rivetline.slnx
+      - examples/StudioHello/**
+      - examples/StudioStartupHost/**
+      - tests/StudioStartupFeature/**
+      - src/**
+      - tests/prepare_docker_archive.py
+      - tests/test_studio.py
+      - tests/test_studio_feeds.py
+      - tests/test_studio_resolution.py
+      - tests/test_studio_startup.py
+      - tests/test_studio_backup.py
+      - tests/studio_feed_fixture.py
+      - tests/studio-feeds.yaml
+      - tests/setup_studio_feeds.sh
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/studio.yml
+      - .dockerignore
+      - compose.yaml
+      - Directory.Build.props
+      - Rivetline.slnx
+      - examples/StudioHello/**
+      - examples/StudioStartupHost/**
+      - tests/StudioStartupFeature/**
+      - src/**
+      - tests/prepare_docker_archive.py
+      - tests/test_studio.py
+      - tests/test_studio_feeds.py
+      - tests/test_studio_resolution.py
+      - tests/test_studio_startup.py
+      - tests/test_studio_backup.py
+      - tests/studio_feed_fixture.py
+      - tests/studio-feeds.yaml
+      - tests/setup_studio_feeds.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  editions:
+    name: Build Studio editions and replay the exported locks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      RIVETLINE_STUDIO_PORT: "5187"
+      RIVETLINE_BUILDER: rivetline-studio-worker
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Start Studio and its package feed fixture
+        run: |
+          set -euo pipefail
+          echo "STUDIO_FEED_FIXTURE_ROOT=$RUNNER_TEMP/studio-feeds" >> "$GITHUB_ENV"
+          export STUDIO_FEED_FIXTURE_ROOT="$RUNNER_TEMP/studio-feeds"
+          bash tests/setup_studio_feeds.sh "$STUDIO_FEED_FIXTURE_ROOT"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml up --build -d
+
+      - name: Install the packed CLI from this checkout
+        run: |
+          set -euo pipefail
+          dotnet restore Rivetline.slnx --locked-mode
+          dotnet build Rivetline.slnx -c Release --no-restore
+          dotnet pack src/ValenceWorks.Rivetline.Cli -c Release --no-build -o "$RUNNER_TEMP/rivetline-feed"
+          printf '<configuration><packageSources><clear/><add key="build" value="%s/rivetline-feed"/></packageSources></configuration>\n' \
+            "$RUNNER_TEMP" > "$RUNNER_TEMP/Rivetline.NuGet.Config"
+          version="$(dotnet msbuild src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj -getProperty:Version)"
+          dotnet tool install ValenceWorks.Rivetline.Cli --version "$version" \
+            --tool-path "$RUNNER_TEMP/rivetline-bin" --configfile "$RUNNER_TEMP/Rivetline.NuGet.Config"
+
+      - name: Verify the editions and replay the downloaded lock
+        env:
+          BUILDX_BUILDER: rivetline-studio-replay
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          python3 tests/test_studio.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-evidence"
+          python3 tests/test_studio_feeds.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-feed-evidence"
+
+      - name: Verify startup additions and dependency graph replay
+        env:
+          BUILDX_BUILDER: rivetline-studio-offline
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt network=none \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          fixture="$(docker compose -f compose.yaml -f tests/studio-feeds.yaml ps -q feed-fixture)"
+          python3 tests/test_studio_startup.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-startup-evidence" "$fixture" "$STUDIO_FEED_FIXTURE_ROOT/ca-bundle.pem"
+          python3 tests/test_studio_resolution.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$RUNNER_TEMP/rivetline-bin/rivetline" "$RUNNER_TEMP/studio-resolution-evidence" "$fixture"
+
+      - name: Restore a workspace backup into a fresh worker
+        run: |
+          set -euo pipefail
+          worker="$(docker compose -f compose.yaml -f tests/studio-feeds.yaml ps -q worker)"
+          python3 tests/test_studio_backup.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
+            "$worker" "$RUNNER_TEMP/studio-backup-evidence"
+
+      - name: Stop Compose
+        if: always()
+        run: |
+          export STUDIO_FEED_FIXTURE_ROOT="$RUNNER_TEMP/studio-feeds"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml logs --no-color > "$RUNNER_TEMP/studio-compose.log"
+          docker compose -f compose.yaml -f tests/studio-feeds.yaml down --volumes
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: studio-locked-replay
+          path: |
+            ${{ runner.temp }}/studio-evidence/hello-base.zip
+            ${{ runner.temp }}/studio-evidence/*-receipt.json
+            ${{ runner.temp }}/studio-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-evidence/result.txt
+            ${{ runner.temp }}/studio-feed-evidence/result.txt
+            ${{ runner.temp }}/studio-feed-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-resolution-evidence/result.txt
+            ${{ runner.temp }}/studio-resolution-evidence/downloaded.lock.json
+            ${{ runner.temp }}/studio-resolution-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-startup-evidence/result.txt
+            ${{ runner.temp }}/studio-startup-evidence/replay/build-receipt.json
+            ${{ runner.temp }}/studio-backup-evidence/result.txt
+            ${{ runner.temp }}/studio-compose.log
+          if-no-files-found: warn
