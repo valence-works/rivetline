@@ -11,10 +11,10 @@ from test_studio import api, expect_error, request, wait_for_build, wait_for_stu
 def verify(source, destination, evidence):
     assert source != destination
     for origin in (source, destination):
-        assert wait_for_studio(origin)["corePilot"]
+        assert wait_for_studio(origin)["application"]
     prefix = "team-" + uuid.uuid4().hex[:8]
-    core = dict(preset="elsa-core", scheduling=False, features={})
-    scheduled = dict(core, scheduling=True, approval="not-exported")
+    core = dict(preset="elsa-core", includeReference=False, features={})
+    scheduled = dict(core, includeReference=True, approval="not-exported")
     info = dict(name=prefix, id=prefix, version="1.0.0", description="Scheduled service")
     parent = api(source, "/presets", dict(info, composition=scheduled))
     assert parent["composition"]["approval"] is None
@@ -22,10 +22,10 @@ def verify(source, destination, evidence):
     expect_error(source, "/presets", dict(info, id="../test", composition=core), "identifier")
     expect_error(source, "/presets", dict(info, version="2.0.0", composition=dict(scheduled, package=False)), "requires")
     child = api(source, "/presets", dict(info, version="1.1.0", composition=dict(
-        parent["composition"], scheduling=False, package=True, features={"KernelActivitiesScheduling": True})))
-    assert child["definition"]["parent"] == parent["key"] and not child["composition"]["scheduling"]
+        parent["composition"], includeReference=False, package=True, features={"KernelActivitiesScheduling": True})))
+    assert child["definition"]["parent"] == parent["key"] and not child["composition"]["includeReference"]
     leaf = api(source, "/presets", dict(info, version="2.0.0", composition=dict(
-        child["composition"], features={}, package=None, scheduling=True)))
+        child["composition"], features={}, package=None, includeReference=True)))
     assert leaf["definition"]["package"] == "auto"
     assert leaf["definition"]["features"] == {"KernelActivitiesScheduling": None}
     bundle = api(source, "/presets/" + leaf["key"] + "/export")

@@ -12,7 +12,7 @@ internal sealed record LocalCapability(string Id, string Version, string Title, 
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
 
-internal sealed record CapabilityPreview(LocalCapability Definition, JsonNode Plan, bool MatchesScheduling,
+internal sealed record CapabilityPreview(LocalCapability Definition, JsonNode Plan, bool MatchesReference,
     string Catalog, string Mappings);
 
 internal sealed partial class Workspace
@@ -73,13 +73,13 @@ internal sealed partial class Workspace
         if (intent.Capabilities is { Length: > 0 })
         {
             var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(catalog, Json));
-            catalog["id"] = "local.core";
-            mappings["catalogId"] = "local.core";
+            catalog["id"] = App.LocalCatalog;
+            mappings["catalogId"] = App.LocalCatalog;
             catalog["revision"] = revision;
             mappings["catalogRevision"] = revision;
             if (intent.HostMapping is null)
             {
-                mappings["id"] = "local.core/mappings";
+                mappings["id"] = App.LocalCatalog + "/mappings";
                 mappings["revision"] = Entries(intent).Any() ? Fingerprint(JsonSerializer.SerializeToUtf8Bytes(mappings, Json)) : revision;
             }
             Pin("catalog", catalogFile, catalog);
@@ -103,7 +103,7 @@ internal sealed partial class Workspace
     {
         var pin = PilotPin();
         if (input.PilotSha256 is not null && input.PilotSha256 != pin)
-            throw new ArgumentException("This capability requires a different Core pilot revision.");
+            throw new ArgumentException("This capability requires a different application profile revision.");
         var item = input with { Title = Label(input.Title, "capability"), PilotSha256 = pin };
         CheckCapability(item);
         var definitions = ResolveContributions(item.Contributions);
@@ -114,12 +114,12 @@ internal sealed partial class Workspace
         try
         {
             var docs = folder.FullName;
-            var intent = new Composition("elsa-core", false, Capabilities: [item]);
-            var (plan, _, _, _) = await PlanCoreAsync(intent, docs, token);
+            var intent = new Composition(App.Preset, false, Capabilities: [item]);
+            var (plan, _, _, _) = await PlanCompositionAsync(intent, docs, token);
             var baseline = Directory.CreateDirectory(Path.Combine(docs, "reference")).FullName;
-            await CopyDeclarationsAsync(pilot, baseline, token);
-            var scheduled = await InvokePlannerAsync(baseline, "scheduling.json", token);
-            var result = new CapabilityPreview(item, plan, JsonNode.DeepEquals(plan["targets"], scheduled["targets"]),
+            await CopyDeclarationsAsync(baseline, token);
+            var referencePlan = await InvokePlannerAsync(baseline, App.Reference + ".json", token);
+            var result = new CapabilityPreview(item, plan, JsonNode.DeepEquals(plan["targets"], referencePlan["targets"]),
                 File.ReadAllText(Path.Combine(docs, "catalog.json")), File.ReadAllText(Path.Combine(docs, "mappings.json")));
             if (export is not null)
             {

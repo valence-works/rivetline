@@ -1,3 +1,5 @@
+import { app, targetName } from './application.js';
+
 export async function hostPairsPage(ui, current) {
   const { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate } = ui;
   const pairs = await api('/host-pairs');
@@ -20,14 +22,13 @@ export async function hostPairsPage(ui, current) {
       }, 'primary');
       return panel(pair.name,
         definitions([
-          ['Backend', node('code', {}, pair.backend)],
-          ['Studio', node('code', {}, pair.studio)],
+          ...Object.entries(pair.targets).map(([id, image]) => [targetName(id), node('code', {}, image)]),
           ['Target platform', pair.platform],
-          ['Foundation revision', node('code', {}, pair.revision)]
+          ['Source revision', node('code', {}, pair.revision)]
         ]),
         node('div', { class: 'actions action-foot' },
           pair.registered ? primaryLink('Create recipe', open) : register,
-          pair.registered ? link('Inspect Core', '#/inspect/core?pair=' + encodeURIComponent(pair.id), 'button') : null),
+          pair.registered ? link('Inspect preset', '#/inspect/' + encodeURIComponent(app.baseline) + '?pair=' + encodeURIComponent(pair.id), 'button') : null),
         error);
     }),
     pairs.length ? null : panel('No mounted host pairs',

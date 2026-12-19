@@ -14,20 +14,20 @@ from test_studio import api, expect_error, request, wait_for_build, wait_for_stu
 def verify(source, destination, planner, evidence):
     assert source != destination
     for origin in (source, destination):
-        assert wait_for_studio(origin)["corePilot"]
+        assert wait_for_studio(origin)["application"]
     prefix = "schedule-" + uuid.uuid4().hex[:8]
     pinned = api(source, "/composition-inspection")
-    members = pinned["scheduling"]["contributions"]
+    members = pinned["reference"]["contributions"]
     draft = dict(id=prefix, version="1.0.0", title="Team timer", contributions=members)
     key = prefix + "@1.0.0"
-    core = dict(preset="elsa-core", scheduling=False)
+    core = dict(preset="elsa-core", includeReference=False)
     endpoint = "/composition-reviews"
-    reference = api(source, endpoint, dict(core, scheduling=True))
+    reference = api(source, endpoint, dict(core, includeReference=True))
     for changes in (dict(contributions=[]), dict(contributions=["unknown"]), dict(contributions=members * 2),
                     dict(id="../elsewhere"), dict(version="latest"), dict(rules=[])):
         expect_error(source, "/capabilities", dict(draft, **changes), "HTTP 400")
     preview = api(source, "/capabilities/preview", draft)
-    assert preview["matchesScheduling"] and preview["plan"]["targets"] == reference["plan"]["targets"]
+    assert preview["matchesReference"] and preview["plan"]["targets"] == reference["plan"]["targets"]
     assert preview["plan"]["intent"]["capabilities"] == [key]
     assert json.loads(preview["mappings"])["rules"] == json.loads(pinned["mappings"])["rules"]
     assert not any(c["id"] == prefix for c in api(source, "/capabilities"))
@@ -38,7 +38,7 @@ def verify(source, destination, planner, evidence):
     halves = []
     for i, member in enumerate(members):
         half = api(source, "/capabilities", dict(draft, id=prefix + "-" + str(i), contributions=[member]))
-        assert not half["matchesScheduling"] and half["plan"]["contributions"] == [member]
+        assert not half["matchesReference"] and half["plan"]["contributions"] == [member]
         server = half["plan"]["targets"][0]
         assert bool(server["assets"]) == member.endswith("/timer-activity")
         assert bool(server["settings"]) == member.endswith("/recurring-starts")

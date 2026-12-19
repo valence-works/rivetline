@@ -8,7 +8,7 @@ namespace ValenceWorks.Rivetline.Studio;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record HostRule(string Contribution, string PackageId, string[] Features,
-    bool PreparedStarts, bool IncludeActivity);
+    bool IncludeSettings, bool IncludeAssets);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record LocalHostMapping(string Id, string Version, string Name, string Host, HostRule[] Rules,
@@ -36,10 +36,10 @@ internal sealed partial class Workspace
         if (Label(item.Name, "mapping") != item.Name || item.PilotSha256 is not { Length: 64 } ||
             !item.PilotSha256.All(char.IsAsciiHexDigitLower) || string.IsNullOrWhiteSpace(item.Host) ||
             item.Rules is not { Length: > 0 } || item.Rules.Any(r => r is null ||
-                string.IsNullOrWhiteSpace(r.Contribution) || string.IsNullOrWhiteSpace(r.PackageId) ||
-                r.Features is not { Length: > 0 and <= 128 } || r.Features.Any(string.IsNullOrWhiteSpace) ||
+                string.IsNullOrWhiteSpace(r.Contribution) || r.PackageId is null ||
+                r.Features is not { Length: <= 128 } || r.Features.Any(string.IsNullOrWhiteSpace) ||
                 r.Features.Distinct().Count() != r.Features.Length) || item.Rules.DistinctBy(r => r.Contribution).Count() != item.Rules.Length)
-            throw new ArgumentException("Choose a package and distinct Server features for each Scheduling contribution.");
+            throw new ArgumentException("Choose distinct target features for each reference contribution.");
     }
 
     private void MergeMappings(IEnumerable<LocalHostMapping> items, Action<LocalHostMapping> add)
@@ -54,20 +54,19 @@ internal sealed partial class Workspace
         }
     }
 
-    // Derive the activity pin from the package itself. Authors never supply paths or hashes.
-    private JsonNode ActivityAsset(PackageArchive package, string? archivePath = null)
+    // Derive the assembly pin from the package itself. Authors never supply paths or hashes.
+    private JsonNode AssemblyAsset(PackageArchive package, string path)
     {
         var file = new PackageSelection(package.Id, package.Version).FileName;
-        var path = archivePath ?? Path.Combine(pilot, ServerFeed, file);
         if (Path.GetFileName(file) != file || !File.Exists(path) || HashPackage(path) != "sha512:" + package.Sha512)
-            throw new ArgumentException("Restore the pinned package before mapping its activity.");
+            throw new ArgumentException("Restore the pinned package before mapping its assembly.");
         using var archive = ZipFile.OpenRead(path);
         var assembly = package.Id + ".dll";
-        var entry = archive.GetEntry("lib/net10.0/" + assembly) ?? throw new ArgumentException("The package has no matching activity assembly.");
+        var entry = archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + assembly) ?? throw new ArgumentException("The package has no matching package assembly.");
         using var stream = entry.Open();
         return new JsonObject
         {
-            ["packageId"] = package.Id, ["entry"] = entry.FullName, ["destination"] = "app/profile-activities/" + assembly,
+            ["packageId"] = package.Id, ["entry"] = entry.FullName, ["destination"] = App.AssetDirectory + "/" + assembly,
             ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(stream))
         };
     }
@@ -76,7 +75,7 @@ internal sealed partial class Workspace
     {
         CheckMapping(item);
         if (item.PilotSha256 != PilotPin() || item.Host != (string?)host["id"])
-            throw new ArgumentException("This mapping requires a different host or Core pilot revision.");
+            throw new ArgumentException("This mapping requires a different host or application profile revision.");
         var available = host["features"]!.AsArray().Select(f => (string)f!["id"]!).ToHashSet();
         var rules = new JsonArray();
         if (item.Rules.Length != mappings["rules"]!.AsArray().Count)
@@ -86,34 +85,26 @@ internal sealed partial class Workspace
             var contribution = (string)reference!["contribution"]!;
             var rule = item.Rules.SingleOrDefault(r => r.Contribution == contribution)
                 ?? throw new ArgumentException($"Missing rule for {contribution}.");
-            var package = host["available"]!.AsArray().SingleOrDefault(p => (string?)p!["id"] == rule.PackageId);
-            if (package is null || rule.PackageId != (string?)reference["packages"]![0]!["id"])
-                throw new ArgumentException($"Choose the pinned Scheduling package for {contribution}.");
+            var packages = reference["packages"]!.AsArray();
+            if (rule.PackageId != (packages.Count == 1 ? (string?)packages[0]!["id"] : ""))
+                throw new ArgumentException($"Choose the pinned reference package for {contribution}.");
             if (rule.Features.Any(id => !available.Contains(id)))
-                throw new ArgumentException($"Unknown Server feature for {contribution}.");
+                throw new ArgumentException($"Unknown target feature for {contribution}.");
             // The combined plan alone cannot detect a feature moved to the wrong
-            // contribution. A Timer-only capability must keep working independently.
+            // contribution. Each contribution must work independently.
             var required = Names(reference["features"]!);
             var missing = required.Except(rule.Features).ToArray();
             if (missing.Length > 0)
                 throw new ArgumentException($"Add {string.Join(", ", missing)} to {contribution}.");
-            if (rule.PreparedStarts != (reference["settings"]!.AsArray().Count > 0) ||
-                rule.IncludeActivity != (reference["assets"]!.AsArray().Count > 0))
-                throw new ArgumentException("Enable prepared starts for recurring starts and include the activity assembly for Timer.");
+            if (rule.IncludeSettings != (reference["settings"]!.AsArray().Count > 0) ||
+                rule.IncludeAssets != (reference["assets"]!.AsArray().Count > 0))
+                throw new ArgumentException("Include the declared settings and assets for each contribution.");
             // Keep the pilot's order for reproducible plans regardless of checkbox order.
             var features = required.Concat(rule.Features.Except(required).Order(StringComparer.Ordinal));
-            var settings = new JsonArray();
-            if (rule.PreparedStarts)
-                settings = reference["settings"]!.DeepClone().AsArray();
-            var assets = new JsonArray();
-            if (rule.IncludeActivity) assets.Add(ActivityAsset(package.Deserialize<PackageArchive>(Json)!));
-            rules.Add(new JsonObject
-            {
-                ["contribution"] = rule.Contribution, ["target"] = "server", ["host"] = item.Host,
-                ["packages"] = new JsonArray(package.DeepClone()),
-                ["features"] = JsonSerializer.SerializeToNode(features),
-                ["settings"] = settings, ["assets"] = assets
-            });
+            // Keep the host's exact package, setting and file pins, including host-only rules.
+            var mapped = reference.DeepClone();
+            mapped["features"] = JsonSerializer.SerializeToNode(features);
+            rules.Add(mapped);
         }
         mappings["id"] = "local/" + item.Id;
         mappings["revision"] = item.Version;
@@ -124,20 +115,20 @@ internal sealed partial class Workspace
     {
         var pin = PilotPin();
         if (input.PilotSha256 is not null && input.PilotSha256 != pin)
-            throw new ArgumentException("This mapping requires a different Core pilot revision.");
+            throw new ArgumentException("This mapping requires a different application profile revision.");
         var item = input with { Name = Label(input.Name, "mapping"), PilotSha256 = pin };
         CheckMapping(item);
         var folder = Directory.CreateTempSubdirectory("rivetline-mapping-");
         try
         {
             var docs = folder.FullName;
-            var (plan, _, _, _) = await PlanCoreAsync(new Composition("elsa-core", true, HostMapping: item), docs, token);
+            var (plan, _, _, _) = await PlanCompositionAsync(new Composition(App.Preset, true, HostMapping: item), docs, token);
             var reference = Directory.CreateDirectory(Path.Combine(docs, "reference")).FullName;
-            await CopyDeclarationsAsync(pilot, reference, token);
-            var scheduled = await InvokePlannerAsync(reference, "scheduling.json", token);
+            await CopyDeclarationsAsync(reference, token);
+            var referencePlan = await InvokePlannerAsync(reference, App.Reference + ".json", token);
             var mappings = JsonNode.Parse(File.ReadAllBytes(Path.Combine(docs, "mappings.json")))!;
             var original = JsonNode.Parse(File.ReadAllBytes(Path.Combine(reference, "mappings.json")))!;
-            var matchesScheduling = JsonNode.DeepEquals(plan["targets"], scheduled["targets"]) &&
+            var matchesReference = JsonNode.DeepEquals(plan["targets"], referencePlan["targets"]) &&
                 JsonNode.DeepEquals(mappings["rules"], original["rules"]);
             if (save)
             {
@@ -148,7 +139,7 @@ internal sealed partial class Workspace
                     Write(MappingPath(item), item);
                 }
             }
-            return new { definition = item, plan, mappings, matchesScheduling };
+            return new { definition = item, plan, mappings, matchesReference };
         }
         finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
     }

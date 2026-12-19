@@ -1,15 +1,16 @@
+import { app, targetName, primary } from './application.js';
 // Both the drawer and the standalone page inspect a fixed reference composition.
 // Only the contextual impact preview takes the editor's unsaved choices into account.
-const componentName = id => id === 'server' ? 'Server' : 'Elsa Studio';
+
 import { contributionName as displayName } from './contributions.js';
 export { contributionName } from './contributions.js';
 
 export async function inspectComposition(ui, scope, { draft, review, params, snapshot, local, authored }) {
   const { node, p, button, definitions, view, api } = ui;
   const contributionName = id => authored?.definitions?.find(c => c.id + '@' + c.version === id)?.title ?? displayName(id);
-  const capability = scope === 'scheduling' || !!authored;
+  const capability = scope === app.reference || !!authored;
   const key = authored ? authored.id + '@' + authored.version : local?.key;
-  const rootName = authored ? authored.title : local ? local.definition.name : capability ? 'Run on a schedule' : 'Elsa Core';
+  const rootName = authored ? authored.title : local ? local.definition.name : capability ? app.title : app.name;
   const mappingKey = capability && (draft?.hostMapping
     ? draft.hostMapping.id + '@' + draft.hostMapping.version : params?.get('mapping'));
   const query = new URLSearchParams();
@@ -85,48 +86,48 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     } else if (local) {
       const [result, bundle] = await Promise.all([api('/composition-reviews', local.composition),
         api('/presets/' + encodeURIComponent(local.key) + '/export')]);
-      data = { local: result.plan, preset: bundle };
+      data = { local: result.plan, preset: bundle, addOn: result.addOn };
     } else data = snapshot ?? await api(inspection);
     if (!shell.isConnected) return;
     if (mappingKey) {
       const hostMapping = draft?.hostMapping ?? (await api('/host-mappings')).find(m => m.id + '@' + m.version === mappingKey);
       if (!hostMapping) throw new Error('This host mapping is unavailable.');
-      const result = await api('/composition-reviews', { preset: 'elsa-core', scheduling: !authored,
+      const result = await api('/composition-reviews', { preset: app.preset, includeReference: !authored,
         capabilities: authored ? [authored] : undefined, hostMapping });
-      data = { ...data, [scope]: result.plan, mappings: result.mappings };
+      data = { ...data, [authored ? 'authored' : 'reference']: result.plan, mappings: result.mappings };
     }
-    plan = data[scope];
+    plan = data[scope === app.baseline ? 'baseline' : scope === app.reference ? 'reference' : scope];
     if (capability) rules = JSON.parse(data.mappings).rules.filter(rule => plan.contributions.includes(rule.contribution));
     if (params?.has('id')) {
       const target = plan.targets.find(t => t.id === params.get('target'));
       back.hidden = false;
       back.textContent = '← ' + rootName;
       showItem(target, params.get('kind'), params.get('id'));
-    } else if (capability) showScheduling();
-    else showCore();
+    } else if (capability) showCapability();
+    else showPreset();
   } catch (error) {
     content.replaceChildren(title(rootName), p(error.message, 'form-error'));
   }
 
-  function showCore() {
+  function showPreset() {
     if (local) {
       content.replaceChildren(title(rootName), hint(local.key), p(local.definition.description || 'Local application preset'),
-        definitions([['Inheritance', ['Elsa Core', ...data.preset.presets.map(p => p.id + '@' + p.version)].join(' → ')],
-          ['Built-in Scheduling', local.composition.scheduling ? 'Enabled' : 'Disabled'],
+        definitions([['Inheritance', [app.name, ...data.preset.presets.map(p => p.id + '@' + p.version)].join(' → ')],
+          [`Built-in ${app.capability}`, local.composition.includeReference ? 'Enabled' : 'Disabled'],
           ...(local.composition.hostMapping ? [['Host mapping', local.composition.hostMapping.id + '@' + local.composition.hostMapping.version]] : []),
           ...(local.composition.capabilities ?? []).map(c => [c.title, c.id + '@' + c.version])]),
         source('Effective choices', local.composition));
-    } else content.replaceChildren(title(rootName), p('Workflow authoring, execution and JavaScript for Server and Elsa Studio.'),
-      hint('Core pins its packages and native features directly. Scheduling is optional.'));
+    } else content.replaceChildren(title(rootName), p(app.description),
+      hint('Packages and native features are pinned by the preset.'));
     for (const target of plan.targets) {
       const { enabled, closure, disabled, packages } = target;
-      const group = node('div', { class: 'inspect-group' }, node('h3', {}, componentName(target.id)),
+      const group = node('div', { class: 'inspect-group' }, node('h3', {}, targetName(target.id)),
         hint(target.platform + ' · ' + packages.length + ' packages · ' + closure.length + ' features'));
       for (const [kind, rows] of [
         ['Features', closure.map(f => feature(target, f.id))],
         ['Packages', packages.map(pkg => archive(target, pkg))]
       ]) {
-        const label = 'Filter ' + componentName(target.id) + ' ' + kind.toLowerCase();
+        const label = 'Filter ' + targetName(target.id) + ' ' + kind.toLowerCase();
         const search = node('input', { type: 'search', placeholder: label, 'aria-label': label });
         const empty = hint('No matches');
         empty.hidden = true;
@@ -147,27 +148,27 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
       source('View preset definition', data.preset));
   }
 
-  function showScheduling() {
-    const server = plan.targets.find(t => t.id === 'server');
-    const stock = data.core.targets.find(t => t.id === 'server');
-    const added = server.packages.filter(pkg => !stock.packages.some(p => p.id === pkg.id));
-    const direct = server.enabled.filter(id => !stock.enabled.includes(id));
-    const required = server.closure.filter(f => !direct.includes(f.id) && !stock.closure.some(b => b.id === f.id));
+  function showCapability() {
+    const target = primary(plan);
+    const stock = primary(data.baseline);
+    const added = target.packages.filter(pkg => !stock.packages.some(p => p.id === pkg.id));
+    const direct = target.enabled.filter(id => !stock.enabled.includes(id));
+    const required = target.closure.filter(f => !direct.includes(f.id) && !stock.closure.some(b => b.id === f.id));
     const impact = node('div', { class: 'inspect-impact' });
-    content.replaceChildren(title(rootName), p(authored ? authored.contributions.map(contributionName).join(' · ') : 'Start workflows at recurring intervals or use a Timer activity in a workflow.'),
-      hint('Elsa Core · Server only · ' + (authored ? key : 'Catalog ' + plan.intent.catalog.revision)),
+    content.replaceChildren(title(rootName), p(authored ? authored.contributions.map(contributionName).join(' · ') : app.descriptionOfCapability),
+      hint(`${app.name} · ${targetName(app.primary)} only · ` + (authored ? key : 'Catalog ' + plan.intent.catalog.revision)),
       draft ? impact : null,
-      node('div', { class: 'inspect-group' }, node('h3', {}, authored ? 'What this adds to Core' : 'What Scheduling adds to Core'),
-        hint(added.length + ' package · ' + direct.length + ' direct features · ' + required.length + ' dependencies'),
-        added.map(pkg => archive(server, pkg)),
+      node('div', { class: 'inspect-group' }, node('h3', {}, authored ? `What this adds to ${app.name}` : `What ${app.capability} adds to ${app.name}`),
+        hint(added.length + ' package' + (added.length === 1 ? '' : 's') + ' · ' + direct.length + ' direct feature' + (direct.length === 1 ? '' : 's') + ' · ' + required.length + ' dependencies'),
+        added.map(pkg => archive(target, pkg)),
         rules.map(rule => section(contributionName(rule.contribution),
-          rule.features.map(id => feature(server, id)),
+          rule.features.map(id => feature(target, id)),
           rule.settings.map(s => hint(s.name + ' = ' + s.value)),
           rule.assets.map(a => hint(a.destination)))),
-        section('Required dependencies (' + required.length + ')', required.map(f => feature(server, f.id))),
-        section('Configuration and files', p(authored ? 'Review the settings and files supplied by the mapped contributions.' : 'No new connection is required. Set the interval when authoring a workflow.'),
-          definitions([...server.settings.map(s => [s.feature, s.name + ' = ' + s.value]),
-            ...server.assets.map(a => [a.entry, a.destination])]))),
+        section('Required dependencies (' + required.length + ')', required.map(f => feature(target, f.id))),
+        section('Configuration and files', p(authored ? 'Review the settings and files supplied by the mapped contributions.' : app.configuration),
+          definitions([...target.settings.map(s => [s.feature, s.name + ' = ' + s.value]),
+            ...target.assets.map(a => [a.entry, a.destination])]))),
       definitions([['Capability', plan.intent.capabilities[0]], ['Mapping', mappingKey || plan.intent.mappings.id]]),
       source('View capability declaration', authored
         ? JSON.parse(data.catalog).capabilities.find(c => c.id === key) : data.catalog), source('View host mapping', data.mappings));
@@ -176,22 +177,22 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
 
   async function previewImpact(box) {
     const other = (draft.capabilities ?? []).filter(c => c.id + '@' + c.version !== key);
-    const selected = authored ? other.length !== (draft.capabilities?.length ?? 0) : draft.scheduling;
-    box.replaceChildren(node('h3', {}, (selected ? 'If you remove ' : 'If you add ') + (authored ? rootName : 'Scheduling')), hint('Checking your recipe…'));
+    const selected = authored ? other.length !== (draft.capabilities?.length ?? 0) : draft.includeReference;
+    box.replaceChildren(node('h3', {}, (selected ? 'If you remove ' : 'If you add ') + (authored ? rootName : app.capability)), hint('Checking your recipe…'));
     const message = box.lastChild;
     try {
-      const custom = mappingKey || authored || draft.capabilities?.length || Object.keys(draft.features).length || draft.package != null || draft.preparedStarts != null;
-      const lookup = async scheduling => {
-        if (!custom) return (scheduling ? data.scheduling : data.core).targets[0];
-        if (scheduling === selected && review) return review.plan.targets[0];
-        const proposed = authored ? { ...draft, capabilities: scheduling ? [...other, authored] : other } : { ...draft, scheduling };
-        return (await api('/composition-reviews', proposed)).plan.targets[0];
+      const custom = mappingKey || authored || draft.capabilities?.length || Object.keys(draft.features).length || draft.package != null || draft.settingOverride != null;
+      const lookup = async included => {
+        if (!custom) return primary(included ? data.reference : data.baseline);
+        if (included === selected && review) return primary(review.plan);
+        const proposed = authored ? { ...draft, capabilities: included ? [...other, authored] : other } : { ...draft, includeReference: included };
+        return primary((await api('/composition-reviews', proposed)).plan);
       };
-      const [withSchedule, without] = await Promise.all([lookup(true), lookup(false)]);
-      const count = key => Math.abs(withSchedule[key].length - without[key].length);
-      message.textContent = [ ['packages', 'package'], ['closure', 'feature'], ['settings', 'setting'], ['assets', 'activity file'] ]
+      const [withCapability, without] = await Promise.all([lookup(true), lookup(false)]);
+      const count = key => Math.abs(withCapability[key].length - without[key].length);
+      message.textContent = [ ['packages', 'package'], ['closure', 'feature'], ['settings', 'setting'], ['assets', 'package file'] ]
         .map(([key, name]) => count(key) + ' ' + name + (count(key) === 1 ? '' : 's')).join(' · ') +
-        (custom ? '. Includes your other choices.' : '. Elsa Studio stays unchanged.');
+        (custom ? '. Includes your other choices.' : '.');
     } catch (error) { message.textContent = 'Cannot compare these choices. ' + error.message; }
   }
 
@@ -202,11 +203,11 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     if (direct.length) return direct.flatMap(r => {
       if (r.sourceKind === 'contribution') {
         return plan.reasons.filter(edge => edge.kind === 'contribution' && edge.id === r.source)
-          .map(edge => [edge.source === data.scheduling?.intent.capabilities[0] ? 'Run on a schedule' : edge.source,
+          .map(edge => [edge.source === data.reference?.intent.capabilities[0] ? app.title : edge.source,
             contributionName(r.source), ...path].join(' → '));
       }
-      const retained = local && kind === 'package' && local.composition.package && id === 'Elsa.Activities.Scheduling';
-      return [[r.sourceKind === 'preset' ? (retained ? rootName : 'Elsa Core') : 'Advanced settings', ...path].join(' → ')];
+      const retained = local && kind === 'package' && local.composition.package && id === data.addOn?.id;
+      return [[r.sourceKind === 'preset' ? (retained ? rootName : app.name) : 'Advanced settings', ...path].join(' → ')];
     });
     return reasons.filter(r => !path.includes(r.source)).flatMap(r =>
       origins(target, 'feature', r.source, [r.source, ...path]));
@@ -220,7 +221,7 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     const pkg = isFeature && target.packages.find(p => p.id === value.packageId);
     const why = origins(target, kind, id).map(origin => p(origin));
     content.replaceChildren(title(id), hint([isFeature ? 'Native feature' : 'Package ' + value.version,
-      componentName(target.id), authored ? rootName : capability ? 'Core + Scheduling' : rootName].join(' · ')),
+      targetName(target.id), authored ? rootName : capability ? `${app.name} + ${app.capability}` : rootName].join(' · ')),
       node('div', { class: 'inspect-group' }, node('h3', {}, 'Why is this included?'),
         why.length ? why : hint('No source was declared.')),
       isFeature ? section('Requires (' + value.requires.length + ')',

@@ -21,12 +21,24 @@ Studio listens on loopback. The Compose worker has access to the selected Docker
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 
+## Application profiles
+
+Studio loads one optional, operator-supplied `application.json` alongside the mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
+
+The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the editable target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Additional targets are matched by ID and must remain unchanged. This first adapter supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
+
+Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. Only presentation data and the readiness target are sent to the browser. Recreate the worker after changing the profile.
+
+The editor API uses `includeReference`, `settingOverride`, `includeSettings`, `includeAssets` and `assemblyPackages`. The v1 serializer preserves the original field names in saved files, backups and shared declarations so that existing approval hashes and catalog digests remain valid.
+
+For a separate review-only test, run `python3 tests/stage_sample_profile.py .artifacts/keelchart/cli .artifacts/reports`. Use the resulting directory as `RIVETLINE_KEELCHART` in a fresh workspace. This fixture uses one AMD64 target with a host-provided CSV feature and a placeholder base index. Run `node tests/test_studio_profiles.cjs <reports-studio-url> <unconfigured-studio-url>` with Playwright available.
+
 ## Build the published Elsa Foundation hosts together
 
-The **Host pairs** page registers a reviewed set of ACS declarations, pinned base images, context files and package archives mounted by the worker operator. Use the existing Keelchart pilot for its planner and Scheduling declarations, and the [Foundation Core + Scheduling example](https://github.com/elsa-workflows/elsa-recipes) for the published package and base pins. Prepare the example's `archives/`, `inputs/` and `backend/profile-activities/` before staging.
+The **Host pairs** page registers a reviewed set of ACS declarations, pinned base images, context files and package archives mounted by the worker operator. Both hosts must match the targets in the mounted application profile. For this example, mount the Elsa Core profile and use the existing Keelchart pilot for its planner and Scheduling declarations, and the [Foundation Core + Scheduling example](https://github.com/elsa-workflows/elsa-recipes) for the published package and base pins. Prepare the example's `archives/`, `inputs/` and `backend/profile-activities/` before staging.
 
 ```bash
-python3 tools/stage-foundation-pair.py \
+python3 examples/elsa-core/stage-foundation-pair.py \
   .artifacts/keelchart \
   /path/to/elsa-recipes/examples/foundation-core-scheduling \
   .artifacts/composition-pairs/elsa-foundation
@@ -61,12 +73,14 @@ The Compose worker accepts HTTPS clone URLs on `github.com`, `gitlab.com`, `bitb
 
 ## Elsa Core pilot
 
-The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../tools/stage-keelchart.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.
+If the pilot is already staged, copy `examples/elsa-core/application.json` into the existing staged directory and recreate the worker. Keep the existing planner, declarations and recipe intact.
+
+The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../examples/elsa-core/stage.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.
 
 From the Rivetline checkout, set `ACS` and `EVIDENCE` to those two directories and run
 
 ```bash
-python3 tools/stage-keelchart.py "$ACS" "$EVIDENCE"
+python3 examples/elsa-core/stage.py "$ACS" "$EVIDENCE"
 docker compose up --build --force-recreate -d
 ```
 
@@ -77,6 +91,48 @@ The script publishes the pinned Keelchart CLI, checks both reference recipes and
 3. Choose **Approve and build**. A verified build offers **Server OCI**, **Elsa Studio OCI**, a lock, a receipt and a CI bundle. The [ordinary locked replay](#replay-a-studio-build-in-ci) uses the bundled bases and archives without installing Keelchart.
 
 In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
+
+### Shared catalogs
+
+Use **Shared catalogs** to search exact versions. Choose **Review import** to see the source, dependencies, full declaration and SHA-256. **Import version** adds a local snapshot. Preset imports include their base chain, capabilities, contribution definitions and mappings. Existing recipes stay pinned. To use a newer release, explicitly import that version and select it while authoring a recipe. A different definition under an existing identifier and version is a conflict, even across catalogs.
+
+To publish, first save a local capability or preset. Choose **Publish** on its card, select the destination, review what will be shared and confirm. The destination accepts each kind, identifier and version once. Check all included names, descriptions and mappings before publishing. The public catalog allows anonymous reads. The private catalog requires a bearer token. Both require publisher credentials for writes.
+
+The pilot supports the same staged Elsa Core revision at both ends. Additional packages travel as root IDs, exact versions and a fingerprint of package identities and hashes. The reader chooses a trusted local source for missing graphs. Studio checks the resolved graph and runs Keelchart before import. Archives, credentials, feed locations, workspace review IDs, build approvals and recipe history stay local. Importing does not build or start an image.
+
+#### Run the local catalogs
+
+With the Core pilot staged, start a publisher and optionally a separate reader. These examples use isolated workspaces. Keep your existing Docker socket and builder settings.
+
+```sh
+RIVETLINE_WORKSPACE=./.artifacts/catalog-author \
+  docker compose -p catalog-author -f compose.yaml -f compose.catalogs.yaml up --build -d
+
+RIVETLINE_WORKSPACE=./.artifacts/catalog-reader RIVETLINE_STUDIO_PORT=5189 \
+  RIVETLINE_CATALOG_PROJECT=catalog-author \
+  docker compose -p catalog-reader -f compose.yaml -f compose.catalog-reader.yaml up --build -d
+```
+
+Open [the publisher](http://127.0.0.1:5187/#/catalogs) or [the reader](http://127.0.0.1:5189/#/catalogs). The optional catalog service exposes [the public index](http://127.0.0.1:5188/public) on loopback. Change the port with `RIVETLINE_CATALOG_PORT`. It has its own data volume and generates separate publisher and reader credentials in dedicated volumes. Protect these volumes. Only the local Docker operator should control them. The service has no Docker socket or Studio workspace. Stop the reader before the publisher with the same project and Compose files. Removing volumes deletes the catalogs and their credentials.
+
+To test both workspaces, run the following against disposable data. The test publishes versions, imports them, checks access and conflict handling, and resolves a package from two independent feeds. Add `--evidence "$EVIDENCE"` to build and compare the Scheduling reference lock.
+
+```sh
+python3 -B tests/test_studio_sharing.py http://127.0.0.1:5187 http://127.0.0.1:5189 http://127.0.0.1:5188
+```
+
+#### Connect another catalog
+
+Mount a protected directory from outside the Docker build context with `RIVETLINE_CATALOGS`. Its `connections.json` is an array of connections. Use unique IDs, HTTPS endpoints and a secret supplied by the catalog operator for private reads or writes. Omit the token for a public reader. The worker reads this file per request and never returns tokens to the browser. The following example is illustrative.
+
+```json
+[
+  { "id": "public-library", "name": "Library", "access": "public", "url": "https://catalog.example.org/public", "canPublish": false },
+  { "id": "internal", "name": "Internal", "access": "private", "url": "https://catalog.example.org/private", "token": "REPLACE_WITH_OPERATOR_TOKEN", "canPublish": true }
+]
+```
+
+This small pilot protocol uses `GET` at the configured URL for an array of `{ kind, key, name, digest }` entries. The key is `id@version` and the digest is lowercase SHA-256 of the UTF-8 document bytes. `GET` and create-only `PUT` at `/{kind}/{key}` read and publish the exact `keelchart/catalog-entry-1` document. Kinds are `preset` and `capability`. Preserve the original serialized bytes. Requests use a 2 MiB limit, bearer authentication where configured and no redirects. Deploy remote services behind HTTPS with appropriate access controls. The local service is intended for development.
 
 ### Browse the local catalog
 
@@ -176,6 +232,20 @@ python3 -B tests/test_studio_contributions.py http://127.0.0.1:5187 http://127.0
 
 The capability check also runs Keelchart directly from the exported plan. Use `--planner /path/to/keelchart.dll` if you staged the CLI outside the default directory.
 
+### Validate Server startup (optional)
+
+In a saved Core recipe, expand **Added to Core** to see multiple added packages and versions. Select a timestamp in **Build history** to open that build. On a verified build, choose **Validate runtime** to start a check or **Run again** to replace its last result. You can leave the page during a check.
+
+Only run images you trust. This executes the built Server code on the worker's Docker engine. The worker checks the archive hash, loads the image by digest and starts a temporary container without network access, published ports or host mounts. It generates disposable development credentials. The check requires a Docker image store that supports OCI import and manifest IDs. The image may stay in Docker's local cache after the container is removed.
+
+A pass means the Server returned HTTP 200 from `/health/ready` within 60 seconds of startup. It does not exercise workflows, Elsa Studio, production credentials or external services. A failed check leaves the verified artifacts, lock, receipt and downloads intact. Correct the recipe and build again for a different composition.
+
+To exercise the UI with trusted local builds, give the browser test a verified, ready Core build with multiple added packages and optionally a second build that fails activation. It runs the checks and updates their latest results.
+
+```sh
+node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING_BUILD_ID]
+```
+
 ## Start with the Hello sample
 
 1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
@@ -250,6 +320,16 @@ docker run --rm -p 8080:8080 --env RIVETLINE_FEED_PRIVATE your-image:tag
 ```
 
 Nuplane resolves the requested packages against the chosen feeds with the baked lock enforced. It records the combined graph in `/app/.nuplane/startup.lock.json`, then loads it under strict locking. Startup fails if it cannot restore the additional graph or preserve the baked pins. Additional packages and their dependencies are downloaded at deployment and are excluded from the image’s distribution lock. CI can still replay the image build offline from the exported bundle.
+
+## Push verified images to a container registry
+
+1. Open **Advanced → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
+2. For Docker Hub, use `docker.io`, your username or organization as the namespace, and your Docker username and a write-enabled access token. For Azure Container Registry, use the registry's login server (for example `myteam.azurecr.io`) and a client ID and secret with permission to push. A namespace can prefix all repositories. Leave both credential fields empty only for registries that permit anonymous uploads.
+3. On the recipe’s final build button, open the arrow and choose **Build & Push**. You can also use **Push to registry** on a verified build. Choose a registry, enter one repository per target and a shared tag, then review the full image references before confirming. Check repository visibility and existing tags. The registry may allow the tag to be overwritten.
+
+The main Build action stays local. Studio checks every archive against the receipt before uploading and confirms each remote manifest digest. A failed push leaves the verified build available. Earlier targets may already be published. Check the per-image results, use **Update credentials** if needed, and select **Retry push** to publish again without rebuilding. Studio records the most recent attempt and never automatically resumes an interrupted push.
+
+Registry connections are local to the Studio instance. The worker encrypts credentials in its credentials volume. Protect that volume because it also holds the encryption keys. Register destinations again after moving a workspace. Backups and CI bundles omit connections and credentials. Removing a registry leaves published images intact.
 
 ## Replay a Studio build in CI
 

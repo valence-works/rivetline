@@ -1,5 +1,5 @@
-const labels = await fetch('/catalog-labels.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
-export const contributionName = id => labels[id]?.title ?? id;
+import { app, targetName, primary } from './application.js';
+export const contributionName = id => app.labels[id]?.title ?? id;
 const key = c => c.id + '@' + c.version;
 const home = '#/contributions';
 
@@ -7,7 +7,7 @@ export async function contributionList(api, snapshot) {
   const locals = await api('/contributions');
   const builtin = JSON.parse(snapshot.catalog).contributions;
   const rules = JSON.parse(snapshot.mappings).rules;
-  return [...builtin.map(c => ({ ...c, key: c.id, title: contributionName(c.id), description: labels[c.id]?.description,
+  return [...builtin.map(c => ({ ...c, key: c.id, title: contributionName(c.id), description: app.labels[c.id]?.description,
     builtin: true, mapping: rules.find(r => r.contribution === c.id) })),
     ...locals.map(c => ({ ...c, key: key(c) }))];
 }
@@ -17,7 +17,7 @@ export async function contributionsPage(ui, create, query) {
   const page = node('div', { class: create ? 'detail-grid pilot capability-editor' : 'catalog' }, p('Reading catalog…', 'hint'));
   const existing = query.get('map');
   view.replaceChildren(heading(create ? existing ? 'Map contribution' : 'Create contribution' : 'Contributions',
-    create ? 'Describe one reusable behavior and choose how Elsa Core provides it.' :
+    create ? `Describe one reusable behavior and choose how ${app.name} provides it.` :
       'Combine these behaviors in capabilities. Each host supplies its own implementation.',
     create ? [] : [primaryLink('Create contribution', home + '/new')]), page);
   const snapshot = await api('/composition-inspection');
@@ -34,11 +34,11 @@ export async function contributionsPage(ui, create, query) {
         node('div', { class: 'actions' }, node('h2', {}, c.title), node('span', { class: 'status' }, c.builtin ? 'Catalog' : 'Local')),
         p(c.key, 'hint'), c.description ? p(c.description) : null,
         c.requires.length ? p('Requires ' + c.requires.map(contributionName).join(', '), 'hint') : null,
-        m ? node('details', {}, node('summary', {}, 'Elsa Core · ' + m.features.length + ' direct features'),
-          definitions([['Packages', packages.join(', ') || 'Included in Core'], ['Features', m.features.join(', ') || 'None'],
+        m ? node('details', {}, node('summary', {}, `${app.name} · ` + m.features.length + ' direct features'),
+          definitions([['Packages', packages.join(', ') || `Included in ${app.name}`], ['Features', m.features.join(', ') || 'None'],
             ['Settings', m.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value).join(', ') || 'None'],
-            ['Activities', (m.activities ?? m.assets.map(a => a.destination)).join(', ') || 'None']]))
-          : p('No Core mapping yet.', 'hint'),
+            ['Package files', (m.assemblyPackages ?? m.assets.map(a => a.destination)).join(', ') || 'None']]))
+          : p(`No ${app.name} mapping yet.`, 'hint'),
         node('div', { class: 'actions' }, m ? primaryLink('Use in capability', '#/capabilities/new?use=' + encodeURIComponent(c.key))
           : primaryLink('Create host mapping', map), link('Make a copy', copy, 'button'),
           !c.builtin ? node('a', { class: 'button', download: c.key + '.json', href: 'data:application/json;charset=utf-8,' +
@@ -105,7 +105,7 @@ export async function contributionsPage(ui, create, query) {
     label('Description', description), node('details', {}, node('summary', {}, 'Required contributions'),
       node('div', { class: 'pilot-list' }, needs)),
     existing ? null : node('details', {}, node('summary', {}, 'Import declaration'), file)),
-    panel('Host mapping', node('label', { class: 'mapping-feature' }, enabled, 'Map to Elsa Core Server'), controls));
+    panel('Host mapping', node('label', { class: 'mapping-feature' }, enabled, `Map to ${app.name} ${targetName(app.primary)}`), controls));
   page.replaceChildren(form, node('aside', {}, panel('Preview', summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', home, 'button')))));
   let readMapping;
@@ -115,12 +115,12 @@ export async function contributionsPage(ui, create, query) {
       return node('label', { class: 'mapping-feature' }, node('input', { type: 'checkbox', value, checked: !!selected }),
         node('span', {}, node('code', {}, title), node('small', { class: 'hint' }, detail)));
     }
-    const rows = features.map(f => row(f.id, f.id, f.packageId + (f.description ? ' · ' + f.description : ''), original?.features.includes(f.id)));
+    const rows = features.map(f => row(f.id, f.id, (f.packageId ?? 'Host') + (f.description ? ' · ' + f.description : ''), original?.features.includes(f.id)));
     const extra = packages.filter(p => !p.included && p.staged).map(({ package: pkg }) =>
       row(pkg.id, pkg.id, pkg.version, original?.packages.some(p => (p.id ?? p) === pkg.id)));
-    const activities = packages.filter(p => !p.included && p.activity).map(({ package: pkg }) =>
-      row(pkg.id, pkg.id + '.dll', 'Stage in the Server activity directory',
-        original?.activities?.includes(pkg.id) || original?.assets?.some(a => a.packageId === pkg.id)));
+    const assemblyPackages = packages.filter(p => !p.included && p.hasAssembly).map(({ package: pkg }) =>
+      row(pkg.id, pkg.id + '.dll', `Stage in the ${targetName(app.primary)} asset directory`,
+        original?.assemblyPackages?.includes(pkg.id) || original?.assets?.some(a => a.packageId === pkg.id)));
     const settings = features.flatMap(f => f.publicBooleanSettings.map(setting => {
       const field = node('select', { 'aria-label': f.id + '.' + setting }, node('option', { value: '' }, 'Default'),
         node('option', { value: 'true' }, 'True'), node('option', { value: 'false' }, 'False'));
@@ -140,18 +140,18 @@ export async function contributionsPage(ui, create, query) {
     controls.replaceChildren(p('Features come from pinned packages. Selecting a feature includes its package.', 'hint'),
       discover, reviewId ? node('details', {}, node('summary', {}, 'Reviewed packages'),
         packages.filter(p => !p.staged).map(p => node('div', {}, p.package.id + ' ' + p.package.version))) : '',
-      node('h3', {}, 'Server features'), filter(rows, 'Filter by feature or package'),
+      node('h3', {}, `${targetName(app.primary)} features`), filter(rows, 'Filter by feature or package'),
       node('details', {}, node('summary', {}, 'Additional packages'), ...extra),
       node('details', {}, node('summary', {}, 'Boolean settings'), filter(settings.map(s => s.row), 'Filter settings')),
-      node('details', {}, node('summary', {}, 'Activity assemblies'), ...activities));
+      node('details', {}, node('summary', {}, 'Package assemblies'), ...assemblyPackages));
     readMapping = () => {
       const selected = checked(rows);
-      const files = checked(activities);
+      const files = checked(assemblyPackages);
       const owners = features.filter(f => selected.includes(f.id)).map(f => f.packageId);
       const additions = extra.map(r => r.firstChild.value).filter(k => owners.includes(k) || files.includes(k));
       return { host, features: selected, packages: [...new Set([...checked(extra), ...additions])],
         settings: settings.filter(s => s.field.value).map(s => ({ feature: s.feature, name: s.name, value: s.field.value === 'true' })),
-        activities: files, reviewId, graphSha256 };
+        assemblyPackages: files, reviewId, graphSha256 };
     };
   }
   let timer, turn = 0, reviewed;
@@ -174,13 +174,13 @@ export async function contributionsPage(ui, create, query) {
       try {
         const result = await api('/contributions/preview', draft);
         if (turn !== current || !page.isConnected) return;
-        const server = result.plan?.targets[0], base = snapshot.core.targets[0];
-        const added = server?.packages.filter(pkg => !base.packages.some(p => p.id === pkg.id));
-        summary.replaceChildren(p(server ? 'Keelchart validated the Server plan.' : 'Save the declaration now and map it to a host later.', 'notice'),
-          server ? definitions([['Features', draft.mapping.features.join(', ') || 'None'],
+        const target = primary(result.plan), base = primary(snapshot.baseline);
+        const added = target?.packages.filter(pkg => !base.packages.some(p => p.id === pkg.id));
+        summary.replaceChildren(p(target ? `Keelchart validated the ${targetName(app.primary)} plan.` : 'Save the declaration now and map it to a host later.', 'notice'),
+          target ? definitions([['Features', draft.mapping.features.join(', ') || 'None'],
             ['Added packages', added.map(p => p.id + ' ' + p.version).join(', ') || 'None'],
-            ['Settings', server.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
-            ['Activities', server.assets.map(a => a.destination).join(', ') || 'None']]) : '',
+            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
+            ['Package files', target.assets.map(a => a.destination).join(', ') || 'None']]) : '',
           node('details', {}, node('summary', {}, 'View declaration'), node('pre', {}, JSON.stringify(result.definition, null, 2))));
         reviewed = result.definition;
         save.disabled = false;
@@ -238,8 +238,8 @@ function sourceBrowser(ui, apply, populate) {
     if (metadata.diagnostic) details.push(p(metadata.diagnostic, 'hint'));
     if (populate) for (const c of metadata.contributions) details.push(button('Use declaration · ' + c.title, () => run(() => populate(c))));
     if (metadata.features.length) details.push(button('Resolve dependencies', () => run(async () => {
-      const review = await api('/dependency-reviews', { platform: 'linux/arm64', sourceId, packages: [pkg], targetFramework: 'net10.0' });
-      results.replaceChildren(p('Review ' + review.packages.length + ' packages for Elsa Core.'),
+      const review = await api('/dependency-reviews', { platform: app.platform, sourceId, packages: [pkg], targetFramework: app.targetFramework });
+      results.replaceChildren(p('Review ' + review.packages.length + ` packages for ${app.name}.`),
         node('div', { class: 'pilot-list' }, review.packages.map(p => node('div', {}, p.id + ' ' + p.version + ' · ' + p.sourceName))),
         p('Applying the graph resets the native selections below.', 'hint'),
         button('Use reviewed packages', () => run(async () => {
@@ -264,6 +264,6 @@ function sourceBrowser(ui, apply, populate) {
   }
   box.append(label('Package source', source), query, node('label', { class: 'mapping-feature' }, prerelease, 'Include prereleases'),
     node('div', { class: 'actions' }, button('Find packages', () => run(() => search())),
-      button('Reset to Core', () => run(async () => { await apply(null); results.replaceChildren(); }))), results, status);
+      button(`Reset to ${app.name}`, () => run(async () => { await apply(null); results.replaceChildren(); }))), results, status);
   return box;
 }

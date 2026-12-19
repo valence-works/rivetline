@@ -10,23 +10,23 @@ from test_studio import api, expect_error, request, wait_for_build, wait_for_stu
 def verify(source, destination, evidence):
     assert source != destination
     for origin in (source, destination):
-        assert wait_for_studio(origin)["corePilot"]
+        assert wait_for_studio(origin)["application"]
     prefix = "mapping-" + uuid.uuid4().hex[:8]
     pinned = api(source, "/composition-inspection")
     stock = json.loads(pinned["mappings"])
-    core = dict(preset="elsa-core", scheduling=True)
+    core = dict(preset="elsa-core", includeReference=True)
     endpoint = "/composition-reviews"
     reference = api(source, endpoint, core)
     package = pinned["packages"][0]["id"]
     recurring, timer = [dict(contribution=r["contribution"], packageId=package,
-                             features=r["features"], preparedStarts=bool(r["settings"]),
-                             includeActivity=bool(r["assets"])) for r in stock["rules"]]
+                             features=r["features"], includeSettings=bool(r["settings"]),
+                             includeAssets=bool(r["assets"])) for r in stock["rules"]]
     info = dict(id=prefix, version="1.0.0", name="Team scheduling")
-    draft = dict(info, host=pinned["core"]["targets"][0]["host"], rules=[recurring, timer])
+    draft = dict(info, host=pinned["baseline"]["targets"][0]["host"], rules=[recurring, timer])
     for change in (dict(host="wrong"), dict(pilotSha256="a" * 64), dict(id="../elsewhere"),
                    dict(rules=[timer, timer]), dict(rules=[timer]),
-                   dict(rules=[dict(recurring, preparedStarts=False), timer]),
-                   dict(rules=[recurring, dict(timer, includeActivity=False)]),
+                   dict(rules=[dict(recurring, includeSettings=False), timer]),
+                   dict(rules=[recurring, dict(timer, includeAssets=False)]),
                    dict(rules=[recurring, dict(timer, packageId="unknown")]),
                    dict(rules=[recurring, dict(timer, features=["unknown"])]),
                    dict(rules=[recurring, dict(timer, assets=[])]),
@@ -34,9 +34,9 @@ def verify(source, destination, evidence):
         expect_error(source, "/host-mappings", dict(draft, **change), "HTTP 400")
     variant = dict(timer, features=timer["features"] + ["WorkflowsRuntimeScheduleCalculation"])
     changed = api(source, "/host-mappings/preview", dict(draft, rules=[recurring, variant]))
-    assert not changed["matchesScheduling"] and changed["mappings"]["rules"][1]["features"] == variant["features"]
+    assert not changed["matchesReference"] and changed["mappings"]["rules"][1]["features"] == variant["features"]
     preview = api(source, "/host-mappings/preview", draft)
-    assert preview["matchesScheduling"] and preview["mappings"]["rules"] == stock["rules"]
+    assert preview["matchesReference"] and preview["mappings"]["rules"] == stock["rules"]
     assert preview["plan"]["intent"]["mappings"]["id"] == "local/" + prefix
     assert preview["plan"]["targets"] == reference["plan"]["targets"]
     assert preview["definition"] not in api(source, "/host-mappings")
@@ -55,9 +55,9 @@ def verify(source, destination, evidence):
         cap = dict(id=prefix + "-" + member.split("/")[-1], title=prefix, version="1.0.0", contributions=[member])
         saved = api(source, "/capabilities", cap)["definition"]
         capabilities.append(saved)
-        single = dict(core, scheduling=False, capabilities=[saved])
+        single = dict(core, includeReference=False, capabilities=[saved])
         assert api(source, endpoint, dict(single, hostMapping=mapping))["plan"]["targets"] == api(source, endpoint, single)["plan"]["targets"]
-    both = dict(core, scheduling=False, capabilities=capabilities, hostMapping=mapping)
+    both = dict(core, includeReference=False, capabilities=capabilities, hostMapping=mapping)
     parent = api(source, "/presets", dict(info, composition=both))
     child = api(source, "/presets", dict(info, version="2.0.0", composition=parent["composition"]))
     assert child["composition"]["hostMapping"] == mapping and "hostMapping" not in child["definition"]

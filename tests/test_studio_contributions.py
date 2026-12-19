@@ -12,20 +12,20 @@ from test_studio import api, expect_error, package_fixture, request, wait_for_bu
 def verify(source, destination, evidence):
     assert source != destination
     for origin in (source, destination):
-        assert wait_for_studio(origin)["corePilot"]
+        assert wait_for_studio(origin)["application"]
     prefix = "contrib-" + uuid.uuid4().hex[:8]
     version = "1.0.0"
     inventory = api(source, "/discovery")
     snapshot = api(source, "/composition-inspection")
-    assert inventory["host"] == snapshot["core"]["targets"][0]["host"]
+    assert inventory["host"] == snapshot["baseline"]["targets"][0]["host"]
     assert all(f["displayName"] for f in inventory["features"])
 
     def declaration(suffix, **extra):
         return dict(id=prefix + "-" + suffix, title=suffix.title(), version=version, requires=[], **extra)
 
-    def bind(features, packages=None, settings=None, activities=None, **extra):
+    def bind(features, packages=None, settings=None, assemblyPackages=None, **extra):
         return dict(host=inventory["host"], features=features, packages=packages or [],
-                    settings=settings or [], activities=activities or [], **extra)
+                    settings=settings or [], assemblyPackages=assemblyPackages or [], **extra)
 
     def save(item):
         preview = api(source, "/contributions/preview", item)
@@ -41,7 +41,7 @@ def verify(source, destination, evidence):
     expect_error(source, "/capabilities", capability("missing", [events]), "Map")
     for invalid in [bind(["Unknown"]), bind(["MemoryCache"], ["missing"]),
                     bind(["MemoryCache"], settings=[dict(feature="MemoryCache", name="invalid", value=True)]),
-                    bind(["MemoryCache"], activities=["missing"]), dict(bind(["MemoryCache"]), host="wrong")]:
+                    bind(["MemoryCache"], assemblyPackages=["missing"]), dict(bind(["MemoryCache"]), host="wrong")]:
         expect_error(source, "/contributions", dict(base, mapping=invalid), "HTTP 400")
     save(dict(base, mapping=bind(["StandaloneEventTriggerAuthoring"])))
     expect_error(source, "/contributions", base, "already exists")
@@ -50,11 +50,11 @@ def verify(source, destination, evidence):
     preview = api(source, "/capabilities/preview", capability("dependent", [secondary]))
     assert set(preview["plan"]["contributions"]) == {events, secondary}
     cap = api(source, "/capabilities", capability("combined", [secondary, events, another]))
-    assert not cap["matchesScheduling"] and len(cap["plan"]["contributions"]) == 3
-    combined = dict(preset="elsa-core", scheduling=False, package=False, capabilities=[cap["definition"]])
+    assert not cap["matchesReference"] and len(cap["plan"]["contributions"]) == 3
+    combined = dict(preset="elsa-core", includeReference=False, package=False, capabilities=[cap["definition"]])
     actual = api(source, "/composition-reviews", combined)
     assert "StandaloneEventTriggerAuthoring" in actual["addedFeatures"]
-    assert actual["plan"]["targets"][0]["packages"] == snapshot["core"]["targets"][0]["packages"]
+    assert actual["plan"]["targets"][0]["packages"] == snapshot["baseline"]["targets"][0]["packages"]
     print("Non-Scheduling features, dependency closure and three contributions passed.", flush=True)
 
     feed = api(source, "/package-sources", dict(name=prefix))
@@ -84,12 +84,12 @@ def verify(source, destination, evidence):
                        [a["packageId"] for a in rule["assets"]])
         members.append(save(declaration("custom-" + str(index), mapping=mapping)))
     scheduled = api(source, "/capabilities", capability("scheduled", members))
-    assert scheduled["matchesScheduling"] and set(scheduled["plan"]["contributions"]) == set(members)
-    composition = dict(preset="elsa-core", scheduling=False, capabilities=[scheduled["definition"]])
+    assert scheduled["matchesReference"] and set(scheduled["plan"]["contributions"]) == set(members)
+    composition = dict(preset="elsa-core", includeReference=False, capabilities=[scheduled["definition"]])
     preset = api(source, "/presets", dict(id=prefix, name=prefix, version=version, composition=composition))
     bundle = api(source, "/presets/" + preset["key"] + "/export")
     assert api(destination, "/presets/import", bundle) == preset
-    reference = api(source, "/composition-reviews", dict(preset="elsa-core", scheduling=True))
+    reference = api(source, "/composition-reviews", dict(preset="elsa-core", includeReference=True))
     result = api(destination, "/composition-reviews", preset["composition"])
     assert result["contexts"] == reference["contexts"] and result["plan"]["targets"] == reference["plan"]["targets"]
     with request(source, "/api/workspace-backup") as response:

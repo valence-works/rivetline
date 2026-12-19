@@ -16,10 +16,10 @@ internal sealed record Edition(Guid Id, string Name, string Platform, bool Hello
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
-    DistributionBuildFailure? Failure = null, bool Archived = false);
+    DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
-internal sealed partial class Workspace(IConfiguration config, FeedSecrets secrets, RemoteNuGet remote)
+internal sealed partial class Workspace(IConfiguration config, FeedSecrets secrets, RemoteNuGet remote, RegistrySecrets registrySecrets)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -27,7 +27,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
     private static string[] Platforms => ["linux/amd64", "linux/arm64"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        WriteIndented = true,
+        PropertyNamingPolicy = V1Names.Instance, WriteIndented = true,
         Converters = { new JsonStringEnumConverter() }
     };
     private readonly string root = Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace");
@@ -36,7 +36,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
 
     internal object Settings => new
     {
-        corePilot = PilotReady,
+        application = Presentation(),
         gitRecipes = GitEnabled,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
@@ -94,12 +94,13 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         lock (edits) return Read<StudioBuild>(BuildPath(id));
     }
 
-    internal async Task<StudioBuild> QueueBuildAsync(Guid edition, string? approval, CancellationToken token)
+    internal async Task<StudioBuild> QueueBuildAsync(Guid edition, string? approval, CancellationToken token, PushRequest? push = null)
     {
         var recipe = GetEdition(edition);
         if (recipe.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
+        IEnumerable<string> targets = [TargetName(recipe.Name)];
         try
         {
             if (recipe.Composition is null && approval is not null)
@@ -109,6 +110,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                 if (approval is null || intent.Approval != approval)
                     throw new ArgumentException("Review and approve this composition before building.");
                 var actual = await ReviewCompositionAsync(intent, token, Input(build.Id));
+                targets = actual.Contexts.Keys;
                 if (actual.Digest != approval)
                     throw new ArgumentException("The composition changed. Review it again before building.");
             }
@@ -117,6 +119,7 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
                 token.ThrowIfCancellationRequested();
                 if (JsonSerializer.Serialize(recipe, Json) != JsonSerializer.Serialize(GetEdition(edition), Json))
                     throw new ArgumentException("The recipe changed. Reopen it before starting a build.");
+                if (push is not null) build = build with { Push = PreparePush(push, targets, PushStatus.Waiting) };
                 Save(build);
                 return build;
             }
@@ -135,6 +138,8 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             var path = BuildPath(build.Id);
             // Progress updates use a snapshot from the queue. Preserve the current Trash state.
             var archived = File.Exists(path) && Read<StudioBuild>(path).Archived;
+            if (build.Push?.Status == PushStatus.Waiting && build.Status is BuildStatus.Failed or BuildStatus.Interrupted)
+                build = build with { Push = build.Push with { Status = PushStatus.Skipped, Message = "Build did not complete." } };
             Write(path, build with { Archived = archived });
         }
     }
@@ -144,6 +149,8 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
         lock (edits)
         {
             var build = Build(id) with { Archived = archived };
+            if (archived && build.Push?.Active == true)
+                throw new ArgumentException("Wait for the pending registry push to finish.");
             Write(BuildPath(id), build);
             return build;
         }
@@ -361,15 +368,15 @@ internal sealed partial class Workspace(IConfiguration config, FeedSecrets secre
             if (Editions().Any(edition => edition.Id != id && edition.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A recipe with that name already exists.");
             if (!creating && (current?.Composition is null) != (input.Composition is null))
-                throw new ArgumentException("Create a new recipe to change between Core and manual authoring.");
+                throw new ArgumentException("Create a new recipe to change between preset and manual authoring.");
             if (input.Composition is { } intent)
             {
                 ValidateComposition(intent);
                 CheckReference(intent);
-                if (input.Platform != (intent.HostPair is { } pair ? ReadHostPair(pair).Platform : "linux/arm64") || input.HelloEnabled || input.BaseId is not null ||
+                if (input.Platform != CompositionPlatform(intent.HostPair) || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
                     input.Startup is not null || input.DependencyReviewId is not null)
-                    throw new ArgumentException("Use only Core composition inputs for this preset.");
+                    throw new ArgumentException("Use only preset composition inputs for this preset.");
                 var composed = new Edition(id, name, input.Platform, false, Composition: intent);
                 Write(EditionPath(id), composed);
                 return composed;

@@ -238,10 +238,10 @@ internal sealed partial class Workspace
             if (recipe.Composition is { } intent)
             {
                 ValidateComposition(intent);
-                if ((intent.HostPair is null ? recipe.Platform != "linux/arm64" : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
+                if ((intent.HostPair is null ? recipe.Platform != PrimaryRecipe.Platform : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
                     recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
                     recipe.ShellsJson is not null || recipe.Startup is not null)
-                    throw new ArgumentException("Invalid Core recipe in backup.");
+                    throw new ArgumentException("Invalid application recipe in backup.");
                 continue;
             }
             if (!bases.TryGetValue(recipe.BaseId, out var image) || !image.Platforms.Contains(recipe.Platform) ||

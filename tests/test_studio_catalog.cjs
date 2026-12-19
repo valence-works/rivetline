@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
 async function verify(page, origin) {
+  page.setDefaultTimeout(15000);
   const button = name => page.getByRole('button', { name, exact: true });
   const drawer = page.locator('dialog.inspect-drawer');
   const capabilities = page.locator('#navigation a[data-section="capabilities"]');
   const editions = async () => (await page.request.get(origin + '/api/editions')).json();
   const original = await editions();
-  const eligible = original.filter(r => !r.archived && r.composition?.preset === 'elsa-core' && !r.composition.scheduling);
+  const eligible = original.filter(r => !r.archived && r.composition?.preset === 'elsa-core' && !r.composition.includeReference);
 
   await page.goto(origin + '/#/presets');
   assert.equal(await page.locator('body').evaluate(body => getComputedStyle(body).display), 'grid');
@@ -45,11 +46,11 @@ async function verify(page, origin) {
   const query = page.getByRole('searchbox', { name: 'Search capabilities' });
   await page.getByRole('link', { name: 'Host mappings' }).click();
   await page.getByRole('link', { name: 'Recreate Scheduling' }).click();
-  const matches = page.getByText('Matches built-in Scheduling on both targets.');
+  const matches = page.getByText('Matches built-in Scheduling on all targets.');
   await matches.waitFor();
-  const prepared = page.getByLabel(/Enable PreparedStandaloneStarts/);
+  const prepared = page.getByLabel(/PreparedStandaloneStarts = true/);
   await prepared.uncheck();
-  await page.getByText(/Enable prepared starts for recurring starts/).waitFor();
+  await page.getByText(/Include the declared settings and assets/).waitFor();
   assert.equal(await button('Save mapping').isDisabled(), true);
   await prepared.check();
   await matches.waitFor();
@@ -59,7 +60,7 @@ async function verify(page, origin) {
   await query.fill('WorkflowsRuntimeScheduleCalculation');
   const builtIn = page.locator('.catalog-entry').filter({ has: page.locator('a[href="#/inspect/scheduling"]') });
   await builtIn.getByRole('link', { name: 'Recreate Scheduling' }).click();
-  await page.getByText('Matches built-in Scheduling on both targets.').waitFor();
+  await page.getByText('Matches built-in Scheduling on all targets.').waitFor();
   const contributions = page.locator('.capability-editor input[type=checkbox]');
   assert.equal(await page.locator('.capability-editor input[type=checkbox]:checked').count(), 2);
   assert.equal(await contributions.count(), 2 + (await (await page.request.get(origin + '/api/contributions')).json()).length);

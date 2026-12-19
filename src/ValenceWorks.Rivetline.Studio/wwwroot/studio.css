@@ -93,6 +93,14 @@ main { width: min(100%, 1480px); padding: 1.9rem clamp(1rem, 3vw, 2.2rem) 3rem; 
 .page-title { justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem; gap: .85rem 1.5rem; }
 .page-title p { margin-top: .4rem; color: var(--muted); font-size: .925rem; max-width: 66ch; }
 .actions { align-self: center; }
+.build-control { display: inline-flex; position: relative; }
+.build-control:has(> button:first-child:is(:disabled, [value="review"])) > .build-toggle,
+.build-control:has(> button:first-child:is(:disabled, [value="review"])) > .push-option { display: none; }
+.build-control > button:first-child:not(:disabled, [value="review"]) { border-radius: 6px 0 0 6px; }
+.build-control > .build-toggle { border-left-color: #ffffff66; border-radius: 0 6px 6px 0; min-width: 2rem; }
+.build-control > .push-option { position: absolute; z-index: 3; right: 0; bottom: calc(100% + .35rem); min-width: 100%; box-shadow: 0 4px 16px #14242d24; white-space: nowrap; }
+.push-preview { display: grid; gap: .35rem; padding: .75rem; background: var(--soft); border-radius: 6px; overflow-wrap: anywhere; min-width: 0; }
+.push-preview code { white-space: normal; }
 button, .button {
   display: inline-flex; align-items: center; justify-content: center; min-height: 36px;
   padding: .43rem .72rem; cursor: pointer; border: 1px solid var(--line); border-radius: 6px;
@@ -153,9 +161,10 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .notice.error, .form-error { background: var(--error-bg); color: var(--error); }
 .form-error { margin-top: .6rem; padding: .48rem .6rem; border-radius: 5px; font-size: .86rem; }
 .status { width: fit-content; display: inline-block; padding: .16rem .48rem; border-radius: 4px; background: var(--soft); color: var(--muted); font-size: .775rem; font-weight: 500; white-space: nowrap; }
-.status.verified, .status.active { background: var(--accent-soft); color: var(--accent-text); }
-.status.failed { background: var(--error-bg); color: var(--error); }
-.status.running, .status.queued { background: var(--warning-bg); color: var(--warning); }
+.status.pushed, .status.verified, .status.passed, .status.active { background: var(--accent-soft); color: var(--accent-text); }
+.status.failed, .status.interrupted { background: var(--error-bg); color: var(--error); }
+.pills > p { overflow-wrap: anywhere; }
+.status.waiting, .status.running, .status.queued { background: var(--warning-bg); color: var(--warning); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, .39fr); gap: 1rem; align-items: start; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; margin-top: .85rem; }
 .field { display: grid; gap: .4rem; min-width: 0; font-size: .8375rem; font-weight: 500; }
@@ -313,6 +322,9 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
   linear-gradient(currentColor, currentColor) 100% 0 / 42% 42% no-repeat,
   linear-gradient(currentColor, currentColor) 0 100% / 42% 42% no-repeat,
   linear-gradient(currentColor, currentColor) 100% 100% / 42% 42% no-repeat; }
+.shared .panel { overflow-wrap: anywhere; }
+.shared .stack { margin-top: 0; }
+.shared details + .hint { margin-top: .9rem; }
 .catalog { max-width: 48rem; }
 .catalog > input { width: min(100%, 25rem); margin-bottom: 1rem; }
 .catalog-entry { display: grid; gap: 1.05rem; overflow-wrap: anywhere; }
@@ -321,9 +333,6 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .catalog-identity .status { margin-left: auto; }
 .catalog-name { text-decoration: none; }
 .catalog-name:hover { text-decoration: underline; }
-.catalog-clock { position: relative; width: 1.22rem; height: 1.22rem; border: 2px solid currentColor; border-radius: 50%; }
-.catalog-clock::after { content: ''; position: absolute; left: 44%; top: 16%; width: 24%; height: 30%;
-  border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; }
 .catalog-facts { grid-template-columns: repeat(3, 1fr); gap: 1rem; border-block: 1px solid var(--line); padding-block: .9rem; }
 .catalog-facts dd { margin-top: .2rem; font-size: .85rem; }
 .catalog-related { padding: 0; min-height: 0; border: 0; color: var(--accent-text); text-decoration: underline;

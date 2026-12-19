@@ -1,3 +1,4 @@
+import { app, targetName, primary, matchesReference } from './application.js';
 import { contributionName } from './inspection.js';
 
 const home = '#/capabilities/mappings';
@@ -5,49 +6,49 @@ const key = m => m.id + '@' + m.version;
 
 export async function hostMappings(ui, query) {
   const { node, view, api, heading, panel, definitions, label, link, primaryLink, p, button, navigate } = ui;
-  const create = query.has('new'), copy = query.get('from') === 'scheduling';
+  const create = query.has('new'), copy = query.get('from') === app.reference;
   const page = node('div', { class: create ? 'detail-grid pilot capability-editor' : 'catalog' }, p('Loading host mappings…', 'hint'));
   view.replaceChildren(heading(create ? 'Create host mapping' : 'Host mappings',
-    create ? 'Map the reference contributions to Elsa Core Server.' : 'Manage the Server implementations of your contributions.',
-    create ? [] : [link('Create mapping', '#/contributions/new?bind', 'button'), primaryLink('Recreate Scheduling', home + '?new&from=scheduling')]), page);
+    create ? `Map the reference contributions to ${app.name} ${targetName(app.primary)}.` : `Manage the ${targetName(app.primary)} implementations of your contributions.`,
+    create ? [] : [link('Create mapping', '#/contributions/new?bind', 'button'), primaryLink(`Recreate ${app.capability}`, home + '?new&from=' + app.reference)]), page);
   if (!create) {
     const [saved, entries] = await Promise.all([api('/host-mappings'), api('/contributions')]);
     if (!page.isConnected) return;
-    page.replaceChildren(panel('Scheduling', p('Built into Elsa Core’s catalog. Recipes use this mapping by default.'),
-      link('Inspect Scheduling', '#/inspect/scheduling')));
+    page.replaceChildren(panel(app.capability, p(`Built into ${app.name}’s catalog. Recipes use this mapping by default.`),
+      link(`Inspect ${app.capability}`, '#/inspect/' + app.reference)));
     for (const entry of entries) {
       const encoded = encodeURIComponent(key(entry));
       page.append(panel(entry.title, p(key(entry), 'hint'), entry.mapping
-        ? node('div', {}, p(entry.mapping.features.join(', ') || 'Mapped to Core'), link('Use in capability', '#/capabilities/new?use=' + encoded))
+        ? node('div', {}, p(entry.mapping.features.join(', ') || `Mapped to ${app.name}`), link('Use in capability', '#/capabilities/new?use=' + encoded))
         : link('Create host mapping', '#/contributions/new?map=' + encoded)));
     }
     for (const item of saved) {
       page.append(node('article', { class: 'catalog-entry panel' },
-        node('h2', {}, item.name), p(key(item) + ' · Elsa Core Server', 'hint'),
+        node('h2', {}, item.name), p(key(item) + ` · ${app.name} ${targetName(app.primary)}`, 'hint'),
         ...item.rules.map(r => node('details', {}, node('summary', {}, contributionName(r.contribution)),
           p(r.packageId), ...r.features.map(f => p(f, 'hint')),
-          p(r.includeActivity ? 'Include activity assembly' : 'PreparedStandaloneStarts = true'))),
-        node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?add=scheduling&mapping=' + encodeURIComponent(key(item))))));
+          p([r.includeSettings && 'Include settings', r.includeAssets && 'Include files'].filter(Boolean).join(' · ')))),
+        node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?add=' + app.reference + '&mapping=' + encodeURIComponent(key(item))))));
     }
     return;
   }
   const snapshot = await api('/composition-inspection');
   if (!page.isConnected) return;
-  const core = snapshot.core.targets[0];
-  const name = node('input', { maxlength: 60, placeholder: 'Team scheduling', value: copy ? 'Scheduling for Core' : '' });
-  const id = node('input', { maxlength: 64, placeholder: 'team-scheduling', value: copy ? 'scheduling-core' : '' });
+  const baseline = primary(snapshot.baseline);
+  const name = node('input', { maxlength: 60, placeholder: 'Team mapping', value: copy ? app.capability + ' for ' + app.name : '' });
+  const id = node('input', { maxlength: 64, placeholder: 'team-mapping', value: copy ? app.reference + '-' + app.baseline : '' });
   const version = node('input', { maxlength: 32, value: '1.0.0' });
   let customId = false;
   name.oninput = () => {
     if (!customId) id.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   };
   id.oninput = () => { customId = !!id.value; };
-  const form = node('div', {}, panel('Elsa Core · Server', p(core.host, 'hint'),
+  const form = node('div', {}, panel(`${app.name} · ${targetName(app.primary)}`, p(baseline.host, 'hint'),
     label('Mapping name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version))));
   const readRules = JSON.parse(snapshot.mappings).rules.map(rule => {
     const archive = node('select', {}, node('option', { value: '' }, 'Choose a package'),
       snapshot.packages.map(pkg => node('option', { value: pkg.id }, pkg.id + ' ' + pkg.version)));
-    if (copy) archive.value = rule.packages[0].id;
+    if (copy && rule.packages.length === 1) archive.value = rule.packages[0].id;
     const checks = new Map();
     function feature(f) {
       const field = node('input', { type: 'checkbox', checked: copy && rule.features.includes(f.id) });
@@ -62,27 +63,28 @@ export async function hostMappings(ui, query) {
       e.stopPropagation();
       for (const row of other) row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
     };
-    const effect = node('input', { type: 'checkbox', checked: copy });
-    const setting = rule.settings[0], asset = rule.assets[0];
-    const extras = node('summary', {}, 'Other Server features');
+    const settings = node('input', { type: 'checkbox', checked: copy && !!rule.settings.length });
+    const assets = node('input', { type: 'checkbox', checked: copy && !!rule.assets.length });
+    const extras = node('summary', {}, `Other ${targetName(app.primary)} features`);
     const more = node('details', {}, extras, search, node('div', { class: 'pilot-list' }, other));
     more.onchange = () => {
       const count = other.filter(row => row.firstChild.checked).length;
-      extras.textContent = 'Other Server features' + (count ? ' · ' + count + ' selected' : '');
+      extras.textContent = `Other ${targetName(app.primary)} features` + (count ? ' · ' + count + ' selected' : '');
     };
-    form.append(panel(contributionName(rule.contribution), label('Package', archive),
+    form.append(panel(contributionName(rule.contribution), rule.packages.length === 1 ? label('Package', archive) : p(rule.packages.map(p => p.id).join(', ') || 'Provided by the host'),
       node('h3', {}, 'Required features'), ...suggested, more,
-      node('label', { class: 'mapping-feature' }, effect, node('span', {},
-        setting ? 'Enable ' + setting.name : 'Include the Timer assembly',
-        node('small', { class: 'hint' }, setting ? setting.feature : asset.destination)))));
+      rule.settings.length ? node('label', { class: 'mapping-feature' }, settings,
+        rule.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value).join(', ')) : null,
+      rule.assets.length ? node('label', { class: 'mapping-feature' }, assets,
+        'Include ' + rule.assets.map(a => a.destination).join(', ')) : null));
     return () => ({ contribution: rule.contribution, packageId: archive.value,
       features: [...checks].filter(([, field]) => field.checked).map(([id]) => id),
-      preparedStarts: !!setting && effect.checked, includeActivity: !!asset && effect.checked });
+      includeSettings: settings.checked, includeAssets: assets.checked });
   });
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = p('', 'form-error');
   const save = button('Save mapping', persist, 'primary');
-  page.replaceChildren(form, node('aside', {}, panel('Scheduling preview', summary, error,
+  page.replaceChildren(form, node('aside', {}, panel(`${app.capability} preview`, summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', home, 'button')))));
   let timer, turn = 0, reviewed;
   function refresh() {
@@ -92,9 +94,9 @@ export async function hostMappings(ui, query) {
     reviewed = null;
     error.textContent = '';
     const draft = { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
-      host: core.host, rules: readRules.map(read => read()) };
-    if (!draft.name || !draft.id || !draft.version || draft.rules.some(r => !r.packageId || !r.features.length)) {
-      summary.replaceChildren(p('Enter a name and select a package and features for every contribution.', 'hint'));
+      host: baseline.host, rules: readRules.map(read => read()) };
+    if (!draft.name || !draft.id || !draft.version) {
+      summary.replaceChildren(p('Enter a mapping name, identifier and version.', 'hint'));
       return;
     }
     summary.replaceChildren(p('Checking the plan…', 'hint'));
@@ -103,15 +105,15 @@ export async function hostMappings(ui, query) {
       try {
         const result = await api('/host-mappings/preview', draft);
         if (!page.isConnected || token !== turn) return;
-        const server = result.plan.targets[0];
-        const direct = server.enabled.filter(f => !core.enabled.includes(f));
-        const required = server.closure.filter(f => !direct.includes(f.id) && !core.closure.some(b => b.id === f.id));
-        summary.replaceChildren(p(result.matchesScheduling ? 'Matches built-in Scheduling on both targets.'
-          : 'This mapping differs from built-in Scheduling. Review the selected features.', 'notice'),
-          definitions([['Shared package', draft.rules[0].packageId],
+        const target = primary(result.plan);
+        const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
+        const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
+        summary.replaceChildren(p(result.matchesReference ? matchesReference()
+          : `This mapping differs from built-in ${app.capability}. Review the selected features.`, 'notice'),
+          definitions([['Packages', [...new Set(result.mappings.rules.flatMap(r => r.packages.map(p => p.id)))].join(', ') || 'Provided by the host'],
             ['Added features', direct.length + ' direct · ' + required.length + ' dependencies'],
-            ['Settings', server.settings.map(s => s.name + ' = ' + s.value).join(', ')],
-            ['Activity files', server.assets.map(a => a.destination.split('/').pop()).join(', ')]]),
+            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ')],
+            ['Package files', target.assets.map(a => a.destination.split('/').pop()).join(', ')]]),
           node('details', {}, node('summary', {}, 'Feature dependencies'), required.map(f => p(f.id, 'hint'))),
           node('details', {}, node('summary', {}, 'Generated host mapping'), node('pre', {}, JSON.stringify(result.mappings, null, 2))));
         reviewed = result.definition;

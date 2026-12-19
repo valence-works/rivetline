@@ -1,0 +1,13 @@
+services:
+  worker:
+    networks: [default, sharing]
+    volumes:
+      - catalog-reader:/local-catalogs:ro
+networks:
+  sharing:
+    external: true
+    name: "${RIVETLINE_CATALOG_PROJECT:?Set the publisher Compose project}_readers"
+volumes:
+  catalog-reader:
+    external: true
+    name: "${RIVETLINE_CATALOG_PROJECT:?Set the publisher Compose project}_catalog-reader"

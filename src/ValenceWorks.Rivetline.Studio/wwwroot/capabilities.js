@@ -1,3 +1,4 @@
+import { app, targetName, primary, matchesReference } from './application.js';
 import { inspectComposition } from './inspection.js';
 import { contributionName, contributionList } from './contributions.js';
 
@@ -7,7 +8,7 @@ export const provides = c => c.contributions.map(id => c.definitions?.find(d => 
 export async function capabilityEditor(ui, recreate, use) {
   const { node, view, api, heading, panel, definitions, label, link, p, button, navigate } = ui;
   const page = node('div', { class: 'detail-grid pilot capability-editor' }, p('Loading contributions…', 'hint'));
-  view.replaceChildren(heading('Create capability', 'Combine contributions and preview their implementation on Elsa Core.'), page);
+  view.replaceChildren(heading('Create capability', `Combine contributions and preview their implementation on ${app.name}.`), page);
   let snapshot;
   try { snapshot = await api('/composition-inspection'); }
   catch (error) { page.replaceChildren(p(error.message, 'form-error')); return; }
@@ -15,8 +16,8 @@ export async function capabilityEditor(ui, recreate, use) {
   const items = await contributionList(api, snapshot);
   if (!page.isConnected) return;
   const title = node('input', { required: true, maxlength: 60, placeholder: 'For example, Order processing',
-    value: recreate ? 'Scheduling' : '' });
-  const id = node('input', { required: true, maxlength: 64, placeholder: 'order-processing', value: recreate ? 'scheduling' : '' });
+    value: recreate ? app.capability : '' });
+  const id = node('input', { required: true, maxlength: 64, placeholder: 'order-processing', value: recreate ? app.reference : '' });
   const version = node('input', { required: true, maxlength: 32, value: '1.0.0' });
   let customId = false;
   title.oninput = () => {
@@ -24,11 +25,11 @@ export async function capabilityEditor(ui, recreate, use) {
   };
   id.oninput = () => { customId = !!id.value; };
   const choices = items.map(c => node('input', { type: 'checkbox', value: c.key, disabled: !c.mapping,
-    checked: !!c.mapping && (c.key === use || recreate && snapshot.scheduling.contributions.includes(c.key)) }));
+    checked: !!c.mapping && (c.key === use || recreate && snapshot.reference.contributions.includes(c.key)) }));
   const search = node('input', { type: 'search', placeholder: 'Search contributions', 'aria-label': 'Search contributions' });
   const rows = items.map((c, i) => node('div', { class: 'pilot-choice' }, node('label', {}, choices[i],
     node('span', {}, node('strong', {}, c.title), c.description ? p(c.description, 'hint') : null, p(c.key, 'hint'))),
-    c.mapping ? null : link('Map to Core', '#/contributions/new?map=' + encodeURIComponent(c.key))));
+    c.mapping ? null : link(`Map to ${app.name}`, '#/contributions/new?map=' + encodeURIComponent(c.key))));
   search.oninput = e => {
     e.stopPropagation();
     for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
@@ -39,7 +40,7 @@ export async function capabilityEditor(ui, recreate, use) {
   const form = node('div', {}, panel('Identity', node('div', { class: 'stack' }, label('Capability name', title),
     node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)))),
     panel('Contributions', link('Create contribution', '#/contributions/new'), search, ...rows));
-  page.replaceChildren(form, node('aside', {}, panel('Elsa Core preview', summary, error,
+  page.replaceChildren(form, node('aside', {}, panel(`${app.name} preview`, summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', '#/capabilities', 'button')))));
   let timer, turn = 0, reviewed;
   function refresh() {
@@ -60,16 +61,16 @@ export async function capabilityEditor(ui, recreate, use) {
       try {
         const result = await api('/capabilities/preview', draft);
         if (token !== turn || !page.isConnected) return;
-        const server = result.plan.targets[0], core = snapshot.core.targets[0];
-        const packages = server.packages.filter(pkg => !core.packages.some(p => p.id === pkg.id));
-        const direct = server.enabled.filter(f => !core.enabled.includes(f));
-        const required = server.closure.filter(f => !direct.includes(f.id) && !core.closure.some(b => b.id === f.id));
-        summary.replaceChildren(p(result.matchesScheduling ? 'Matches built-in Scheduling on both targets.'
-          : 'Keelchart validated the Server plan. Elsa Studio stays unchanged.', 'notice'),
-          definitions([['Added to Server', packages.map(p => p.id + ' ' + p.version).join(', ') || 'No new packages'],
+        const target = primary(result.plan), baseline = primary(snapshot.baseline);
+        const packages = target.packages.filter(pkg => !baseline.packages.some(p => p.id === pkg.id));
+        const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
+        const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
+        summary.replaceChildren(p(result.matchesReference ? matchesReference()
+          : 'Keelchart validated the ' + targetName(app.primary) + ' plan.', 'notice'),
+          definitions([[`Added to ${targetName(app.primary)}`, packages.map(p => p.id + ' ' + p.version).join(', ') || 'No new packages'],
             ['Features', direct.length + ' direct · ' + required.length + ' dependencies'],
-            ['Settings', server.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
-            ['Activity files', server.assets.map(a => a.destination.split('/').pop()).join(', ') || 'None']]),
+            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
+            ['Package files', target.assets.map(a => a.destination.split('/').pop()).join(', ') || 'None']]),
           node('details', {}, node('summary', {}, 'Feature details'),
             [...direct, ...required.map(f => f.id)].map(f => p(f, 'hint'))),
           node('details', {}, node('summary', {}, 'Capability declaration'),
@@ -105,10 +106,11 @@ export function capabilityCard(ui, entry, snapshot, add) {
   inspect.setAttribute('aria-haspopup', 'dialog');
   return node('article', { class: 'catalog-entry panel' },
     node('div', { class: 'catalog-identity' }, node('span', { class: 'pilot-monogram', 'aria-hidden': 'true' },
-      node('i', { class: 'catalog-clock' })),
+      entry.title.slice(0, 1).toUpperCase()),
       node('div', {}, node('h2', {}, link(entry.title, '#/inspect/authored?key=' + encoded, 'catalog-name')),
         p(key, 'hint')), node('span', { class: 'status' }, 'Local')),
-    p(provides(entry)), p('Works with Elsa Core · ' + snapshot.core.targets[0].platform, 'hint'),
+    p(provides(entry)), p(`Works with ${app.name} · ` + primary(snapshot.baseline).platform, 'hint'),
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?capability=' + encoded),
-      add, inspect, link('Export plan', '/api/capabilities/' + encoded + '/export', 'button')));
+      add, inspect, ui.canPublish ? link('Publish', '#/catalogs/publish?kind=capability&key=' + encoded, 'button') : null,
+      link('Export plan', '/api/capabilities/' + encoded + '/export', 'button')));
 }

@@ -25,6 +25,7 @@ services:
       - "${RIVETLINE_LOCAL_FEEDS:-./.artifacts/local-feeds}:/feeds:ro"
       - "${RIVETLINE_KEELCHART:-./.artifacts/keelchart}:/keelchart:ro"
       - "${RIVETLINE_COMPOSITION_PAIRS:-./.artifacts/composition-pairs}:/composition-pairs:ro"
+      - "${RIVETLINE_CATALOGS:-./.artifacts/catalog-connections}:/catalog-connections:ro"
       - feed-credentials:/credentials
 
 volumes:

@@ -7,13 +7,13 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record DiscoveredFeature(string Id, string ManifestId, string PackageId, string[] Requires,
     string[] PublicBooleanSettings, string? DisplayName, string? Description);
 internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package);
-internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool Activity,
+internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
     LocalContribution[] Contributions, string? Diagnostic);
 
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
-    private static PackageMetadata InspectArchive(PackageArchive package, string path)
+    private PackageMetadata InspectArchive(PackageArchive package, string path)
     {
         using var archive = ZipFile.OpenRead(path);
         JsonNode? Metadata(string name)
@@ -27,7 +27,7 @@ internal sealed partial class Workspace
         }
         try
         {
-            var manifest = Metadata("elsa-package.json");
+            var manifest = Metadata(App.Manifest);
             var declarations = Metadata("acs-contributions.json")?.Deserialize<LocalContribution[]>(Json) ?? [];
             foreach (var item in declarations)
             {
@@ -35,9 +35,9 @@ internal sealed partial class Workspace
                 if (item.Mapping is not null) throw new ArgumentException("Package declarations must omit host mappings.");
             }
             PackageMetadata Result(DiscoveredFeature[] features, string? diagnostic = null) =>
-                new(package, features, archive.GetEntry("lib/net10.0/" + package.Id + ".dll") is not null, declarations, diagnostic);
-            if (manifest is null) return Result([], "No Elsa feature manifest.");
-            if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported Elsa manifest version.");
+                new(package, features, archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
+            if (manifest is null) return Result([], "No host feature manifest.");
+            if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported host manifest version.");
             if (!string.Equals((string?)manifest["package"]?["id"], package.Id, StringComparison.OrdinalIgnoreCase) ||
                 (string?)manifest["package"]?["version"] != package.Version)
                 return Result([], "The manifest and package identities differ.");
@@ -47,7 +47,7 @@ internal sealed partial class Workspace
                 var id = (string?)f?["extensions"]?["cshellsFeatureName"];
                 var native = (string?)f?["id"];
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
-                if (f!["compatibility"]?["runtimeKinds"] is JsonArray { Count: > 0 } kinds && !Names(kinds).Contains("elsa.server")) continue;
+                if (f!["compatibility"]?["runtimeKinds"] is JsonArray { Count: > 0 } kinds && !Names(kinds).Contains(App.RuntimeKind)) continue;
                 var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
                     .Select(d => (string)d!["featureId"]!).ToArray();
                 var settings = (f["settings"]?.AsArray() ?? []).Where(s => (string?)s!["jsonType"] == "boolean" &&
@@ -57,7 +57,7 @@ internal sealed partial class Workspace
                     throw new ArgumentException($"Incomplete feature metadata for {id}.");
                 features.Add(new(id, native, package.Id, requires, settings, (string?)f["displayName"], (string?)f["description"]));
             }
-            return Result(features.ToArray(), features.Count == 0 ? "No compatible Server features." : null);
+            return Result(features.ToArray(), features.Count == 0 ? "No compatible target features." : null);
         }
         catch (Exception e) when (e is InvalidOperationException or JsonException or NullReferenceException or FormatException)
         {
@@ -80,19 +80,19 @@ internal sealed partial class Workspace
         return InspectArchive(new(identity.Id, identity.Version, HashPackage(path)[7..]), path);
     }
 
-    private PackageArchive[] CorePackages() => PilotDocument("preset")["targets"]!.AsArray()
-        .Single(t => (string?)t!["id"] == "server")!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+    private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
+        .Single(t => (string?)t!["id"] == App.Primary)!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
 
     internal object Discovery(Guid? reviewId)
     {
         var inventory = PilotDocument("inventory");
-        var server = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == "server")!;
-        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)server["host"])!;
+        var target = Primary(PilotDocument("preset"));
+        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
         var packages = new List<PackageMetadata>();
-        var baseline = CorePackages();
+        var baseline = BaselinePackages();
         var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
         foreach (var pkg in staged)
-            packages.Add(InspectArchive(pkg, Path.Combine(pilot, ServerFeed, new PackageSelection(pkg.Id, pkg.Version).FileName)));
+            packages.Add(InspectArchive(pkg, Path.Combine(pilot, PrimaryFeed, new PackageSelection(pkg.Id, pkg.Version).FileName)));
         string? graphSha256 = null;
         if (reviewId is { } id)
         {
@@ -108,19 +108,19 @@ internal sealed partial class Workspace
                 f["displayName"] = metadata.DisplayName;
             }
         return new { host = (string)host["id"]!, features = host["features"], reviewId, graphSha256,
-            packages = packages.Select(p => new { p.Package, p.Activity, p.Diagnostic, p.Contributions,
+            packages = packages.Select(p => new { p.Package, p.HasAssembly, p.Diagnostic, p.Contributions,
                 included = baseline.Contains(p.Package), staged = staged.Contains(p.Package) }) };
     }
 
     private static string GraphPin(DependencyReview review) => Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
         review.Packages.Select(p => new PackageArchive(p.Id, p.Version, p.Sha512)).OrderBy(p => p.Id, StringComparer.Ordinal), Json));
 
-    private DependencyReview BoundReview(CoreBinding mapping)
+    private DependencyReview BoundReview(HostBinding mapping)
     {
         var review = GetDependencyReview(mapping.ReviewId!.Value);
-        if (review.Request.Platform != "linux/arm64" || review.Request.TargetFramework != "net10.0" ||
+        if (review.Request.Platform != PrimaryRecipe.Platform || review.Request.TargetFramework != PrimaryRecipe.TargetFramework ||
             GraphPin(review) != mapping.GraphSha256)
-            throw new ArgumentException("Review the package graph for this Core target again.");
+            throw new ArgumentException("Review the package graph for this application target again.");
         return review;
     }
 
@@ -128,7 +128,7 @@ internal sealed partial class Workspace
     {
         var available = host["available"]!.AsArray();
         var features = host["features"]!.AsArray();
-        var known = CorePackages().Concat(available.Deserialize<PackageArchive[]>(Json)!)
+        var known = BaselinePackages().Concat(available.Deserialize<PackageArchive[]>(Json)!)
             .ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
         var ids = features.Select(f => (string)f!["id"]!).ToHashSet();
         foreach (var p in review.Packages)
@@ -136,7 +136,7 @@ internal sealed partial class Workspace
             var package = new PackageArchive(p.Id, p.Version, p.Sha512);
             if (known.TryGetValue(p.Id, out var existing))
             {
-                if (existing != package) throw new ArgumentException($"The reviewed {p.Id} conflicts with the pinned Server package.");
+                if (existing != package) throw new ArgumentException($"The reviewed {p.Id} conflicts with the pinned target package.");
                 continue;
             }
             var path = Path.Combine(ReviewDirectory(review.Id), "feed", p.FileName);
@@ -146,13 +146,13 @@ internal sealed partial class Workspace
             available.Add(JsonSerializer.SerializeToNode(package, Json));
             foreach (var f in metadata.Features)
             {
-                if (!ids.Add(f.Id)) throw new ArgumentException($"Multiple packages declare Server feature {f.Id}.");
+                if (!ids.Add(f.Id)) throw new ArgumentException($"Multiple packages declare target feature {f.Id}.");
                 features.Add(JsonSerializer.SerializeToNode(new { f.Id, f.ManifestId, f.PackageId, f.Requires, f.PublicBooleanSettings }, Json));
             }
         }
     }
 
-    private PackageArchive[] NativePackages(CoreBinding mapping, JsonNode host)
+    private PackageArchive[] NativePackages(HostBinding mapping, JsonNode host)
     {
         var available = host["available"]!.Deserialize<PackageArchive[]>(Json)!.ToDictionary(p => p.Id);
         var selected = mapping.Packages.ToHashSet();
@@ -166,13 +166,13 @@ internal sealed partial class Workspace
         return selected.Order(StringComparer.Ordinal).Select(id => available[id]).ToArray();
     }
 
-    private string ArchivePath(PackageArchive package, IEnumerable<LocalContribution> items, string? pair = null)
+    private string ArchivePath(PackageArchive package, IEnumerable<LocalContribution> items, string? compositionRoot = null, string? feed = null)
     {
         var file = new PackageSelection(package.Id, package.Version).FileName;
         if (Path.GetFileName(file) != file) throw new ArgumentException("Invalid package identity.");
-        var staged = Path.Combine(pair ?? pilot, ServerFeed, file);
+        var staged = Path.Combine(compositionRoot ?? pilot, feed ?? PrimaryFeed, file);
         if (File.Exists(staged)) return staged;
-        foreach (var m in items.Select(i => i.Mapping).OfType<CoreBinding>().Where(m => m.ReviewId.HasValue))
+        foreach (var m in items.Select(i => i.Mapping).OfType<HostBinding>().Where(m => m.ReviewId.HasValue))
         {
             var review = BoundReview(m);
             if (review.Packages.Any(p => p.Id == package.Id && p.Version == package.Version && p.Sha512 == package.Sha512))
