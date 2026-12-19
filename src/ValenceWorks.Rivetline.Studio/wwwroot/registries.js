@@ -3,17 +3,28 @@ const path = entry => [entry.host, entry.namespace].filter(Boolean).join('/');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recipe';
 export const publishing = build => ['Waiting', 'Queued', 'Running'].includes(build.push?.status);
 
-function register(ui, existing, done) {
+export function register(ui, existing, done, provider) {
   const { task, node, label, p, api } = ui;
   const name = node('input', { required: true, maxlength: 60, placeholder: 'Team registry' });
   const host = node('input', { required: true, placeholder: 'docker.io', spellcheck: false, autocapitalize: 'none' });
   const namespace = node('input', { placeholder: 'myteam', spellcheck: false, autocapitalize: 'none' });
   const username = node('input', { autocomplete: 'off', required: !!existing, maxlength: 256 });
   const secret = node('input', { type: 'password', autocomplete: 'new-password', required: !!existing, maxlength: 16384 });
+  const docker = provider === 'Docker Hub';
+  const azure = provider === 'Azure Container Registry';
+  if (docker) {
+    host.value = 'docker.io';
+    host.readOnly = true;
+    namespace.required = true;
+  }
+  if (azure) {
+    host.placeholder = 'myteam.azurecr.io';
+    host.pattern = '[A-Za-z0-9-]+[.]azurecr[.]io';
+  }
   const fields = existing ? [p(path(existing))] : [
-    label('Registry name', name), label('Registry host', host, 'Use docker.io, myteam.azurecr.io or another HTTPS registry host.'),
-    label('Namespace', namespace, 'Your Docker Hub username, organization or an optional repository prefix.')];
-  task(existing ? 'Update credentials' : 'Add registry', [...fields, label('Username or client ID', username),
+    label('Registry name', name), label(azure ? 'Login server' : 'Registry host', host, azure ? 'Copy the login server from the registry overview in Azure.' : docker ? 'Sign in with a Docker Hub username and personal access token for private pulls.' : 'Enter a registry host without a scheme or path.'),
+    label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.')];
+  task(existing ? 'Update credentials' : provider ? 'Connect ' + provider : 'Add registry', [...fields, label('Username or client ID', username, azure ? 'Use a service principal with repository read access and its client secret.' : null),
     label('Access token or password', secret),
     p('Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access.'), 'hint')],
     existing ? 'Update credentials' : 'Add registry', async () => {
@@ -37,7 +48,7 @@ export async function registryPage(ui) {
     body.append(node('article', { class: 'panel catalog-entry' },
       node('div', { class: 'catalog-identity' }, node('div', {}, node('h2', {}, entry.name), node('code', {}, path(entry))),
         node('span', { class: 'status' }, entry.authenticated ? 'Credentials saved' : 'Anonymous')),
-      node('div', { class: 'actions' }, button('Update credentials', () => register(ui, entry, refresh)),
+      node('div', { class: 'actions' }, button('Browse images', () => navigate('#/explore/images?registry=' + entry.id)), button('Update credentials', () => register(ui, entry, refresh)),
         button('Remove', () => task('Remove registry', [p('Remove ' + entry.name + ' and its saved credentials from this worker? Published images will stay in the registry.')],
           'Remove registry', async () => { await api('/registries/' + entry.id + '/remove', {}); await refresh(); })))));
   }

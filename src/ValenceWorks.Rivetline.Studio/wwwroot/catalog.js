@@ -5,7 +5,7 @@ import { deriveLink, importPreset, localCard } from './presets.js';
 
 // Presentation for the two pilot entries. Identities, versions and contents come
 // from the same pinned declarations and plans that drive the inspectors.
-function pilotEntries(snapshot) {
+export function pilotEntries(snapshot) {
   const { baseline, reference } = snapshot;
   const catalog = JSON.parse(snapshot.catalog);
   const capability = catalog.capabilities.find(c => c.id === reference.intent.capabilities[0]);

@@ -1,6 +1,12 @@
 # Use the C# SDK
 
-Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
+Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.0.0) in your .NET 10 project.
+
+```sh
+dotnet add package ValenceWorks.Rivetline --version 1.0.0
+```
+
+To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
 
 ```sh
 dotnet pack src/ValenceWorks.Rivetline \

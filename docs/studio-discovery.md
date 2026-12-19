@@ -1,29 +1,49 @@
 # Find images and features in Studio
 
-## What works today
+Open **Explore** in [local Studio](studio.md#start-studio). Start with an image if you know the host, a package if you know its ID, or a capability if you know what the application should do. Browsing leaves your recipes unchanged.
 
-Use the [local Studio worker](studio.md#start-studio) for this guide. Catalog authoring needs a mounted [application profile](studio.md#application-profiles). For the Elsa example, start with the [Foundation Backend and Studio pair](studio.md#build-the-published-elsa-foundation-hosts-together).
+## Find a base image
 
-| I need to… | Where to start | What to check |
-| --- | --- | --- |
-| Add Scheduling to Core | **Host pairs** → **Register host pair** → **Run on a schedule** → **Save as preset** | Review the registered pair and its existing mapping. Check the planned changes for Backend and Studio before building. |
-| Reuse an existing capability | **Shared catalogs** → **Review import** | Check the publisher, version, digest and required contributions. Confirm a mapping exists for your host. |
-| See what a package provides | **Contributions** → **Create contribution** → **Host mapping** → enable **Map to…** → **Discover from package sources** | Choose a connected feed, use **Find packages**, choose an exact version and select **Inspect package**. Include prereleases for preview feeds. |
-| Build on a different host | **Base images** → **Register base image** | Copy the digest-pinned image reference from the publisher. Confirm host layout and platform support. |
-| Publish an image | **Container registries** → **Add registry** | Configure the destination and credentials on the worker. Use [the publishing guide](studio.md#push-verified-images-to-a-container-registry) before pushing. |
+1. Open **Images**. For public Docker Hub repositories, enter an organization or username such as `elsaworkflows` and choose **Browse repositories**. Select a repository and tag, or enter both under **Open a repository** and choose **Look up**. Leave the tag empty to browse tags.
+2. For the Elsa example, look up `elsaworkflows/elsa-foundation-host` at `4.0.0-preview.3397`. Check the image digest and the separate Linux AMD64 and ARM64 digests against the publisher's record. Studio saves the immutable reference. Moving the tag later cannot change the saved base.
+3. Choose **Register base image**, confirm the platforms and give the base a recognizable name. Confirm the application supports the host layout. An image manifest alone cannot establish compatibility.
+4. Choose **Create recipe** on the saved image to start a single-host recipe. For a paired assembly, register the [Foundation Backend and Studio pair](studio.md#build-the-published-elsa-foundation-hosts-together) and use its capability as described below.
 
-An inspected package can offer **Use declaration** for an ACS contribution. **Resolve dependencies** shows package versions and sources before **Use reviewed packages** replaces the current selections. A package might supply only native features, only declarations, or neither. Studio reads JSON without loading assemblies. An archive alone cannot tell you which host should activate a feature.
+### Connect another registry
 
-## Proposed guided flow
+Choose **Connect registry**, select a provider and continue.
 
-The following screens are a design proposal. They describe the next steps beyond the local worker above.
+| Provider | What to enter |
+| --- | --- |
+| Docker Hub | Organization or username, plus a username and access token for private reads. Repository browsing lists public repositories. Open private repositories directly by path. |
+| Azure Container Registry | Copy the registry login server from the Azure portal. Supply a service principal client ID and secret with read access. Enter a repository prefix if needed. |
+| Other OCI registry | Enter a registry host without a scheme or path, an optional namespace and any required credentials. |
 
-1. **Find a base image** from the recipe. Choose Docker Hub, Azure Container Registry or another OCI registry. Start with anonymous public browsing or a read-only connection. For Docker Hub, enter a namespace. For Azure, sign in with Microsoft Entra, select a subscription and registry, or enter its login server. Where repository listing is unavailable, accept an exact repository path.
-2. **Choose a version**. Show tags with platform coverage and resolve the selected tag to a digest. Show the index and matching platform digests, with an explicit review when a tag moves. Keep existing recipes pinned. Offer a second host when the profile supports one. Ask for push credentials only when publishing.
-3. **Explore packages** from the recipe or a package source. Search a feed first and inspect a selected version on demand. Show declared contributions, native features, required packages and supported settings alongside the source and hash. Distinguish metadata supplied by the publisher from locally authored mappings.
-4. **Use in this recipe**. Prefer an existing compatible capability or mapping. Otherwise prefill a contribution draft from the declaration and offer compatible host features. Mark any missing host mapping and show what information the publisher must supply. Never infer compatibility from a package name.
-5. **Review changes**. For each host, show additions, removals, packages already provided by the base, and unmapped requirements. Link each change back to its source. Run the existing Keelchart review, then save an immutable preset version or build. Keep credentials outside presets, locks and images. Runtime feeds remain a separate opt-in.
+After saving, browse repositories or look up a known repository. Some accounts can pull without permission to list repositories. If browsing fails, enter the path directly. Azure connections use the login server you supply. Studio does not enumerate Azure subscriptions.
 
-Start with package inspection directly from **Package sources** and a link into the existing contribution editor. This reuses the trusted-feed checks and ACS metadata readers. Next add registry browsing and digest selection. A background index can wait until repeated searches across large feeds justify its storage, refresh and permission costs.
+The local worker protects saved credentials. BuildKit needs its own pull access for private bases. Publishing requires separate write permission and an explicit [push action](studio.md#push-verified-images-to-a-container-registry).
 
-See [Docker Hub API](https://docs.docker.com/reference/api/hub/latest/), [Azure authentication](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-authentication), [Azure repository and catalog permissions](https://learn.microsoft.com/en-us/azure/container-registry/container-registry-rbac-built-in-roles-overview), [NuGet search](https://learn.microsoft.com/en-us/nuget/api/search-query-service-resource).
+## Find out what a package provides
+
+1. Open **Packages**, choose a source or **Connect feed**, and search by ID or wildcard such as `Elsa.*`. Enable **Include prerelease versions** for preview feeds.
+2. Select a package ID to inspect the displayed version. For another version, choose **Versions**, select the version and choose **Inspect package**.
+3. Check the source, SHA-512, declared ACS contributions and host feature requirements. The worker reads bounded JSON metadata without loading package assemblies. An [application profile](studio.md#application-profiles) supplies the host manifest convention. A package can declare contributions, host features, both or neither.
+4. Choose the next step that fits your goal.
+
+| Goal | Action |
+| --- | --- |
+| Bake this package into a manual recipe | **Create recipe** carries over the source, ID and exact version. Review the resolved dependencies before building. |
+| Reuse an existing mapping | **Review mapping** shows the profile's plan. **Use capability** starts a recipe with that capability selected for the matching host or host pair. The suggestion requires a matching ID, version and SHA-512 in the profile mapping. |
+| Define a contribution | **Open in contribution editor** carries over the package. Use a declaration if present, choose the host features and resolve dependencies. Review package versions and sources before accepting the mapping. |
+
+If a profile pins different bytes for the same package version, check the selected feed and publisher before proceeding. Studio skips that suggestion. An exact package match is still just one input to the composition review.
+
+## Start from a capability
+
+With an application profile mounted, open **Capabilities** and search by feature, host, contribution or package. Inspect the profile's reference capability, registered pairs and saved capabilities. For an unmapped contribution, choose **Map to host**. For a mapped one, choose **Use in capability**. **Shared catalogs** lets you review imports from other publishers.
+
+For the Foundation example, search for `Scheduling`, find **Run on a schedule** for the registered pair and select **Create recipe**. Name the recipe and review the plan for both Backend and Studio. Approve the reviewed composition, build and check both images in the receipt. Download the bundle to replay its lock with the [CLI](quickstart.md).
+
+## Availability
+
+The local worker supports registry browsing and package inspection. Host feature discovery and capability authoring require a mounted profile. In Cloud Preview, Explore uses the workspace's available bases and package sources. Registry discovery and application profile authoring remain local.

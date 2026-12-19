@@ -6,11 +6,15 @@ Rivetline builds a distribution of named OCI images from one recipe and one pack
 
 [Documentation](docs/README.md) · [Quickstart](docs/quickstart.md) · [Architecture](docs/architecture.md)
 
-[Start Rivetline Studio with Docker Compose](docs/studio.md) to build the Hello sample, duplicate an edition, and export a locked CI bundle.
+[Start Rivetline Studio with Docker Compose](docs/studio.md) to build the Hello sample, [explore images and packages](docs/studio-discovery.md), and export a locked CI bundle.
 
 An optional [application profile](docs/studio.md#application-profiles) lets Studio users select a preset, add capabilities and review the resulting images with Keelchart. Manual package and feature choices live under **Advanced**. The build SDK and CLI work independently of Keelchart.
 
+Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) in your repository. Skip the first command if you already have a tool manifest.
+
 ```sh
+dotnet new tool-manifest
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.0.0
 dotnet tool run rivetline -- build \
   --recipe elsa-core.recipe.json \
   --lock elsa-core.lock.json \

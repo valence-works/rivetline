@@ -335,17 +335,18 @@ Registry connections are local to the Studio instance. The worker encrypts crede
 
 ## Replay a Studio build in CI
 
-Extract the entire bundle. From the extracted directory on a runner with Rivetline, Docker, and an OCI-capable Buildx builder:
+Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) into a dedicated directory and run it from the extracted bundle.
 
 ```bash
-rivetline build --recipe recipe.json \
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.0.0 --tool-path ./tools
+./tools/rivetline build --recipe recipe.json \
   --lock distribution.lock.json --locked \
   --output replay
 ```
 
-Use the platform shown in the Studio build and receipt. A reviewed build bundle can replay with no registry or NuGet access once Rivetline and the BuildKit image are available on the runner. Bundles from the bundled Hello example and other recipes using a preassembled inventory may still need registry access to fetch their pinned base. To install the unpublished preview tool from source, use the local packaging and installation steps in the [Studio workflow](../.github/workflows/studio.yml).
+Use the platform shown in the Studio build and receipt. For an offline runner, preinstall the tool and cache the BuildKit image. Check whether the bundle includes its base images. Hello and other recipes using a preassembled inventory may still need registry access to fetch their pinned base.
 
-The workflow builds two Hello editions and runs the images with networking disabled. It also resolves a private root and two public dependencies, then stops the feeds. It replays the downloaded bundle with the packed CLI and network-disabled BuildKit, checks the original lock bytes, package hashes and base digest, and rejects a tampered archive.
+The [Studio workflow](../.github/workflows/studio.yml) builds two Hello editions and runs the images with networking disabled. It also resolves a private root and two public dependencies, then stops the feeds. It replays the downloaded bundle with the packed CLI and network-disabled BuildKit, checks the original lock bytes, package hashes and base digest, and rejects a tampered archive.
 
 See [Studio Cloud Preview](studio-cloud.md) for the hosted workspace experience and Azure deployment.
 
