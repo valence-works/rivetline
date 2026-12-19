@@ -12,11 +12,12 @@ internal sealed class GitBranchChangedException() : ArgumentException("The remot
 
 internal sealed partial class Workspace
 {
-    private readonly FeedSecrets gitSecrets = secrets.ForGit();
+    private FeedSecrets GitSecrets => GitEnabled && secrets is FeedSecrets local ? local.ForGit() :
+        throw new ArgumentException("Git sync requires an enabled local worker.");
     private const int GitRecipeLimit = 256 * 1024;
     private static readonly Regex GitName = new(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z", RegexOptions.CultureInvariant);
     private string GitLinksDirectory => Path.Combine(root, "git-links");
-    private bool GitEnabled => config.GetValue("RIVETLINE_GIT_SYNC", false);
+    private bool GitEnabled => !hostedWorkspace && config.GetValue("RIVETLINE_GIT_SYNC", false);
     private string GitLinkPath(Guid id) => Path.Combine(GitLinksDirectory, id.ToString("N") + ".json");
 
     internal GitLink[] GitLinks()
@@ -87,11 +88,11 @@ internal sealed partial class Workspace
             token.ThrowIfCancellationRequested();
             if (GitLinks().Any(item => item.Remote == link.Remote && item.Branch == link.Branch && item.Folder == link.Folder))
                 throw new ArgumentException("This branch and folder are already linked.");
-            if (credentials is not null) gitSecrets.Save(link.Id, credentials);
+            if (credentials is not null) GitSecrets.Save(link.Id, credentials);
             try { Write(GitLinkPath(link.Id), link); }
             catch
             {
-                if (credentials is not null) gitSecrets.Remove(link.Id);
+                if (credentials is not null) GitSecrets.Remove(link.Id);
                 throw;
             }
         }
@@ -104,7 +105,7 @@ internal sealed partial class Workspace
         lock (edits)
         {
             File.Delete(GitLinkPath(id));
-            gitSecrets.Remove(id);
+            GitSecrets.Remove(id);
         }
     }
 
@@ -203,7 +204,7 @@ internal sealed partial class Workspace
     private Task<T> WithGitAsync<T>(GitLink link, Func<GitSession, string, GitLink, Task<T>> action, CancellationToken token)
     {
         FeedCredentials? credentials;
-        try { credentials = link.Authenticated ? gitSecrets.Read(link.Id) : null; }
+        try { credentials = link.Authenticated ? GitSecrets.Read(link.Id) : null; }
         catch (FeedConnectionException)
         {
             throw new ArgumentException("Saved Git credentials are unavailable. Reconnect this repository.");

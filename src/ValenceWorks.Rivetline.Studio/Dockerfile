@@ -47,3 +47,9 @@ ENV ASPNETCORE_HTTP_PORTS=8080
 RUN mkdir /catalog-data /local-catalogs /catalog-reader && chown "$APP_UID" /catalog-data /local-catalogs /catalog-reader
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ValenceWorks.Rivetline.Studio.dll"]
+
+# The hosted web app resolves packages and prepares immutable inputs. It has no Docker socket.
+FROM worker AS cloud
+ENV RIVETLINE_STUDIO_WORKER=false
+USER $APP_UID
+ENTRYPOINT ["dotnet", "ValenceWorks.Rivetline.Studio.dll"]

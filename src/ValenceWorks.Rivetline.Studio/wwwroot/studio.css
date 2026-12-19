@@ -232,6 +232,16 @@ dialog::backdrop { background: #17293687; }
   .toolbar input { width: 100%; }
 }
 
+.cloud-controls { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+.cloud-controls[hidden] { display: none; }
+.cloud-controls button { font-size: .79rem; }
+.cloud-entry .sidebar, .cloud-entry .breadcrumbs { display: none; }
+.cloud-entry .workspace { grid-column: 1 / -1; }
+.cloud-entry main { max-width: 46rem; margin-inline: auto; }
+.cloud-entry .topbar { justify-content: flex-end; }
+.cloud-entry .panel { margin-block: 1rem; }
+.cloud-workspaces { display: grid; gap: .75rem; padding-inline-start: 1.2rem; }
+
 .pilot > *, .pilot .panel, .pilot-list > * { min-width: 0; overflow-wrap: anywhere; }
 .pilot-preset, .pilot-choice { display: flex; align-items: center; gap: .85rem; margin-top: .9rem; padding: 1rem; border: 1px solid var(--line); border-radius: 8px; }
 .pilot-preset { margin-bottom: .65rem; background: var(--accent-soft); border-color: var(--accent); }

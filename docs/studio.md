@@ -345,6 +345,8 @@ Use the platform shown in the Studio build and receipt. A reviewed build bundle 
 
 The workflow builds two Hello editions and runs the images with networking disabled. It also resolves a private root and two public dependencies, then stops the feeds. It replays the downloaded bundle with the packed CLI and network-disabled BuildKit, checks the original lock bytes, package hashes and base digest, and rejects a tampered archive.
 
+See [Studio Cloud Preview](studio-cloud.md) for the hosted workspace experience and Azure deployment.
+
 ## Back up or move a workspace
 
 Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash.

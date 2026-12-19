@@ -29,6 +29,9 @@ const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] 
 let pageChange = 0;
 let refreshTimer;
 let submitTask;
+let apiRoot = '/api';
+let cloudWorkspace;
+const cloudSections = new Set(['recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -62,7 +65,7 @@ const sourceType = source => source.builtIn ? 'Built-in sample'
 
 async function api(path, body, signal) {
   const post = body !== undefined;
-  const response = await fetch('/api' + path, post ? {
+  const response = await fetch(apiRoot + path, post ? {
     method: 'POST',
     headers: {
       'X-Rivetline-Studio': '1',
@@ -88,7 +91,7 @@ function showError(error) {
 
 function connection(ready) {
   element('connection-dot').classList.toggle('ready', ready);
-  element('connection').textContent = ready ? 'Local worker connected' : 'Worker unavailable';
+  element('connection').textContent = ready ? (cloudWorkspace ? 'Cloud workspace connected' : 'Local worker connected') : 'Worker unavailable';
 }
 
 function heading(title, description, actions = []) {
@@ -240,7 +243,8 @@ element('task-form').addEventListener('submit', async event => {
   submit.disabled = true;
   element('dialog-error').textContent = '';
   try {
-    await submitTask();
+    const close = await submitTask();
+    if (close === false) return;
     element('task-dialog').close();
   } catch (error) {
     element('dialog-error').textContent = error.message;
@@ -1001,7 +1005,7 @@ async function recipePage(id, query, token, deriving = false) {
   showShells();
 
   let pendingPush;
-  const control = buildControl(registryUi, submit, () => {
+  const control = cloudWorkspace ? submit : buildControl(registryUi, submit, () => {
     if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
     choosePush(registryUi, name.value, null, push => {
       pendingPush = push;
@@ -1325,11 +1329,11 @@ function buildPage(id, token) {
   const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
     ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
   const actions = image && !build.archived ? [
-    primaryLink('Download CI bundle', '/api/builds/' + id + '/downloads/bundle'),
+    primaryLink('Download CI bundle', apiRoot + '/builds/' + id + '/downloads/bundle'),
     ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
-      '/api/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
+      apiRoot + '/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  if (image && !build.archived && !activeBuild(build)) {
+  if (!cloudWorkspace && image && !build.archived && !activeBuild(build)) {
     actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
       choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
         await api('/builds/' + id + '/push', input);
@@ -1356,8 +1360,8 @@ function buildPage(id, token) {
         ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
           node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
     image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
-        link('Download lock', '/api/builds/' + id + '/downloads/lock', 'button'),
-        link('Download receipt', '/api/builds/' + id + '/downloads/receipt', 'button'))) : null,
+        link('Download lock', apiRoot + '/builds/' + id + '/downloads/lock', 'button'),
+        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'))) : null,
     build.edition.startup ? panel('Startup packages',
       p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
       definitions(build.edition.startup.feeds.map(feed => {
@@ -1455,7 +1459,7 @@ function backupsPage() {
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
     panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
-      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', '/api/workspace-backup'))),
+      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', apiRoot + '/workspace-backup'))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
 }
 
@@ -1466,11 +1470,14 @@ async function route() {
   const locationPath = legacy ? '/recipes/' + location.hash.slice('#edition-'.length) : location.hash.slice(1) || '/recipes';
   const locationUrl = new URL(locationPath, location.origin);
   const [, requested, id] = locationUrl.pathname.split('/');
+  if (cloudWorkspace && requested && !cloudSections.has(requested)) return navigate('#/recipes');
   const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
   try {
     const [settings, recipes, bases, sources, builds] = await Promise.all([
       api('/settings'), api('/editions'), api('/bases'), api('/package-sources'), api('/builds')
     ]);
+    if (section === 'builds' && id && !builds.some(build => build.id === id))
+      builds.push(await api('/builds/' + id));
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     useApplication(settings.application);
@@ -1553,6 +1560,157 @@ async function route() {
 window.addEventListener('hashchange', () => {
   listState = { query: '', selected: new Set() };
   notice();
-  route();
+  if (!document.body.classList.contains('cloud-entry')) route();
 });
-route();
+initialize();
+
+
+async function initialize() {
+  try {
+    const response = await fetch('/cloud');
+    if (response.status === 404) {
+      await route();
+      return;
+    }
+    if (!response.ok) throw new Error('Studio could not open this workspace.');
+    const session = await response.json();
+    const invitation = /^#\/join\/([0-9a-f]{64})$/.exec(location.hash)?.[1];
+    if (invitation) sessionStorage.setItem('rivetline-invite', invitation);
+    if (session.signedIn) await openCloudWorkspace();
+    else showCloudSignIn();
+  } catch (error) {
+    document.body.classList.add('cloud-entry');
+    view.replaceChildren(heading('Studio unavailable', error.message),
+      primaryLink('Try again', location.pathname + location.search));
+  }
+}
+
+function showCloudSignIn() {
+  document.body.classList.add('cloud-entry');
+  const failed = new URLSearchParams(location.search).get('signin') === 'failed';
+  view.replaceChildren(
+    node('span', { class: 'status active' }, 'Preview'),
+    heading('Rivetline Studio Cloud', 'Compose a Nuplane and CShells application from packages and build a Docker image.'),
+    ...(failed ? [node('p', { class: 'form-error', role: 'alert' }, 'Sign-in did not complete. Please try again.')] : []),
+    node('div', { class: 'actions' }, primaryLink('Create an account', '/cloud/login?signup=true'),
+      link('Sign in', '/cloud/login', 'button')));
+}
+
+async function cloudRequest(path, body) {
+  const request = body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'X-Rivetline-Studio': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  };
+  const response = await fetch('/cloud' + path, request);
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw new Error(details.error || 'Studio could not complete this request.');
+  }
+  if (response.status !== 204) return response.json();
+}
+
+async function openCloudWorkspace() {
+  const workspaces = await cloudRequest('/workspaces');
+  const selection = new URLSearchParams(location.search).get('workspace');
+  const invitation = sessionStorage.getItem('rivetline-invite');
+  cloudWorkspace = workspaces.find(item => item.id === selection) ?? (!selection ? workspaces[0] : null);
+  const controls = element('cloud-controls');
+  controls.hidden = false;
+  const actions = [
+    node('span', { class: 'status active' }, 'Preview'),
+    button('Workspaces', () => showCloudWorkspaces(workspaces)),
+    button('Sign out', async () => {
+      try {
+        await cloudRequest('/logout', {});
+        location.assign('/');
+      } catch (error) {
+        showError(error);
+      }
+    })
+  ];
+  controls.replaceChildren(...actions);
+  if (invitation) {
+    showWorkspaceInvitation(invitation);
+    return;
+  }
+  if (!cloudWorkspace) {
+    showCloudWorkspaces(workspaces);
+    return;
+  }
+  for (const link of document.querySelectorAll('#navigation [data-section]'))
+    if (!cloudSections.has(link.dataset.section)) link.remove();
+  for (const label of document.querySelectorAll('#navigation .nav-label'))
+    if (label.nextElementSibling?.matches('.nav-label')) label.remove();
+  element('workspace-name').textContent = cloudWorkspace.name;
+  if (cloudWorkspace.role === 'Owner') controls.append(button('Invite member', showWorkspaceInviteLink));
+  apiRoot = '/api/w/' + cloudWorkspace.id;
+  await route();
+}
+
+function showCloudWorkspaces(workspaces) {
+  clearTimeout(refreshTimer);
+  ++pageChange;
+  document.body.classList.add('cloud-entry');
+  const name = node('input', { required: true, maxlength: '60', autocomplete: 'off' });
+  const create = node('button', { type: 'submit', class: 'primary' }, 'Create workspace');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const form = node('form', { class: 'stack', onsubmit: async event => {
+    event.preventDefault();
+    create.disabled = true;
+    error.textContent = '';
+    try {
+      const workspace = await cloudRequest('/workspaces', { name: name.value });
+      location.assign('/?workspace=' + workspace.id + '#/recipes');
+    } catch (failure) {
+      error.textContent = failure.message;
+      create.disabled = false;
+    }
+  } }, label('Workspace name', name), node('div', { class: 'actions' }, create), error);
+  const links = workspaces.map(workspace => node('li', {}, link(workspace.name, '/?workspace=' + workspace.id + '#/recipes')));
+  view.replaceChildren(heading('Your workspaces', 'Recipes, feeds, and build artifacts belong to a workspace.'),
+    ...(links.length ? [panel('Open a workspace', node('ul', { class: 'cloud-workspaces' }, links))] : []),
+    panel('Create a workspace', form));
+}
+
+
+function showWorkspaceInvitation(invitation) {
+  document.body.classList.add('cloud-entry');
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const join = button('Join workspace', async () => {
+    join.disabled = true;
+    try {
+      const workspace = await cloudRequest('/workspaces/join', { code: invitation });
+      sessionStorage.removeItem('rivetline-invite');
+      location.assign('/?workspace=' + workspace.id + '#/recipes');
+    } catch (failure) {
+      error.textContent = failure.message;
+      join.disabled = false;
+    }
+  }, 'primary');
+  view.replaceChildren(heading('Join a workspace', 'Accept the invitation to see the workspace’s recipes, sources, and builds.'),
+    node('div', { class: 'actions' }, join, button('Cancel', () => {
+      sessionStorage.removeItem('rivetline-invite');
+      location.assign('/');
+    })), error);
+}
+
+function showWorkspaceInviteLink() {
+  const box = node('input', { readonly: true });
+  task('Invite a workspace member', [
+    p('Create a single-use link that expires after 24 hours.', 'hint'),
+    label('Invitation link', box)
+  ], 'Create link', async () => {
+    const { code } = await cloudRequest('/workspaces/' + cloudWorkspace.id + '/invite', {});
+    box.value = location.origin + '/#/join/' + code;
+    box.select();
+    const copy = element('dialog-submit');
+    copy.textContent = 'Copy link';
+    submitTask = async () => {
+      await navigator.clipboard.writeText(box.value);
+      element('task-dialog').close();
+      notice('Invitation link copied.');
+    };
+    return false;
+  });
+}

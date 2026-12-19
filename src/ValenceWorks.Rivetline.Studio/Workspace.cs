@@ -19,7 +19,7 @@ internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset Crea
     DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
-internal sealed partial class Workspace(IConfiguration config, FeedSecrets secrets, RemoteNuGet remote, RegistrySecrets registrySecrets)
+internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";

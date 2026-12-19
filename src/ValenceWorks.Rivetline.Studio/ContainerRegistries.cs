@@ -17,6 +17,7 @@ internal sealed record ImagePush(RegistryEntry Registry, string Tag, PushedImage
 
 internal sealed partial class Workspace
 {
+    private RegistrySecrets RegistryCredentials => registrySecrets ?? throw new ArgumentException("Registry publishing requires a local worker.");
     private string RegistryPath(Guid id) => Path.Combine(root, "container-registries", $"{id:N}.json");
 
     internal RegistryEntry[] Registries()
@@ -45,9 +46,9 @@ internal sealed partial class Workspace
         {
             if (Registries().Any(r => r.Name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("Choose a unique registry name.");
-            if (input.Credentials is { } credentials) registrySecrets.Save(entry, credentials);
+            if (input.Credentials is { } credentials) RegistryCredentials.Save(entry, credentials);
             try { Write(RegistryPath(entry.Id), entry); }
-            catch { registrySecrets.Remove(entry.Id); throw; }
+            catch { RegistryCredentials.Remove(entry.Id); throw; }
         }
         return entry;
     }
@@ -62,10 +63,10 @@ internal sealed partial class Workspace
             if (credentials is null)
             {
                 File.Delete(RegistryPath(id));
-                registrySecrets.Remove(id);
+                RegistryCredentials.Remove(id);
                 return entry;
             }
-            registrySecrets.Save(entry, credentials);
+            RegistryCredentials.Save(entry, credentials);
             entry = entry with { Authenticated = true };
             Write(RegistryPath(id), entry);
             return entry;

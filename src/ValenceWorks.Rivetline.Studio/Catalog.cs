@@ -59,6 +59,7 @@ internal sealed partial class Workspace
         var reference = input.Reference?.Trim();
         if (reference is null || reference.Length > 512 || !RepositoryDigest.IsMatch(reference))
             throw new ArgumentException("Enter a registry image pinned with @sha256 and its 64-character digest.");
+        CheckHostedBase(reference);
         if (input.Platforms is not { Length: > 0 } || input.Platforms.Any(platform => !Platforms.Contains(platform)))
             throw new ArgumentException("Choose at least one supported Linux platform.");
         lock (edits)
@@ -91,6 +92,7 @@ internal sealed partial class Workspace
         if (source.Kind == FeedKind.NuGet)
         {
             source = source with { Location = ValidateRemote(source.Location, source.Protocol, input.Credentials) };
+            CheckHostedFeed(source.Location);
             await remote.CheckAsync(source, input.Credentials, token);
         }
         else if (source.Kind == FeedKind.Folder && input.Credentials is null)

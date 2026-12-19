@@ -41,7 +41,7 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
 
 internal sealed partial class Workspace
 {
-    private readonly ApplicationProfile? application = ApplicationProfile.Load(
+    private readonly ApplicationProfile? application = config.GetValue("Cloud:Enabled", false) ? null : ApplicationProfile.Load(
         Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart"));
     internal ApplicationProfile App => application ?? throw new ArgumentException("Mount the application profile on the worker.");
     private TargetRecipe? primaryRecipe;

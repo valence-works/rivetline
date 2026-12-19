@@ -61,6 +61,8 @@ internal sealed partial class Workspace
         var sources = rules.Select(rule => rule.SourceId).Distinct().Select(GetSource).ToArray();
         if (sources.Any(source => source.Archived))
             throw new ArgumentException("A trusted dependency source is in Trash. Restore it or update the package source rules.");
+        foreach (var source in sources.Where(source => source.Kind == FeedKind.NuGet))
+            CheckHostedFeed(source.Location!);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(110));
