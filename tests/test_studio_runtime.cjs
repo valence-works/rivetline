@@ -1,0 +1,70 @@
+// Opt-in. Runs trusted local Core Server images and updates their latest validation results.
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+const [, , origin, ready, failing] = process.argv;
+assert(ready && /^http:\/\/(127\.0\.0\.1|localhost):\d+$/.test(origin),
+  'Usage: node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING_BUILD_ID]');
+
+async function verify(page, id, expected) {
+  const path = '/api/builds/' + id;
+  const read = async () => (await page.request.get(origin + path)).json();
+  const before = await read();
+  assert.equal(before.status, 'Verified');
+  assert.equal(before.edition.composition.preset, 'elsa-core');
+  if (expected === 'Passed') {
+    await page.goto(origin + '/#/recipes/' + before.edition.id);
+    const summary = page.locator('aside details').filter({ hasText: /\d+ packages/ });
+    await summary.locator('summary').waitFor();
+    assert.equal(await summary.evaluate(el => el.open), false);
+    await summary.locator('summary').click();
+    const count = parseInt(await summary.locator('summary').innerText(), 10);
+    assert(count > 1);
+    assert.equal(await summary.locator('.pilot-list p').count(), count);
+    assert(!/object HTML/.test(await page.locator('#view').innerText()));
+    await page.getByRole('button', { name: 'Review build' }).click();
+    await page.getByText(count + ' packages', { exact: true }).first().waitFor();
+    await page.getByRole('button', { name: 'Edit recipe' }).click();
+    await page.locator('aside a[href="#/builds/' + id + '"]').click();
+  } else {
+    await page.goto(origin + '/#/builds/' + id);
+  }
+  const panel = page.locator('.panel').filter({ hasText: 'Runtime validation' });
+  const queued = page.waitForResponse(r => r.url() === origin + path + '/validate-runtime');
+  await panel.getByRole('button', { name: before.runtimeValidation ? 'Run again' : 'Validate runtime' }).click();
+  const accepted = await queued;
+  assert.equal(accepted.status(), 202);
+  const check = await accepted.json();
+  assert.notEqual(check.id, before.runtimeValidation?.id);
+  assert.equal(check.imageManifestDigest, before.receipt.targets.find(t => t.name === 'server').imageManifestDigest);
+  const duplicate = await page.request.post(origin + path + '/validate-runtime',
+    { headers: { 'X-Rivetline-Studio': '1' }, data: {} });
+  assert.equal(duplicate.status(), 400);
+  await panel.getByText(/^(Running|Queued)$/).waitFor();
+  await page.reload();
+  await panel.getByText(expected, { exact: true }).waitFor({ timeout: 110000 });
+  await page.getByText('Verified', { exact: true }).waitFor();
+  const after = await read();
+  assert.equal(after.status, 'Verified');
+  assert.deepEqual(after.receipt, before.receipt);
+  assert.equal(after.runtimeValidation.id, check.id);
+  assert.equal(after.runtimeValidation.status, expected);
+  assert.match(after.runtimeValidation.message, expected === 'Passed' ? /HTTP 200/ : /activation failed.*503/);
+  assert.doesNotMatch(JSON.stringify(after.runtimeValidation), /Password|SigningKey|EncryptionKey|Check1!/i);
+  await page.goto(origin + '/#/builds');
+  await page.locator('tr').filter({ has: page.locator('a[href="#/builds/' + id + '"]') })
+    .getByText('Runtime · ' + expected).waitFor();
+  console.log(id, expected, after.runtimeValidation.message);
+}
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await verify(page, ready, 'Passed');
+    if (failing) await verify(page, failing, 'Failed');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+})();

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Rivetline Studio</title>
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/studio.css">
+  <script type="module" src="/studio.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to workspace</a>
+  <aside class="sidebar">
+    <a class="brand" href="#/recipes">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span>Rivetline<span class="brand-sub">Studio</span></span>
+    </a>
+    <nav id="navigation" aria-label="Studio">
+      <p id="workspace-name" class="nav-label">Workspace</p>
+      <a href="#/recipes" data-section="recipes"><span class="nav-icon recipe-icon" aria-hidden="true"></span>Recipes</a>
+      <a href="#/builds" data-section="builds"><span class="nav-icon build-icon" aria-hidden="true"></span>Builds</a>
+      <p class="nav-label">Catalog</p>
+      <a href="#/repositories" data-section="repositories"><span class="nav-icon recipe-icon" aria-hidden="true"></span>Git repositories</a>
+      <a href="#/presets" data-section="presets"><span class="nav-icon preset-icon" aria-hidden="true"></span>Application presets</a>
+      <a href="#/capabilities" data-section="capabilities"><span class="nav-icon capability-icon" aria-hidden="true"></span>Capabilities</a>
+      <a href="#/contributions" data-section="contributions"><span class="nav-icon capability-icon" aria-hidden="true"></span>Contributions</a>
+      <a href="#/capabilities/mappings" data-section="mappings"><span class="nav-icon base-icon" aria-hidden="true"></span>Host mappings</a>
+      <a href="#/catalogs" data-section="catalogs"><span class="nav-icon source-icon" aria-hidden="true"></span>Shared catalogs</a>
+      <p class="nav-label">Advanced</p>
+      <a href="#/pairs" data-section="pairs"><span class="nav-icon base-icon" aria-hidden="true"></span>Host pairs</a>
+      <a href="#/bases" data-section="bases"><span class="nav-icon base-icon" aria-hidden="true"></span>Base images</a>
+      <a href="#/sources" data-section="sources"><span class="nav-icon source-icon" aria-hidden="true"></span>Package sources</a>
+      <a href="#/registries" data-section="registries"><span class="nav-icon base-icon" aria-hidden="true"></span>Container registries</a>
+      <p class="nav-label">Management</p>
+      <a href="#/backups" data-section="backups"><span class="nav-icon backup-icon" aria-hidden="true"></span>Backups</a>
+      <a href="#/trash" data-section="trash"><span class="nav-icon trash-icon" aria-hidden="true"></span>Trash</a>
+    </nav>
+    <div class="sidebar-footer"><span class="connection-dot" id="connection-dot"></span><span id="connection">Connecting to worker</span></div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar">
+      <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+      <div id="cloud-controls" class="cloud-controls" hidden></div>
+      <div class="top-actions">
+        <a href="https://github.com/valence-works/rivetline" target="_blank" rel="noreferrer">Source on GitHub ↗</a>
+        <button id="theme-switch" class="theme-switch" type="button" role="switch" aria-checked="false" aria-label="Dark mode"><span aria-hidden="true">◐</span></button>
+      </div>
+    </header>
+    <main id="main">
+      <p class="notice" role="status" id="notice"></p>
+      <div id="view"><p class="muted">Opening workspace…</p></div>
+    </main>
+  </div>
+
+  <dialog id="task-dialog" aria-labelledby="dialog-title">
+    <form id="task-form">
+      <h2 id="dialog-title"></h2>
+      <div id="dialog-body"></div>
+      <p class="form-error" id="dialog-error" role="alert"></p>
+      <div class="actions dialog-actions">
+        <button type="button" id="close-dialog">Cancel</button>
+        <button type="submit" class="primary" id="dialog-submit"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

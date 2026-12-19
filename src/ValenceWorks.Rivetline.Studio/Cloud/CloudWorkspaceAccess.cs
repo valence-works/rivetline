@@ -1,0 +1,29 @@
+using Azure.Security.KeyVault.Secrets;
+using Microsoft.AspNetCore.DataProtection;
+
+namespace ValenceWorks.Rivetline.Studio.Cloud;
+
+internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectionProvider protection, RemoteNuGet remote,
+    IServiceProvider services)
+{
+    internal static readonly object WorkspaceKey = new();
+    internal static readonly object CatalogKey = new();
+    private readonly string root = Path.GetFullPath(CloudAuthentication.Required(config, "Cloud:WorkspaceRoot"));
+
+    internal Workspace Open(Guid workspaceId, string? catalog)
+    {
+        var scope = Path.Combine(root, workspaceId.ToString("N"));
+        var workspaceSettings = new ConfigurationManager();
+        workspaceSettings.AddConfiguration(config);
+        workspaceSettings.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RIVETLINE_WORKSPACE"] = catalog ?? Path.Combine(scope, "catalog"),
+            ["RIVETLINE_LOCAL_FEED_ROOT"] = Path.Combine(scope, "mounts")
+        });
+        IFeedSecrets credentials = services.GetService<SecretClient>() is { } vault
+            ? new VaultFeedSecrets(workspaceId, vault)
+            : new FeedSecrets(Path.Combine(scope, "credentials"),
+                protection.CreateProtector("Rivetline Studio Cloud workspace", workspaceId.ToString("N")));
+        return new Workspace(workspaceSettings, credentials, remote);
+    }
+}

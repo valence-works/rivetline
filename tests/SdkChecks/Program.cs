@@ -1,0 +1,119 @@
+using ValenceWorks.Rivetline;
+
+var scenario = args[0];
+var output = Path.GetFullPath("artifacts");
+using var cancellation = new CancellationTokenSource();
+var started = Environment.GetEnvironmentVariable("RIVETLINE_TEST_STARTED") ?? "external-started";
+IDistributionBuilder builder = scenario switch
+{
+    "marker-cleanup" => new DistributionBuilder(path => Directory.Delete(path, true),
+        _ => throw new InvalidOperationException("sensitive fail detail")),
+    "workspace-cleanup" or "preserve-original" => new DistributionBuilder(
+        _ => throw new IOException("sensitive fail detail"), File.Delete),
+    _ => new DistributionBuilder()
+};
+var phases = new List<DistributionBuildProgress>();
+var progress = new InlineProgress(item => phases.Add(item));
+var request = new DistributionBuildRequest("recipe.json", output, Progress: progress);
+var receiptPath = Path.Combine(output, "build-receipt.json");
+
+switch (scenario)
+{
+    case "fresh":
+    case "marker-cleanup":
+        var result = await builder.BuildAsync(request);
+        Check(result.LockPath == Path.Combine(output, "distribution.lock.json"), "Default lock location");
+        Check(File.Exists(result.LockPath), "Generated lock exists");
+        Check(result.ReceiptPath == receiptPath && File.Exists(receiptPath), "Committed receipt exists");
+        Check(phases.Any(item => item.Phase == DistributionBuildPhase.ArtifactVerification && item.Target == "server"),
+            "Verification progress includes the target");
+        if (scenario == "fresh")
+        {
+            var bytes = await File.ReadAllBytesAsync(result.LockPath);
+            var replay = await builder.BuildAsync(request with
+            {
+                OutputDirectory = "replay",
+                LockPath = result.LockPath,
+                RequireLock = true
+            });
+            var replayedBytes = await File.ReadAllBytesAsync(result.LockPath);
+            Check(replay.Receipt.LockSha256 == result.Receipt.LockSha256 && bytes.SequenceEqual(replayedBytes), "Exact lock replay");
+        }
+        break;
+
+    case "omitted-strict":
+        await ExpectFailure(request with { RequireLock = true }, DistributionFailureCategory.InvalidInput,
+            DistributionBuildPhase.Inputs);
+        Check(!Directory.Exists(output), "Omitted strict lock must fail before assembly");
+        break;
+
+    case "malformed":
+        await ExpectFailure(request, DistributionFailureCategory.InvalidInput, DistributionBuildPhase.Inputs);
+        break;
+
+    case "workspace-cleanup":
+        await ExpectFailure(request, DistributionFailureCategory.Output, DistributionBuildPhase.Completion);
+        break;
+
+    case "preserve-original":
+        await ExpectFailure(request, DistributionFailureCategory.Assembly, DistributionBuildPhase.Assembly, 12);
+        break;
+
+    case "cancel-resolution":
+    case "cancel-assembly":
+        var build = builder.BuildAsync(request, cancellation.Token);
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        {
+            while (!File.Exists(started) && !build.IsCompleted)
+                await Task.Delay(20, deadline.Token);
+        }
+        if (build.IsCompleted)
+            await build;
+        Check(File.Exists(started), "The selected external process did not start");
+        cancellation.Cancel();
+        try
+        {
+            await build.WaitAsync(TimeSpan.FromSeconds(10));
+            throw new Exception("Expected cancellation");
+        }
+        catch (DistributionBuildCancelledException error)
+        {
+            var phase = scenario == "cancel-resolution" ? DistributionBuildPhase.PackageResolution : DistributionBuildPhase.Assembly;
+            Check(error.Failure is { Target: not null, Category: DistributionFailureCategory.Cancelled } &&
+                error.Failure.Phase == phase, "Cancellation phase and target");
+            Check(error.CancellationToken == cancellation.Token, "Preserved cancellation token");
+            Check(!File.Exists(receiptPath), "Cancellation cannot leave a receipt");
+        }
+        break;
+
+    default:
+        throw new ArgumentException("Unknown test scenario.");
+}
+
+async Task ExpectFailure(DistributionBuildRequest input, DistributionFailureCategory category,
+    DistributionBuildPhase phase, int? exitCode = null)
+{
+    try
+    {
+        await builder.BuildAsync(input);
+        throw new Exception("Expected a structured failure");
+    }
+    catch (DistributionBuildException error)
+    {
+        Check(error.Failure.Category == category && error.Failure.Phase == phase &&
+            error.Failure.ProcessExitCode == exitCode, "Structured failure");
+        Check(!error.ToString().Contains("sensitive", StringComparison.Ordinal), "Sanitized failure");
+        Check(!File.Exists(receiptPath), "Failed build cannot leave a receipt");
+    }
+}
+
+static void Check(bool success, string message)
+{
+    if (!success)
+        throw new Exception(message);
+}
+
+sealed class InlineProgress(Action<DistributionBuildProgress> write) : IProgress<DistributionBuildProgress>
+{
+    public void Report(DistributionBuildProgress value) => write(value);
+}

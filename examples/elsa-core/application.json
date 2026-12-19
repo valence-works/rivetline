@@ -1,0 +1,43 @@
+{
+  "preset": "elsa-core",
+  "name": "Elsa Core",
+  "description": "Author and run workflows with JavaScript support. Includes Server and Elsa Studio.",
+  "primary": "server",
+  "targets": {
+    "server": "Server",
+    "studio": "Elsa Studio"
+  },
+  "baseline": "core",
+  "reference": "scheduling",
+  "capability": "Scheduling",
+  "descriptionOfCapability": "Start workflows at recurring intervals or use a Timer activity in a workflow.",
+  "configuration": "Set the interval when authoring a workflow.",
+  "labels": {
+    "example.scheduling/recurring-starts": {
+      "title": "Recurring workflow starts",
+      "description": "Start a workflow at recurring intervals."
+    },
+    "example.scheduling/timer-activity": {
+      "title": "Timer activity",
+      "description": "Use a Timer activity in a workflow."
+    }
+  },
+  "manifest": "elsa-package.json",
+  "runtimeKind": "elsa.server",
+  "assetDirectory": "app/profile-activities",
+  "localCatalog": "local.core",
+  "readiness": {
+    "target": "server",
+    "port": 8080,
+    "path": "/health/ready",
+    "failureMarker": "activation-failed",
+    "environment": {
+      "ASPNETCORE_ENVIRONMENT": "Development",
+      "CShells__Shells__default__Features__FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__IsDevelopmentOrDemo": "true",
+      "CShells__Shells__default__Features__FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__SeedAdminPassword": "Check1!{random}",
+      "CShells__Shells__default__Features__WorkflowsRuntimeArtifactsEntityFrameworkCorePersistence__RecoveryContinuationSigningKey": "{random}",
+      "CShells__Shells__default__Features__FoundationIdentityOpenIddict__SigningKey": "{rsa}",
+      "CShells__Shells__default__Features__FoundationIdentityOpenIddict__EncryptionKey": "{random}"
+    }
+  }
+}

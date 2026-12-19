@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj" />
+  <Project Path="src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj" />
+  <Project Path="src/ValenceWorks.Rivetline.Studio/ValenceWorks.Rivetline.Studio.csproj" />
+  <Project Path="tests/SdkChecks/SdkChecks.csproj" />
+</Solution>

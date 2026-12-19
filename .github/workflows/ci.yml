@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Restore and build
+        run: |
+          dotnet restore Rivetline.slnx --locked-mode
+          dotnet build Rivetline.slnx --configuration Release --no-restore
+
+      - name: Check the distribution contract
+        run: python3 tests/test_cli.py -v
+
+      - name: Pack the SDK and CLI
+        run: |
+          dotnet pack src/ValenceWorks.Rivetline --configuration Release --no-build --output "$RUNNER_TEMP/rivetline-feed"
+          dotnet pack src/ValenceWorks.Rivetline.Cli --configuration Release --no-build --output "$RUNNER_TEMP/rivetline-feed"
+
+      - name: Restore and run the packed tool
+        run: |
+          set -euo pipefail
+          tool_manifest="$RUNNER_TEMP/rivetline-tool-manifest"
+          mkdir "$tool_manifest"
+          printf '<configuration><packageSources><clear/><add key="build" value="%s/rivetline-feed"/></packageSources></configuration>\n' \
+              "$RUNNER_TEMP" > "$tool_manifest/NuGet.Config"
+          version="$(dotnet msbuild src/ValenceWorks.Rivetline.Cli/ValenceWorks.Rivetline.Cli.csproj -getProperty:Version)"
+          cd "$tool_manifest"
+          dotnet new tool-manifest
+          dotnet tool install ValenceWorks.Rivetline.Cli --version "$version" --configfile NuGet.Config
+          dotnet tool restore --configfile NuGet.Config
+          dotnet tool run rivetline -- build --help
+
+  native-sdk:
+    name: Packed SDK and OCI import (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            architecture: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      BUILDX_BUILDER: rivetline-ci
+      EXPECTED_PLATFORM: ${{ matrix.platform }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Pack the SDK
+        run: dotnet pack src/ValenceWorks.Rivetline -c Release -p:RestoreLockedMode=true -o "$RUNNER_TEMP/rivetline-feed"
+
+      - name: Build, replay and run the packed SDK example
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          version="$(dotnet msbuild src/ValenceWorks.Rivetline/ValenceWorks.Rivetline.csproj -getProperty:Version)"
+          bash tests/test_real_build.sh "$RUNNER_TEMP/rivetline-feed" "$RUNNER_TEMP/rivetline-native" "$version"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rivetline-native-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/rivetline-native/distribution/distribution.lock.json
+            ${{ runner.temp }}/rivetline-native/replay/build-receipt.json
+            ${{ runner.temp }}/rivetline-native/runtime.txt
+          if-no-files-found: error
