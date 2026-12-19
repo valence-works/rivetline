@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace ValenceWorks.Rivetline.Studio.Hosting;
 
-[ShellFeature("Studio.Core")]
+[ShellFeature("Studio.Core", DependsOn = [typeof(RecipeTemplatesFeature)])]
 public sealed class CoreFeature : IShellFeature
 {
     public void ConfigureServices(IServiceCollection services) => services.AddSingleton<RemoteNuGet>();
@@ -30,6 +30,8 @@ public sealed class CoreFeature : IShellFeature
         });
 
         var api = app.MapGroup(prefix);
+        _ = app.Services.GetRequiredService<RecipeTemplatePolicy>();
+        RecipeTemplatesFeature.Map(api);
         api.MapGet("/settings", (Workspace workspace) => workspace.Settings);
         api.MapGet("/workspace-backup", (HttpContext context, Workspace workspace, CancellationToken token) =>
         {

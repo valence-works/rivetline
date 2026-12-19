@@ -15,51 +15,58 @@ export function journey({ node, heading, view }, step, title, description, ...ch
   window.scrollTo(0, 0);
 }
 
-export function startingPoints(ui, { hello, presets, pairs, profile, resume, query }) {
-  const { node, link, p, navigate } = ui;
-  const options = [];
+function startQuery(key) {
+  const [type, id] = key.split(':');
+  return (type === 'sample' ? 'preset' : type) + '=' + encodeURIComponent(id);
+}
+
+export function startingPoints(ui, { catalog, profile, resume, query, preview = false }) {
+  const { node, link, p, navigate, view } = ui;
   let previous;
   if (resume) {
-    if (query.has('pair')) previous = 'pair=' + encodeURIComponent(query.get('pair'));
-    else if (query.has('preset')) previous = 'preset=' + encodeURIComponent(query.get('preset'));
-    else if (profile && !['base', 'source', 'advanced'].some(key => query.has(key)))
+    for (const key of ['pair', 'preset', 'base']) {
+      if (query.has(key)) {
+        previous = key + '=' + encodeURIComponent(query.get(key));
+        break;
+      }
+    }
+    if (!previous && profile && !query.has('source') && !query.has('advanced'))
       previous = 'preset=' + encodeURIComponent(profile.preset);
   }
-  function choice(key, title, description, targets) {
-    const radio = node('input', { type: 'radio', name: 'start', value: key, checked: previous ? key === previous : !options.length });
+  const { items } = catalog;
+  const preferred = items.find(item => startQuery(item.key) === previous) ?? items.find(item => item.recommended) ?? items[0];
+  const options = items.map(item => {
+    const { targets } = item;
+    const radio = node('input', { type: 'radio', name: 'start', value: startQuery(item.key), checked: item === preferred });
     const art = node('div', { class: 'art' });
-    // Static line drawings only. All profile and workspace text uses text nodes.
+    // Only the built-in illustration contains markup. Template content is plain text.
     art.innerHTML = illustration(targets.length > 1);
-    options.push(node('label', { class: 'start-card' }, art,
-      node('span', {}, node('strong', {}, title), node('span', {}, description),
-        node('small', {}, targets.length + (targets.length === 1 ? ' image' : ' images') + ' · ' + targets.join(' and '))), radio));
-  }
-  if (profile) {
-    const targets = Object.values(profile.targets);
-    choice('preset=' + encodeURIComponent(profile.preset), profile.name, profile.description, targets);
-    for (const pair of pairs.filter(pair => pair.registered))
-      choice('pair=' + encodeURIComponent(pair.id), pair.name, 'Build both pinned hosts together on ' + pair.platform + '.',
-        Object.keys(pair.targets).map(id => profile.targets[id] ?? id));
-    for (const { key, definition } of presets)
-      choice('preset=' + encodeURIComponent(key), definition.name + ' · ' + definition.version,
-        definition.description || 'Use the saved selections from this preset.', targets);
-  }
-  if (hello) choice('preset=hello', 'Hello sample', 'Try your first build with a small web service that returns a greeting.', ['CShells host']);
-  const manual = link('Choose your own base image and packages', '#/recipes/new?advanced=1');
-  if (resume && !previous) {
+    return node('label', { class: 'start-card' }, art,
+      node('span', {}, node('span', {}, node('strong', {}, item.name),
+        item.recommended ? node('span', { class: 'recommended' }, 'Recommended') : null),
+        item.description ? node('span', {}, item.description) : null,
+        node('small', {}, targets.length + (targets.length === 1 ? ' image' : ' images') + ' · ' + targets.join(' and '))), radio);
+  });
+  const manual = !catalog.manual ? null : preview ? p('Choose your own base image and packages', 'entity')
+    : link('Choose your own base image and packages', '#/recipes/new?advanced=1');
+  if (manual && resume && !previous) {
     manual.textContent = 'Continue with your own inputs';
     manual.onclick = event => { event.preventDefault(); resume(); };
   }
   const form = node('form', { onsubmit: event => {
     event.preventDefault();
+    if (preview) return;
     const selected = new FormData(event.currentTarget).get('start');
     if (resume && selected === previous) resume();
     else if (selected) navigate('#/recipes/new?' + selected);
   } }, node('fieldset', { class: 'starting-points', 'aria-label': 'Starting point' }, options),
-  manual, node('div', { class: 'journey-actions' }, link('Cancel', '#/recipes', 'text-action button'),
-    node('button', { type: 'submit', class: 'primary' }, 'Continue', node('span', { 'aria-hidden': 'true' }, '  →'))));
+  manual, node('div', { class: 'journey-actions' }, preview ? node('span', {}, 'Cancel') : link('Cancel', '#/recipes', 'text-action button'),
+    node('button', { type: 'submit', class: 'primary', disabled: preview }, 'Continue', node('span', { 'aria-hidden': 'true' }, '  →'))));
   journey(ui, 1, 'What would you like to build?', 'Choose a starting point. You can customize it in the next step.',
-    options.length ? form : node('div', { class: 'panel' }, p('There are no available presets in this workspace.'), manual));
+    options.length ? form : node('div', { class: 'panel stack' }, p(catalog.manual ? 'Start with your own inputs.'
+      : 'No templates are available. Ask your workspace owner to check the template inputs.'), manual,
+      !preview && !catalog.manual ? link('Back to recipes', '#/recipes') : null));
+  if (preview) view.prepend(node('div', { class: 'template-preview' }, node('span', {}, 'Template preview'), link('Back to templates', '#/templates', 'button')));
 }
 
 export function recipeActions({ node, button, duplicate, archiveTask }, recipe) {

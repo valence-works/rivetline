@@ -62,9 +62,65 @@ Finish any active jobs before applying changes. Run `docker compose up --build -
 
 You can still create recipes, register base images by digest, build locally and download OCI archives, receipts, locks and CI bundles with all three features disabled.
 
+## Recipe templates
+
+A template is a named starting point for the recipe wizard. It refers to a preset, registered host pair or base image. Changing a template leaves saved recipes, package locks and build approvals intact.
+
+### Choose what appears in Create recipe
+
+1. Open **Administration → Recipe templates**. On a local worker, the operator can manage the list. In a cloud workspace, this requires the owner role.
+2. Select **Add template**, choose an input, and enter a name and a short description. Each input has one card. You can also select **Use as recipe template** on a preset to add it or edit its existing card.
+3. Check **Recommend and preselect this template** to make it the default selection. The arrows control display order independently. With no available recommendation, the first visible card is selected.
+4. Use **Shown** to hide a card. You can remove a workspace addition from its **Edit** dialog. Hide a host default to keep it out of the wizard.
+5. Turn off **Allow starting from scratch** to hide the manual entry point. Keep at least one usable card when doing this. **Preview** shows the first step of the real wizard without starting a recipe.
+
+Changes save immediately. If another administrator changes the list, reload before editing again. Unavailable inputs stay out of the wizard. Restore an archived image or reconnect its matching profile and pinned inputs to bring a card back.
+
+### Configure templates on the host
+
+A fresh installation offers Hello and manual creation. An application-specific installation can supply its own [application profile](#application-profiles). With no `items` setting, Studio discovers the active profile, registered host pairs and saved presets. Set `items` to an ordered array for a curated list. The Hello sample is controlled separately.
+
+For example, save this as `templates.json` to start with the stock CShells host and your own packages. Connect a package source before creating a recipe.
+
+```json
+{
+  "recipeTemplates": {
+    "includeSamples": false,
+    "allowManualComposition": true,
+    "allowWorkspaceTemplates": true,
+    "items": [
+      {
+        "baseImage": "00000000-0000-0000-0000-000000000000",
+        "name": "Team service",
+        "description": "Choose the packages to bake into our CShells host.",
+        "recommended": true
+      }
+    ]
+  }
+}
+```
+
+```bash
+RIVETLINE_RECIPE_TEMPLATES="$PWD/templates.json" docker compose up -d --build --force-recreate worker
+```
+
+Compose mounts this file read-only on the worker. The [default file](../examples/recipe-templates.json) leaves automatic discovery on. For a directly hosted worker or cloud web app, use the `RecipeTemplates` configuration section or set `RIVETLINE_RECIPE_TEMPLATES` to a file path inside the process. Restart after changing host configuration.
+
+Choose exactly one reference per item.
+
+| Field | Value |
+| --- | --- |
+| `baseImage` | A registered image ID or its full registry reference pinned by SHA-256. The all-zero ID selects the stock host. |
+| `preset` | The active profile's preset ID or a saved preset key such as `team.reports@1.0.0` |
+| `pair` | The ID of a registered host pair matching the active application profile |
+
+Profile-based presets and host pairs currently require the local worker. Cloud workspaces can use base images and the optional sample. A template only references existing inputs. Supplying a name does not install an application or import packages.
+
+Set `includeSamples` to `false` to remove Hello from the new-recipe choices and shortcuts. Set `allowManualComposition` to `false` to require a starting point in the wizard. Set `allowWorkspaceTemplates` to `false` to prevent administrators from adding cards beyond the host list. They can still change presentation, visibility, order and recommendation. These settings curate the creation experience. Feed and image permissions, existing recipes and build policies remain independent.
+
 ## Create and edit recipes
 
-1. Open **Recipes → Create recipe**. Pick a starting point and choose **Continue**. The choices reflect the mounted application profile, registered host pairs, saved presets and available Hello sample. For a single image with your own inputs, choose **Choose your own base image and packages**.
+1. Open **Recipes → Create recipe**. Pick a starting point and choose **Continue**. The available [recipe templates](#recipe-templates) depend on the host and workspace. When manual creation is enabled, choose **Choose your own base image and packages**.
 2. Name the recipe. For a preset, select optional capabilities. Expand **Preview images and packages** to see how the selection affects the hosts. For a manual recipe, choose the base, platform, source and packages. Startup downloads are opt-in.
 3. Choose **Review recipe**. Check each image or approve the resolved NuGet graph when prompted. **Back** keeps your changes while you stay in the guide. **Save recipe** opens the overview. Saving alone never builds or publishes an image.
 4. Choose **Review build** on the overview to check the plan before starting a build. Use **Edit recipe** to change it, then **Save changes** or **Cancel**. **More actions** lets you create a variant or move the recipe to Trash.
@@ -400,7 +456,7 @@ See [Studio Cloud Preview](studio-cloud.md) for the hosted workspace experience 
 
 ## Back up or move a workspace
 
-Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash.
+Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash. Backups made by a local operator or cloud owner also contain workspace template preferences. An owner import restores those preferences if the destination has no saved template settings. The destination host retains its own configuration.
 
 In the destination Studio, open **Backups**, choose the ZIP and select **Import backup**. Studio verifies the package archives before applying the import. Identical items are reused. Conflicting items get an **(imported)** copy with its references intact. The destination keeps an existing trusted source policy if it differs from the backup. A new workspace adopts the saved rules.
 

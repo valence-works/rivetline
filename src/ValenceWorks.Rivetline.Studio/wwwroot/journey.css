@@ -110,3 +110,37 @@ main { margin-inline: auto; }
   .topbar:has(.cloud-controls:not([hidden])) { flex-wrap: wrap; }
   .cloud-controls:not([hidden]) { order: 3; width: 100%; }
 }
+
+.template-admin { max-width: 62rem; margin-inline: auto; }
+.template-admin .panel + .panel { margin-top: 1rem; }
+.template-summary, .template-row, .template-controls, .visibility, .order-controls {
+  display: flex; align-items: center; gap: .75rem;
+}
+.template-summary, .template-row { justify-content: space-between; }
+.template-summary { margin-bottom: .85rem; }
+.template-admin :is(h2, p) { margin: 0; }
+.template-admin .check + p { margin: .4rem 0 0 1.65rem; }
+.template-list { list-style: none; padding: 0; margin: 0; }
+.template-row { padding-block: 1rem; border-top: 1px solid var(--line); }
+.template-row:last-child { padding-bottom: .15rem; }
+.template-info { min-width: 0; overflow-wrap: anywhere; }
+.template-info strong { font-weight: 550; font-size: .94rem; }
+.template-info .hint { margin-top: .2rem; }
+.template-controls { gap: 1.35rem; }
+.order-controls { gap: .3rem; }
+button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
+.visibility { cursor: pointer; min-width: 5.3rem; gap: .5rem; font-size: .85rem; }
+.visibility input { appearance: none; width: 2.15rem; height: 1.28rem; margin: 0; border-radius: 2rem;
+  display: grid; align-items: center; background: var(--muted); padding: .17rem; cursor: pointer; }
+.visibility input::before { content: ''; width: .94rem; height: .94rem; border-radius: 50%; background: var(--paper); }
+.visibility input:checked { background: var(--accent); }
+.visibility input:checked::before { justify-self: end; }
+.template-preview { display: flex; justify-content: space-between; align-items: center; max-width: 49rem;
+  margin: 0 auto 1.7rem; padding-bottom: .85rem; border-bottom: 1px solid var(--line); color: var(--muted); }
+.start-card strong { color: var(--ink); font-size: .96rem; }
+.start-card .recommended { color: var(--accent-text); font-size: .78rem; margin-inline-start: .7rem; }
+@media (max-width: 720px) {
+  .template-row { align-items: stretch; flex-direction: column; }
+  .template-controls { justify-content: space-between; gap: .4rem; }
+  .template-admin .page-title { align-items: flex-start; }
+}

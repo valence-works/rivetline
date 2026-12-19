@@ -35,6 +35,9 @@ try
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
 
+    await CheckTemplatesAsync();
+    Console.WriteLine("Passed recipe template defaults, policy, persistence, backup and stale edits.");
+
     foreach (var git in new[] { false, true })
     foreach (var registry in new[] { false, true })
     foreach (var validation in new[] { false, true })
@@ -82,6 +85,12 @@ try
     Check(HasRoute(hosted, "/cloud") && HasRoute(hosted, "/api/w/{workspaceId:guid}/settings")
         && !HasRoute(hosted, "/api/settings") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/capabilities/preview"),
         "Cloud must expose only workspace-scoped shared operations");
+    var access = hosted.Services.GetRequiredService<CloudWorkspaceAccess>();
+    var workspaceId = Guid.NewGuid();
+    Check(!access.Open(workspaceId, null).CanManageTemplates && access.Open(workspaceId, null, owner: true).CanManageTemplates,
+        "Only cloud workspace owners can manage templates");
+    Check(HasRoute(hosted, "/api/w/{workspaceId:guid}/recipe-templates/manage") && !HasRoute(hosted, "/api/recipe-templates/manage"),
+        "Cloud templates must be scoped to a workspace");
     var policy = hosted.Services.GetRequiredService<IStudioEntitlements>();
     Check(policy is PreviewEntitlements && policy.BuildWindow == TimeSpan.FromHours(24), "Cloud Preview policy");
     policy.RequireWorkspaceCapacity(4);
@@ -142,6 +151,8 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["RIVETLINE_CATALOG_HOST"] = catalog.ToString();
     config["RIVETLINE_FEED_SECRETS"] = root.FullName;
     config["RIVETLINE_SAMPLE"] = root.FullName;
+    config["RIVETLINE_KEELCHART"] = Path.Combine(root.FullName, "no-profile");
+    config["RIVETLINE_RECIPE_TEMPLATES"] = null;
     config["RIVETLINE_WORKSPACE"] = root.FullName;
     config["Cloud:Issuer"] = "https://login.example.test";
     config["Cloud:PublicOrigin"] = "https://studio.example.test";
@@ -157,6 +168,61 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["Cloud:BatchEndpoint"] = "https://batch.example.test";
     config["Cloud:BatchVmSize"] = "test";
     return builder;
+}
+
+async Task CheckTemplatesAsync()
+{
+    var builder = Builder(worker: true);
+    var folder = Path.Combine(root.FullName, "templates");
+    builder.Configuration["RIVETLINE_WORKSPACE"] = folder;
+    await using var worker = StudioHosting.Build(builder);
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    Check(HasRoute(worker, "/api/recipe-templates") && HasRoute(worker, "/api/recipe-templates/manage"), "Template routes");
+    var initial = workspace.TemplateEditor();
+    Check(initial.Rows is [{ Choice.Key: "sample:hello" }] && initial.AllowManualComposition, "Generic defaults");
+    var image = workspace.RegisterBase(new BaseImageInput("Accounting", "example.test/team/app@sha256:" + new string('a', 64), ["linux/amd64"]));
+    var key = "base:" + image.Id;
+    var editor = workspace.TemplateEditor();
+    TemplateUpdate Changes(params TemplateChoice[] items) => new(editor.Revision, new(items, false));
+    var sample = initial.Rows.Single().Choice;
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample with { Hidden = true })));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample, new TemplateChoice("preset:unknown"))));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample, sample)));
+    Reject<ArgumentException>(() => workspace.SaveTemplates(Changes(sample with { Recommended = true }, new(key, Recommended: true))));
+    var save = Changes(new TemplateChoice(key, "Team service", Recommended: true), sample with { Hidden = true });
+    var saved = workspace.SaveTemplates(save);
+    Reject<ArgumentException>(() => workspace.SaveTemplates(save));
+    var visible = JsonSerializer.SerializeToElement(workspace.RecipeTemplates(), JsonSerializerOptions.Web);
+    Check(visible.GetProperty("items").GetArrayLength() == 1 && visible.GetProperty("items")[0].GetProperty("recommended").GetBoolean()
+        && !visible.GetProperty("manual").GetBoolean(), "Wizard visibility and recommendation");
+    workspace.ArchiveBase(image.Id, true);
+    Check(!workspace.TemplateEditor().Rows.First().Source.Available, "Archived inputs unavailable");
+    workspace.ArchiveBase(image.Id, false);
+    await using var backup = workspace.ExportWorkspace(default);
+    var destination = Builder(worker: true);
+    destination.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, "restored-templates");
+    await using var restored = StudioHosting.Build(destination);
+    var second = restored.Services.GetRequiredService<Workspace>();
+    await second.ImportWorkspaceAsync(backup, default);
+    Check(second.TemplateEditor().Rows.Select(r => r.Choice).SequenceEqual(saved.Rows.Select(r => r.Choice)), "Backup preserves template choices");
+
+    var configured = Builder(worker: true);
+    configured.Configuration["RIVETLINE_WORKSPACE"] = folder;
+    var section = configured.Configuration.GetSection("RecipeTemplates");
+    section["IncludeSamples"] = "false";
+    section["AllowManualComposition"] = "false";
+    section["AllowWorkspaceTemplates"] = "false";
+    section["Items:0:BaseImage"] = Workspace.BaseImage;
+    section["Items:0:Name"] = "Company default";
+    await using var restricted = StudioHosting.Build(configured);
+    var limited = restricted.Services.GetRequiredService<Workspace>();
+    var locked = limited.TemplateEditor();
+    Check(locked.Rows is [{ Choice.Name: "Company default" }] && !locked.CanAdd && !locked.CanEnableManual, "Host policy wins on restart");
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice], true))));
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice, sample], false))));
+    Reject<ArgumentException>(() => limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice, new(key)], false))));
+    limited.SaveTemplates(new(locked.Revision, new([locked.Rows[0].Choice], false)));
+    Check(workspace.TemplateEditor().Rows is [{ Choice.Key: "sample:hello" }], "Removed host defaults stay removed");
 }
 
 static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, bool validation)

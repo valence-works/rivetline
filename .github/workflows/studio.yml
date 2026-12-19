@@ -8,6 +8,7 @@ on:
       - compose.yaml
       - Directory.Build.props
       - Rivetline.slnx
+      - examples/recipe-templates.json
       - examples/StudioHello/**
       - examples/StudioStartupHost/**
       - tests/StudioChecks/**
@@ -30,6 +31,7 @@ on:
       - compose.yaml
       - Directory.Build.props
       - Rivetline.slnx
+      - examples/recipe-templates.json
       - examples/StudioHello/**
       - examples/StudioStartupHost/**
       - tests/StudioChecks/**

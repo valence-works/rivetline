@@ -1,3 +1,4 @@
+import { templatesPage, previewTemplates } from './templates.js';
 import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
@@ -15,7 +16,7 @@ import { repositoriesPage } from './repositories.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -33,7 +34,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -299,7 +300,7 @@ function recipesPage() {
   const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
   const sample = hello ? 'Open Hello' : 'Build Hello sample';
   const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
-  const actions = [sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const actions = [state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
       (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
@@ -821,14 +822,18 @@ async function recipePage(id, query, token, deriving = false) {
     return;
   }
   async function chooseStart(resume) {
-    const hello = !state.settings.sampleSource.archived && state.bases.some(b => b.id === zero && !b.archived);
-    const [presets, pairs] = app && !cloudWorkspace ? await Promise.all([api('/presets'), api('/host-pairs')]) : [[], []];
+    const catalog = await api('/recipe-templates');
     if (pageChange === token)
-      startingPoints({ node, heading, view, link, p, navigate }, {
-        hello, presets, pairs, profile: cloudWorkspace ? null : app, resume, query
-      });
+      startingPoints({ node, heading, view, link, p, navigate }, { catalog, profile: app, resume, query });
   }
+  const { manual, hello: offerHello } = state.settings.templates;
   if (!recipe && !deriving && !query.size) return chooseStart();
+  if (!recipe && query.get('preset') === 'hello' && !offerHello) return chooseStart();
+  if (!recipe && !manual && ['base', 'source', 'advanced'].some(key => query.has(key))) {
+    const catalog = await api('/recipe-templates');
+    if (pageChange !== token) return;
+    if (query.size !== 1 || !catalog.items.some(item => item.key === 'base:' + query.get('base'))) return chooseStart();
+  }
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
@@ -868,10 +873,10 @@ async function recipePage(id, query, token, deriving = false) {
   if (samplePreset && (state.settings.sampleSource.archived || !state.bases.some(b => b.id === zero && !b.archived)))
     return view.replaceChildren(heading('Hello unavailable', 'Restore the sample inputs or choose another starting point.',
       [link('Open Trash', '#/trash', 'button'), link('Choose another', '#/recipes/new', 'button')]));
-  const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, Hello Base' });
+  const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, My first recipe' });
   const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
   const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
-  if (recipe?.sourceId === zero || (!recipe && !state.settings.sampleSource.archived &&
+  if (recipe?.sourceId === zero || (!recipe && offerHello && !state.settings.sampleSource.archived &&
       (samplePreset || !sources.length))) sources.unshift(sourceById(zero));
   if (!bases.length || !sources.length) {
     view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
@@ -898,8 +903,9 @@ async function recipePage(id, query, token, deriving = false) {
   const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
   const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
   const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
-  const mode = node('select', {}, new Option('Hello preset', 'hello'), new Option('Custom shell settings', 'custom'));
-  mode.value = recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
+  const showHello = offerHello || !!recipe && !recipe.shellsJson;
+  const mode = node('select', {}, showHello ? new Option('Hello preset', 'hello') : null, new Option('Custom shell settings', 'custom'));
+  mode.value = !showHello || recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
   const shells = node('textarea', { rows: 12, spellcheck: false, required: true }, recipe?.shellsJson ?? JSON.stringify({
     CShells: { Shells: { default: { Configuration: { WebRouting: { Path: 'demo' } }, Features: {} } } }
   }, null, 2));
@@ -1218,7 +1224,7 @@ function basesPage(id) {
     const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
     view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
       [
-        base.archived ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
+        base.archived || !state.settings.templates.manual ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
         button(base.archived ? 'Restore base image' : 'Delete base image',
           () => archiveTask('bases', base.id, base.name, base.archived))
       ]),
@@ -1357,7 +1363,7 @@ function sourcesPage(id) {
         source.kind === 'Offline' && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
         !source.archived && source.kind === 'NuGet' && source.location.startsWith('https://')
           ? button('Update credentials', () => updateCredentials(source)) : null,
-        !source.archived ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        !source.archived && state.settings.templates.manual ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
         button(source.archived ? 'Restore package source' : 'Delete package source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
@@ -1575,12 +1581,20 @@ async function route() {
       builds.push(await api('/builds/' + id));
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
-    for (const [section, enabled] of [['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+    for (const [section, enabled] of [['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
     useApplication(settings.application);
     connection(true);
+    if (section === 'templates') {
+      if (!settings.templates.canManage) return navigate('#/recipes');
+      const preview = id === 'preview';
+      breadcrumbs(section, preview ? 'Preview' : null);
+      const ui = { ...registryUi, link, notice };
+      const current = () => pageChange === token;
+      return preview ? await previewTemplates(ui, current) : await templatesPage(ui, locationUrl.searchParams, current);
+    }
     if (section === 'explore') {
       breadcrumbs(section, ({ packages: 'Packages', capabilities: 'Capabilities' })[id] ?? 'Images');
       return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,

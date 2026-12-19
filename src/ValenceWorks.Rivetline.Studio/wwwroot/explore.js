@@ -36,7 +36,7 @@ async function images(ui, page, params) {
     ...bases.map(b => node('div', { class: 'explore-row' },
       node('div', {}, link(b.name, '#/bases/' + b.id), p(b.reference.split('@')[0], 'hint')),
       node('div', { class: 'pills' }, b.platforms.map(t => node('span', { class: 'status' }, t))),
-      link('Create recipe', '#/recipes/new?base=' + b.id, 'button'))),
+      state.settings.templates.manual ? link('Create recipe', '#/recipes/new?base=' + b.id, 'button') : null)),
     !bases.length ? p('No saved images. Register a digest to start a recipe.', 'hint') : null);
   if (!state.settings.registryPublishing) return page.replaceChildren(saved);
   page.replaceChildren(registry, saved);
@@ -103,7 +103,7 @@ async function images(ui, page, params) {
           !platforms.length ? p('This image has no supported Linux platforms.', 'form-error') :
             p('Confirm the host layout before building. Private bases also require pull access on the build worker.', 'hint'),
           node('div', { class: 'actions' }, button('See tags', () => { tag.value = ''; browse({ repository: query.repository }); }),
-            savedBase ? primaryLink('Create recipe', '#/recipes/new?base=' + savedBase.id) :
+            savedBase ? (state.settings.templates.manual ? primaryLink('Create recipe', '#/recipes/new?base=' + savedBase.id) : null) :
               platforms.length ? button('Register base image', () => registerBase({ reference: data.reference,
                 name: (query.repository.split('/').pop() + ' ' + query.tag).slice(0, 60), platforms }), 'primary') : null));
         return;
@@ -142,7 +142,7 @@ function packages(ui, page, params) {
     details.scrollIntoView({ block: 'nearest' });
     const close = button('Close details', () => { generation++; details.hidden = true; });
     const query = new URLSearchParams({ source: source.id, package: item.id, version: item.version });
-    const start = ui.primaryLink('Create recipe', '#/recipes/new?' + query);
+    const start = ui.state.settings.templates.manual ? ui.primaryLink('Create recipe', '#/recipes/new?' + query) : null;
     details.replaceChildren(node('div', { class: 'explore-bar' }, node('h2', {}, item.id), node('code', {}, item.version), close),
       node('div', { class: 'actions' }, start));
     if (ui.cloud) return;

@@ -6,11 +6,12 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectionProvider protection, RemoteNuGet remote,
     IServiceProvider services)
 {
+    internal static readonly object OwnerKey = new();
     internal static readonly object WorkspaceKey = new();
     internal static readonly object CatalogKey = new();
     private readonly string root = Path.GetFullPath(CloudAuthentication.Required(config, "Cloud:WorkspaceRoot"));
 
-    internal Workspace Open(Guid workspaceId, string? catalog)
+    internal Workspace Open(Guid workspaceId, string? catalog, bool owner = false)
     {
         var scope = Path.Combine(root, workspaceId.ToString("N"));
         var workspaceSettings = new ConfigurationManager();
@@ -24,6 +25,7 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
             ? new VaultFeedSecrets(workspaceId, vault)
             : new FeedSecrets(Path.Combine(scope, "credentials"),
                 protection.CreateProtector("Rivetline Studio Cloud workspace", workspaceId.ToString("N")));
-        return new Workspace(workspaceSettings, credentials, remote);
+        return new Workspace(workspaceSettings, credentials, remote,
+            recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner);
     }
 }

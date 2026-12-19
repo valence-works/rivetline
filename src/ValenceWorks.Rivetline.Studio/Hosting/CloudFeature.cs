@@ -52,7 +52,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
             if (context?.Items[CloudWorkspaceAccess.WorkspaceKey] is not Guid workspaceId)
                 throw new InvalidOperationException("A verified workspace membership is required.");
             return provider.GetRequiredService<CloudWorkspaceAccess>().Open(workspaceId,
-                context.Items[CloudWorkspaceAccess.CatalogKey] as string);
+                context.Items[CloudWorkspaceAccess.CatalogKey] as string, context.Items[CloudWorkspaceAccess.OwnerKey] is true);
         });
     }
 
@@ -99,6 +99,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                     return;
                 }
                 context.Items[CloudWorkspaceAccess.WorkspaceKey] = workspace.Id;
+                context.Items[CloudWorkspaceAccess.OwnerKey] = workspace.Role == CloudAccounts.Owner;
                 var workspaceLock = context.RequestServices.GetRequiredService<CloudWorkspaceLock>();
                 await workspaceLock.RunAsync(workspace.Id, async () =>
                 {
