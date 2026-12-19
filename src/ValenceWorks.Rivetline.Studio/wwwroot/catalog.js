@@ -40,7 +40,8 @@ export async function catalogPage(ui, section, title) {
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
     : 'Explore what you can add to an application.', !state.settings.corePilot ? [] : presets
-      ? [button('Import preset', () => importPreset(ui))] : [primaryLink('Create capability', '#/capabilities/new')]), page);
+      ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui))]
+      : [link('Shared catalogs', '#/catalogs', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!state.settings.corePilot) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'Set up the Core pilot'),
       p('To browse Elsa Core and Scheduling, stage the Keelchart inputs on the worker. See the Elsa Core pilot in docs/studio.md.'),
@@ -49,7 +50,9 @@ export async function catalogPage(ui, section, title) {
   }
   page.append(p('Loading the local catalog…', 'hint'));
   try {
-    const [snapshot, locals] = await Promise.all([api('/composition-inspection'), api(presets ? '/presets' : '/capabilities')]);
+    const [snapshot, locals, sources] = await Promise.all([api('/composition-inspection'),
+      api(presets ? '/presets' : '/capabilities'), api('/catalogs').catch(() => [])]);
+    const cardsUi = { ...ui, canPublish: sources.some(source => source.canPublish) };
     if (!page.isConnected) return;
     const entries = pilotEntries(snapshot);
     const entry = entries[section];
@@ -96,11 +99,11 @@ export async function catalogPage(ui, section, title) {
     const index = [entry.name, entry.id, entry.version, entry.description, related.name, entries.platform,
       ...entry.terms].join(' ').toLowerCase();
     const cards = [{ card, index }, ...locals.map(local => presets ? ({
-      card: localCard(ui, local), index: [local.key, local.definition.name, local.definition.description,
+      card: localCard(cardsUi, local), index: [local.key, local.definition.name, local.definition.description,
         local.definition.parent, index, local.composition.scheduling ? 'scheduling' : '',
         ...(local.composition.capabilities ?? []).flatMap(c => [c.title, capabilityKey(c)]), ...Object.keys(local.composition.features)].join(' ').toLowerCase()
     }) : ({
-      card: capabilityCard(ui, local, snapshot, addToRecipe(local)),
+      card: capabilityCard(cardsUi, local, snapshot, addToRecipe(local)),
       index: [local.title, capabilityKey(local), provides(local), 'Elsa Core', ...local.contributions].join(' ').toLowerCase()
     }))];
     function filter() {

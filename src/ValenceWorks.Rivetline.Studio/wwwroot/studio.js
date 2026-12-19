@@ -3,12 +3,13 @@ import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { coreEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
+import { sharedCatalogs } from './shared-catalogs.js';
 import { catalogPage } from './catalog.js';
 
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const phases = {
   Inputs: 'Preparing recipe inputs',
@@ -1438,6 +1439,10 @@ async function route() {
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     connection(true);
+    if (section === 'catalogs') {
+      breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
+      return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);
+    }
     if (section === 'contributions') {
       breadcrumbs('contributions', id === 'new' ? 'Create contribution' : null);
       return await contributionsPage({ node, p, button, panel, definitions, view, api, heading, link, primaryLink, label, navigate, state },

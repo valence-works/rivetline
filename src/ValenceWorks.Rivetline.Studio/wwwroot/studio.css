@@ -314,6 +314,9 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
   linear-gradient(currentColor, currentColor) 100% 0 / 42% 42% no-repeat,
   linear-gradient(currentColor, currentColor) 0 100% / 42% 42% no-repeat,
   linear-gradient(currentColor, currentColor) 100% 100% / 42% 42% no-repeat; }
+.shared .panel { overflow-wrap: anywhere; }
+.shared .stack { margin-top: 0; }
+.shared details + .hint { margin-top: .9rem; }
 .catalog { max-width: 48rem; }
 .catalog > input { width: min(100%, 25rem); margin-bottom: 1rem; }
 .catalog-entry { display: grid; gap: 1.05rem; overflow-wrap: anywhere; }

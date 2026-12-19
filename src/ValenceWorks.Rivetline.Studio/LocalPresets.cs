@@ -35,7 +35,7 @@ internal sealed partial class Workspace
             .. File.ReadAllBytes(Path.Combine(pilot, "scheduling.json"))]);
     }
 
-    private static void CheckIdentity(string id, string version)
+    internal static void CheckIdentity(string id, string version)
     {
         if (id is not { Length: <= 64 } ||
             !Regex.IsMatch(id, @"\A[a-z0-9]+([.-][a-z0-9]+)*\z") ||
@@ -171,6 +171,12 @@ internal sealed partial class Workspace
 
     internal async Task<PresetEntry> ImportPresetAsync(PresetBundle bundle, CancellationToken token)
     {
+        await ValidatePresetBundleAsync(bundle, token);
+        return CommitDeclarations(bundle.Presets, [], token)!;
+    }
+
+    private async Task ValidatePresetBundleAsync(PresetBundle bundle, CancellationToken token)
+    {
         if (bundle.Schema != PresetSchema || bundle.Presets is not { Length: > 0 and <= 32 })
             throw new ArgumentException("Choose a local preset JSON export with its base presets.");
         var chain = new Dictionary<string, LocalPreset>();
@@ -188,6 +194,12 @@ internal sealed partial class Workspace
             try { await PlanCoreAsync(intent, folder.FullName, token); }
             finally { DistributionFiles.TryCleanup(() => folder.Delete(true)); }
         }
+    }
+
+    // File import and catalog import share the same conflict checks and rollback journal.
+    private PresetEntry? CommitDeclarations(LocalPreset[] presets, LocalCapability[] standalone, CancellationToken token,
+        bool preview = false)
+    {
         lock (edits)
         {
             token.ThrowIfCancellationRequested();
@@ -197,17 +209,19 @@ internal sealed partial class Workspace
             {
                 void Stage<T>(string destination, T value)
                 {
+                    if (preview) return;
                     var path = Guid.NewGuid().ToString("N") + ".json";
                     Write(Path.Combine(staging, path), value);
                     writes.Add(new(path, Path.GetRelativePath(root, destination)));
                 }
-                var catalog = MergePresets(bundle.Presets, item => Stage(PresetPath(item), item));
-                MergeMappings(bundle.Presets.Select(p => p.HostMapping).OfType<LocalHostMapping>(), m => Stage(MappingPath(m), m));
-                MergeContributions(bundle.Presets.SelectMany(p => p.Capabilities ?? []).SelectMany(c => c.Definitions ?? []),
+                var catalog = MergePresets(presets, item => Stage(PresetPath(item), item));
+                MergeMappings(presets.Select(p => p.HostMapping).OfType<LocalHostMapping>(), m => Stage(MappingPath(m), m));
+                var capabilities = standalone.Concat(presets.SelectMany(p => p.Capabilities ?? [])).ToArray();
+                MergeContributions(capabilities.SelectMany(c => c.Definitions ?? []),
                     c => Stage(ContributionPath(c), c));
-                MergeCapabilities(bundle.Presets.SelectMany(p => p.Capabilities ?? []), c => Stage(CapabilityPath(c), c));
-                PublishImport(staging, writes);
-                return ResolvePreset(parent!, catalog);
+                MergeCapabilities(capabilities, c => Stage(CapabilityPath(c), c));
+                if (!preview) PublishImport(staging, writes);
+                return presets.Length == 0 ? null : ResolvePreset(presets[^1].Key, catalog);
             }
             finally
             {

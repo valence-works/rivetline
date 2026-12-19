@@ -40,6 +40,48 @@ The script publishes the pinned Keelchart CLI, checks both reference recipes and
 
 In the recipe editor, **Advanced** lets you override the Scheduling package, Server features and the prepared-start setting. Explicit choices survive capability changes. **Automatic** clears one override and **Reset overrides** clears all of them. A conflict can be saved as a draft and must be resolved before building. The two reference builds cover Core and Core with Scheduling using automatic settings. Custom combinations require their own runtime checks. For other bases, packages or feeds, use **Advanced** → **Start a manual recipe with your own inputs** on a new recipe.
 
+### Shared catalogs
+
+Use **Shared catalogs** to search exact versions. Choose **Review import** to see the source, dependencies, full declaration and SHA-256. **Import version** adds a local snapshot. Preset imports include their base chain, capabilities, contribution definitions and mappings. Existing recipes stay pinned. To use a newer release, explicitly import that version and select it while authoring a recipe. A different definition under an existing identifier and version is a conflict, even across catalogs.
+
+To publish, first save a local capability or preset. Choose **Publish** on its card, select the destination, review what will be shared and confirm. The destination accepts each kind, identifier and version once. Check all included names, descriptions and mappings before publishing. The public catalog allows anonymous reads. The private catalog requires a bearer token. Both require publisher credentials for writes.
+
+The pilot supports the same staged Elsa Core revision at both ends. Additional packages travel as root IDs, exact versions and a fingerprint of package identities and hashes. The reader chooses a trusted local source for missing graphs. Studio checks the resolved graph and runs Keelchart before import. Archives, credentials, feed locations, workspace review IDs, build approvals and recipe history stay local. Importing does not build or start an image.
+
+#### Run the local catalogs
+
+With the Core pilot staged, start a publisher and optionally a separate reader. These examples use isolated workspaces. Keep your existing Docker socket and builder settings.
+
+```sh
+RIVETLINE_WORKSPACE=./.artifacts/catalog-author \
+  docker compose -p catalog-author -f compose.yaml -f compose.catalogs.yaml up --build -d
+
+RIVETLINE_WORKSPACE=./.artifacts/catalog-reader RIVETLINE_STUDIO_PORT=5189 \
+  RIVETLINE_CATALOG_PROJECT=catalog-author \
+  docker compose -p catalog-reader -f compose.yaml -f compose.catalog-reader.yaml up --build -d
+```
+
+Open [the publisher](http://127.0.0.1:5187/#/catalogs) or [the reader](http://127.0.0.1:5189/#/catalogs). The optional catalog service exposes [the public index](http://127.0.0.1:5188/public) on loopback. Change the port with `RIVETLINE_CATALOG_PORT`. It has its own data volume and generates separate publisher and reader credentials in dedicated volumes. Protect these volumes. Only the local Docker operator should control them. The service has no Docker socket or Studio workspace. Stop the reader before the publisher with the same project and Compose files. Removing volumes deletes the catalogs and their credentials.
+
+To test both workspaces, run the following against disposable data. The test publishes versions, imports them, checks access and conflict handling, and resolves a package from two independent feeds. Add `--evidence "$EVIDENCE"` to build and compare the Scheduling reference lock.
+
+```sh
+python3 -B tests/test_studio_sharing.py http://127.0.0.1:5187 http://127.0.0.1:5189 http://127.0.0.1:5188
+```
+
+#### Connect another catalog
+
+Mount a protected directory from outside the Docker build context with `RIVETLINE_CATALOGS`. Its `connections.json` is an array of connections. Use unique IDs, HTTPS endpoints and a secret supplied by the catalog operator for private reads or writes. Omit the token for a public reader. The worker reads this file per request and never returns tokens to the browser. The following example is illustrative.
+
+```json
+[
+  { "id": "public-library", "name": "Library", "access": "public", "url": "https://catalog.example.org/public", "canPublish": false },
+  { "id": "internal", "name": "Internal", "access": "private", "url": "https://catalog.example.org/private", "token": "REPLACE_WITH_OPERATOR_TOKEN", "canPublish": true }
+]
+```
+
+This small pilot protocol uses `GET` at the configured URL for an array of `{ kind, key, name, digest }` entries. The key is `id@version` and the digest is lowercase SHA-256 of the UTF-8 document bytes. `GET` and create-only `PUT` at `/{kind}/{key}` read and publish the exact `keelchart/catalog-entry-1` document. Kinds are `preset` and `capability`. Preserve the original serialized bytes. Requests use a 2 MiB limit, bearer authentication where configured and no redirects. Deploy remote services behind HTTPS with appropriate access controls. The local service is intended for development.
+
 ### Browse the local catalog
 
 Open **Catalog → Application presets** to explore Elsa Core or **Catalog → Capabilities** to explore Scheduling. Search by name, identifier, package or feature. Select an entry's name for its full page or **Inspect** for the drawer. The related entry links let you check compatibility without leaving your search.

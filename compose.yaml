@@ -22,6 +22,7 @@ services:
       - "${RIVETLINE_WORKSPACE:-./.artifacts/studio-workspace}:/workspace"
       - "${RIVETLINE_LOCAL_FEEDS:-./.artifacts/local-feeds}:/feeds:ro"
       - "${RIVETLINE_KEELCHART:-./.artifacts/keelchart}:/keelchart:ro"
+      - "${RIVETLINE_CATALOGS:-./.artifacts/catalog-connections}:/catalog-connections:ro"
       - feed-credentials:/credentials
 
 volumes:

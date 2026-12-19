@@ -110,5 +110,6 @@ export function capabilityCard(ui, entry, snapshot, add) {
         p(key, 'hint')), node('span', { class: 'status' }, 'Local')),
     p(provides(entry)), p('Works with Elsa Core · ' + snapshot.core.targets[0].platform, 'hint'),
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?capability=' + encoded),
-      add, inspect, link('Export plan', '/api/capabilities/' + encoded + '/export', 'button')));
+      add, inspect, ui.canPublish ? link('Publish', '#/catalogs/publish?kind=capability&key=' + encoded, 'button') : null,
+      link('Export plan', '/api/capabilities/' + encoded + '/export', 'button')));
 }

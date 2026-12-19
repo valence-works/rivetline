@@ -10,8 +10,22 @@ var workerMode = builder.Configuration.GetValue("RIVETLINE_STUDIO_WORKER", false
 builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024 * 1024);
 builder.Services.ConfigureHttpJsonOptions(options => options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
+if (builder.Configuration.GetValue("RIVETLINE_CATALOG_HOST", false))
+{
+    builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = CatalogClient.Limit);
+    var catalog = builder.Build();
+    CatalogHost.Map(catalog);
+    catalog.Run();
+    return;
+}
+
 if (workerMode)
 {
+    builder.Services.AddHttpClient<CatalogClient>(client =>
+    {
+        client.MaxResponseContentBufferSize = CatalogClient.Limit;
+        client.Timeout = TimeSpan.FromSeconds(20);
+    }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     var secretRoot = Path.GetFullPath(builder.Configuration["RIVETLINE_FEED_SECRETS"] ?? "/credentials");
     builder.Services.AddDataProtection().SetApplicationName("Rivetline.Studio")
         .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(secretRoot, "keys")));
@@ -107,6 +121,11 @@ if (workerMode)
         workspace.VersionsAsync(id, package, prerelease ?? false, token));
     api.MapPost("/package-sources/{id:guid}/packages", (Guid id, HttpRequest request, Workspace workspace, CancellationToken token) =>
         workspace.AddPackageAsync(id, request.Body, token));
+    api.MapGet("/catalogs", (CatalogClient client) => client.Sources());
+    api.MapGet("/catalogs/{source}", (string source, CatalogClient client, CancellationToken token) => client.ListAsync(source, token));
+    api.MapPost("/catalogs/{source}/{action}", (string source, string action, CatalogSelection selection,
+        CatalogClient client, Workspace workspace, CancellationToken token) =>
+        workspace.ShareAsync(client, source, action, selection, token));
     api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions());
     api.MapPost("/contributions/preview", (LocalContribution input, Workspace workspace, CancellationToken token) =>
         workspace.ContributionAsync(input, false, token));
@@ -217,7 +236,7 @@ else
         {
             var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
                 request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
-                request.Path.StartsWithSegments("/api/presets") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
+                request.Path.StartsWithSegments("/api/catalogs") || request.Path.StartsWithSegments("/api/presets") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";
             using var response = await clients.CreateClient(clientName).SendAsync(
                 target, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
             context.Response.StatusCode = (int)response.StatusCode;

@@ -44,5 +44,6 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:70aed2775011f119f2f2cca25a498b2
 WORKDIR /app
 COPY --from=build /studio/ .
 ENV ASPNETCORE_HTTP_PORTS=8080
+RUN mkdir /catalog-data /local-catalogs /catalog-reader && chown "$APP_UID" /catalog-data /local-catalogs /catalog-reader
 USER $APP_UID
 ENTRYPOINT ["dotnet", "ValenceWorks.Rivetline.Studio.dll"]
