@@ -40,6 +40,10 @@ try
 
     await CheckApplicationBundlesAsync();
     Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
+
+    await BatchLauncherCheck.RunAsync();
+    Console.WriteLine("Passed Azure Batch host task and job cleanup checks.");
+
     await CheckTemplatesAsync();
     Console.WriteLine("Passed recipe template defaults, policy, persistence, backup and stale edits.");
 

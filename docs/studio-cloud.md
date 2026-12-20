@@ -24,7 +24,7 @@ Studio checks ownership while holding the account lock and checks build capacity
 
 The public app runs in Azure Container Apps. PostgreSQL stores accounts, workspace memberships, invitations, and durable build records. The app uses the OIDC issuer and subject to identify a person, so accounts with the same email address remain separate. Azure Blob Storage stores the workspace catalog and build artifacts. Key Vault stores private feed credentials and protects the web session key ring.
 
-The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The VM has Docker and the Rivetline SDK, and runs without the Studio app’s identity. The build downloads become available after the worker produces and verifies the distribution receipt.
+The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The Ubuntu HPC VM runs a host task that loads the private worker archive into Docker and starts the bundled Rivetline SDK without the Studio app’s identity. Leave Batch container mode off for this pool. Enabling it requires a container image in the task definition and prevents the host launcher from running. The build downloads become available after the worker produces and verifies the distribution receipt.
 
 ## Deploy
 
