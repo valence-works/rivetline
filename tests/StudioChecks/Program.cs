@@ -38,6 +38,9 @@ try
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
 
+    CheckApplicationTargets();
+    Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
+
     await CheckApplicationBundlesAsync();
     Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
 
@@ -202,6 +205,29 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     config["Cloud:BatchEndpoint"] = "https://batch.example.test";
     config["Cloud:BatchVmSize"] = "test";
     return builder;
+}
+
+void CheckApplicationTargets()
+{
+    var dir = root.CreateSubdirectory("targets").FullName;
+    var file = Path.Combine(dir, "application.json");
+    var profile = new ApplicationProfile("sample", "Sample", "Sample app", "api",
+        new() { ["api"] = "Backend", ["portal"] = "Portal" }, "core", "extra", "Extra", "Extra", "",
+        new(), "module.json", "app.api", "assets", "local", null);
+    ApplicationProfile Load(Dictionary<string, AdditionalTarget>? targets)
+    {
+        File.WriteAllText(file, JsonSerializer.Serialize(profile with { AdditionalTargets = targets }, JsonSerializerOptions.Web));
+        return ApplicationProfile.Load(dir)!;
+    }
+    Check(Load(null).AdditionalTargets is null && !File.ReadAllText(file).Contains("additionalTargets"),
+        "Legacy profiles must retain their serialized shape");
+    var options = new AdditionalTarget("app.ui", "Default", "portal-packages", "desired.json");
+    Check(Load(new() { ["portal"] = options }).AdditionalTargets!["portal"] == options, "Portal conventions");
+    Reject<InvalidDataException>(() => Load(new() { ["api"] = options }));
+    Reject<InvalidDataException>(() => Load(new() { ["other"] = options }));
+    Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { DesiredFile = "../desired.json" } }));
+    Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { Shell = "" } }));
+    Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { RuntimeKind = "" } }));
 }
 
 async Task CheckApplicationBundlesAsync()

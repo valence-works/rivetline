@@ -21,7 +21,7 @@ The backup adds nine mapped contributions, nine capabilities and three presets a
 | Workflow authoring tools | Template storage and standalone event trigger authoring | Event sources and workflow definitions |
 | Scheduled approvals | User task services and the built-in Scheduling capability | Your schedule and approval workflow |
 
-Other capabilities cover activation channels, result member bindings, executable caching, identity provider settings storage and the individual scheduling choices. Review prerequisites for your deployment before enabling them. Each preset produces the Server and Elsa Studio targets. The Studio feature selection stays at baseline. The server API alone does not install a Studio inbox.
+Other capabilities cover activation channels, result member bindings, executable caching, identity provider settings storage and the individual scheduling choices. Review prerequisites for your deployment before enabling them. Each preset produces the Server and Elsa Studio targets. The Studio feature selection stays at baseline. The server API alone does not install a Studio inbox. For a profile that includes both hosts in the same capability, follow [Create a capability for two hosts](../../docs/studio-discovery.md#create-a-capability-for-two-hosts).
 
 ## Trace a choice
 
@@ -42,3 +42,14 @@ To test the checked-in ZIP in a separate empty Studio with the profile mounted, 
 ```sh
 node tests/test_studio_authoring.cjs http://127.0.0.1:5187
 ```
+
+## Verify a paired User Tasks application
+
+The following opt-in checks use a separate **Elsa Core + User Tasks** application with the version 1.0.0 preset `elsa-core-user-tasks` and capability `user-tasks`. The two-host fixture starts with 157 Backend packages and two Studio packages. The [mapping walkthrough](../../docs/studio-discovery.md#create-a-capability-for-two-hosts) describes how to author it. Install the application bundle on a local worker with the matching planner or mount those inputs before running the checks. The starter backup above only covers the original server mappings.
+
+```sh
+python3 tests/test_studio_multi_host.py http://127.0.0.1:5187
+node tests/test_studio_multi_host.cjs http://127.0.0.1:5187
+```
+
+The API check compares the combined plan with isolated host selections and rejects invalid mappings and stale approval. The browser check selects features across hosts, reuses all three contributions and toggles the capability in a preset preview.

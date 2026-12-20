@@ -182,22 +182,24 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
 
   function installation(data) {
     const target = primary(data.plan);
-    const contributed = new Set(data.plan.reasons
-      .filter(r => r.kind === 'package' && r.sourceKind === 'contribution').map(r => r.id));
-    const packages = target.packages.filter(pkg => contributed.has(pkg.id) || pkg.id === data.addOn?.id)
-      .map(pkg => pkg.id + ' ' + pkg.version);
+    const settings = data.plan.targets.flatMap(t => t.settings.map(s =>
+      targetName(t.id) + ' · ' + s.name + ' = ' + s.value));
+    const packages = data.plan.targets.flatMap(t => t.packages
+      .filter(pkg => data.changes[t.id].addedPackages.includes(pkg.id))
+      .map(pkg => targetName(t.id) + ' · ' + pkg.id + ' ' + pkg.version));
     const selections = [draft.includeReference ? app.title : null, ...(draft.capabilities ?? []).map(c => c.title)].filter(Boolean);
     return definitions([
       ...(presetAction ? [['Selected capabilities', selections.join(' · ') || 'Base only']] : []),
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
       ...data.plan.targets.map(t => [targetName(t.id), count(t.packages.length, 'package') + ' · ' +
-        count(t.closure.length, 'feature') + (t.id === app.primary ? ' including dependencies' : ' · Unchanged')]),
+        count(t.closure.length, 'feature') + (Object.values(data.changes[t.id]).some(list => list.length) ||
+          t.settings.length || t.assets.length ? ' including dependencies' : ' · Unchanged')]),
       ['Platform', target.platform],
       [`Added to ${app.name}`, packages.length > 1 ? node('details', {},
         node('summary', {}, packages.length + ' packages'),
         node('div', { class: 'pilot-list' }, packages.map(item => p(item)))) : packages[0] ?? 'No additional packages'],
-      ['Configuration', target.settings.length
-        ? target.settings.map(s => s.name + ' = ' + s.value).join(' · ')
+      ['Configuration', settings.length
+        ? settings.join(' · ')
         : draft.includeReference ? app.configuration : 'No additional configuration declared.']
     ]);
   }
@@ -245,17 +247,18 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
 
   function details(data) {
     const { plan } = data;
-    const target = primary(plan);
     const names = items => items.length ? items.join(', ') : 'None';
     const technical = node('details', { class: 'panel pilot-advanced' }, node('summary', {}, 'Technical details'),
-      definitions([[`Enabled on ${targetName(app.primary)}`, names(data.addedFeatures)], ['Required by dependencies', names(data.addedDependencies)],
-        [`Removed from ${targetName(app.primary)}`, names(data.removedFeatures)],
-        ['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
-        ['Package files', names(target.assets.map(a => a.destination))], ['Review digest', node('code', {}, data.digest)]]));
+      definitions([['Review digest', node('code', {}, data.digest)]]));
     for (const target of plan.targets) {
+      const changes = data.changes[target.id];
       technical.append(node('details', { class: 'action-foot' },
         node('summary', {}, targetName(target.id) + ' inventory and features'),
-        definitions([['Base', target.baseImage], ['Package source', target.packageSource], ['Context', data.contexts[target.id]]]),
+        definitions([['Enabled directly', names(changes.addedFeatures)], ['Required by dependencies', names(changes.addedDependencies)],
+          ['Removed', names(changes.removedFeatures)],
+          ['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
+          ['Package files', names(target.assets.map(a => a.destination))],
+          ['Base', target.baseImage], ['Package source', target.packageSource], ['Context', data.contexts[target.id]]]),
         node('div', { class: 'pilot-list' }, target.packages.map(a => node('details', {},
           node('summary', {}, a.id + ' ' + a.version), node('code', {}, 'SHA-512 ' + a.sha512))),
         target.closure.map(f => node('div', {}, node('code', {}, f.id), p(f.requires.length
@@ -278,18 +281,20 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     const hosts = node('section', { class: 'host-list', 'aria-label': 'Output images' }, targets.map(t =>
       node('div', { class: 'host-row' }, node('span', { class: 'nav-icon base-icon', 'aria-hidden': 'true' }),
         node('div', {}, node('strong', {}, targetName(t.id)),
-          p(count(t.closure.length, 'feature') + ' · ' + t.platform, 'hint')),
+          p(count(t.closure.length, 'feature') + ' · ' + t.platform, 'hint'),
+          review.changes[t.id].addedPackages.length ? p('Adds ' + review.changes[t.id].addedPackages.join(', '), 'hint') : null),
         node('span', {}, count(t.packages.length, 'package')))));
     const technical = details(review);
     technical.querySelector('summary').after(preset, installation(review));
+    const total = field => Object.values(review.changes).reduce((sum, item) => sum + item[field].length, 0);
     const changes = panel('Capabilities', node('div', { class: 'stack' },
       draft.includeReference ? [node('div', { class: 'actions' }, node('strong', {}, app.title), inspect(app.reference)),
         p(app.descriptionOfCapability), p(app.configuration, 'hint')]
         : draft.capabilities?.length ? null : p(app.title + ' is off.'),
       ...(draft.capabilities ?? []).map(item => node('div', {}, node('div', { class: 'actions' },
         node('strong', {}, item.title + ' · ' + item.version), inspect('authored', item)), p(provides(item), 'hint'))),
-      p(count(review.addedFeatures.length, 'feature') + ' enabled directly · ' + review.addedDependencies.length +
-        ' required by dependencies · ' + review.removedFeatures.length + ' removed', 'hint'),
+      p(count(total('addedFeatures'), 'feature') + ' enabled directly · ' + total('addedDependencies') +
+        ' required by dependencies · ' + total('removedFeatures') + ' removed', 'hint'),
       customized ? p('Check your overrides in Technical details before approving.', 'hint') : null));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
       editing ? 'One build will produce ' + count(targets.length, 'image') + ' with a single lock and receipt.' : name.value,

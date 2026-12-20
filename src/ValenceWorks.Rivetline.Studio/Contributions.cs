@@ -129,16 +129,29 @@ internal sealed partial class Workspace
     private static IEnumerable<LocalContribution> Entries(Composition intent) =>
         (intent.Capabilities ?? []).SelectMany(c => c.Definitions ?? []);
 
-    private void AddContributions(Composition intent, JsonNode catalog, JsonNode mappings, JsonNode host)
+    private void AddContributions(Composition intent, JsonNode catalog, JsonNode mappings, JsonNode inventory, JsonNode baseline)
     {
+        var checkedTargets = new HashSet<string>();
         foreach (var group in Entries(intent).GroupBy(c => c.Key).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var item = group.First();
             CheckContribution(item);
             if (group.Any(c => !SameBackupRecord(c, item))) throw new ArgumentException($"Conflicting definitions for {item.Key}.");
             var m = item.Mapping;
-            if (m is null || m.Host != (string?)host["id"] || m.PilotSha256 != PilotPin())
+            if (m is null || m.PilotSha256 != PilotPin())
                 throw new ArgumentException($"No compatible mapping for {item.Key}.");
+            var matches = baseline["targets"]!.AsArray().Where(t => (string?)t!["host"] == m.Host).ToArray();
+            if (matches.Length != 1)
+                throw new ArgumentException($"Expected one application target for host {m.Host}.");
+            var target = (string)matches[0]!["id"]!;
+            var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == m.Host)!;
+            if (TargetOptions(target) is not null)
+            {
+                if (m.AssemblyPackages.Length > 0)
+                    throw new ArgumentException($"Separate assembly assets are unavailable for {target}.");
+                // Manually authored and imported mappings must meet the same manifest checks as Explore.
+                if (checkedTargets.Add(target)) Discovery(null, target);
+            }
             catalog["contributions"]!.AsArray().Add(JsonSerializer.SerializeToNode(new { id = item.Key, revision = item.Version, requires = item.Requires }));
             var packages = NativePackages(m, host);
             var assets = new JsonArray();
@@ -150,7 +163,7 @@ internal sealed partial class Workspace
             }
             mappings["rules"]!.AsArray().Add(new JsonObject
             {
-                ["contribution"] = item.Key, ["target"] = App.Primary, ["host"] = m.Host,
+                ["contribution"] = item.Key, ["target"] = target, ["host"] = m.Host,
                 ["packages"] = JsonSerializer.SerializeToNode(packages, Json),
                 ["features"] = JsonSerializer.SerializeToNode(m.Features),
                 ["settings"] = JsonSerializer.SerializeToNode(m.Settings, Json), ["assets"] = assets

@@ -1,4 +1,4 @@
-import { app, primary, targetName } from './application.js';
+import { app, featureKey, reviewHosts, targetName } from './application.js';
 
 const endpoint = '/capabilities/from-features';
 const slug = value => value.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
@@ -12,14 +12,14 @@ const names = values => values.join(', ') || 'None';
 export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
   back, identity, packageList }) {
   const { node, label, api, panel, p, definitions, button, link, primaryLink } = ui;
-  const baseline = primary(snapshot.baseline);
   const items = [...selected.values()];
   for (const item of items) {
     const { feature } = item;
     item.matches = mappings(feature);
     if (!item.edit) {
-      const match = item.matches.find(c => c.mapping.features.every(id => selected.has(id)));
-      item.edit = { reuse: match?.key ?? '', title: nameFor(feature), id: slug(feature.id),
+      const match = item.matches.find(c => c.mapping.features.every(id => selected.has(featureKey(feature.target, id))));
+      const sharedId = items.some(i => i !== item && i.feature.id === feature.id);
+      item.edit = { reuse: match?.key ?? '', title: nameFor(feature), id: slug(sharedId ? feature.target + '-' + feature.id : feature.id),
         description: (feature.description ?? '').slice(0, 500), settings: {}, includeAssembly: false };
     }
     if (!item.matches.some(c => c.key === item.edit.reuse)) item.edit.reuse = '';
@@ -47,7 +47,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       const selectedMatch = matches.find(c => c.key === edit.reuse);
       if (selectedMatch) {
         const { mapping, requires, key, description } = selectedMatch;
-        const extra = mapping.features.filter(featureId => !selected.has(featureId));
+        const extra = mapping.features.filter(featureId => !selected.has(featureKey(feature.target, featureId)));
         body.replaceChildren(p(description || key, 'hint'),
           ...(extra.length ? [p('Also enables ' + names(extra), 'hint')] : []),
           node('details', {}, node('summary', {}, 'View existing mapping'),
@@ -86,7 +86,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     return node('article', { class: 'feature-proposal' },
       node('h3', {}, feature.displayName || feature.id),
       p(feature.packageId + ' · ' + pkg.package.version, 'hint'),
-      node('div', { class: 'feature-route' }, targetName(app.primary), ' → ', node('code', {}, feature.id)),
+      node('div', { class: 'feature-route' }, targetName(feature.target), ' → ', node('code', {}, feature.id)),
       choice, body);
   }
 
@@ -109,7 +109,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     const existing = new Set(), drafts = [];
     for (const { feature, edit } of items) {
       if (edit.reuse) existing.add(edit.reuse);
-      else drafts.push({ feature: feature.id, id: edit.id.trim(), title: edit.title.trim(),
+      else drafts.push({ target: feature.target, feature: feature.id, id: edit.id.trim(), title: edit.title.trim(),
         description: edit.description.trim(), includeAssembly: edit.includeAssembly, settings: { ...edit.settings } });
     }
     return { title: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
@@ -117,27 +117,16 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
   }
 
   function renderPlan(result, input) {
-    const target = primary(result.plan);
-    const added = target.packages.filter(pkg => !baseline.packages.some(p => p.id === pkg.id));
-    const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
-    const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
     const inherited = (result.definition.definitions ?? []).filter(c => !result.definition.contributions.includes(c.id + '@' + c.version));
     const graphUsed = reviewed && result.definition.definitions?.some(c => c.mapping.graphSha256 === inventory.graphSha256);
     plan.replaceChildren(p('Plan validated', 'notice'),
       definitions([['Contributions', input.drafts.length + ' new · ' + input.existing.length + ' reused'],
         ...(inherited.length ? [['Required contributions', names(inherited.map(c => c.title))]] : []),
-        ...result.plan.targets.map(t => [targetName(t.id), t.id === app.primary
-          ? direct.length + (direct.length === 1 ? ' new feature' : ' new features') + ' · ' +
-            required.length + (required.length === 1 ? ' new dependency' : ' new dependencies') : 'Unchanged']),
-        ['Added packages', added.length ? node('details', {}, node('summary', {}, added.length + ' added'),
-          added.map(pkg => p(pkg.id + ' ' + pkg.version, 'hint'))) : 'None'],
-        ['Settings', names(target.settings.map(s => s.name + ' = ' + s.value))],
-        ['Package files', names(target.assets.map(a => a.destination.split('/').pop()))]]),
+      ]),
+      ...reviewHosts(ui, result.plan, snapshot.baseline),
       node('details', {}, node('summary', {}, 'Feature details'),
-        definitions([['Direct additions', names(direct)], ['New dependencies', names(required.map(f => f.id))],
-          ['Already enabled', names(items.filter(i => baseline.closure.some(f => f.id === i.feature.id)).map(i => i.feature.id))],
-          ['Setting owners', names(target.settings.map(s => s.feature + '.' + s.name))],
-          ['Host', inventory.host], ['Platform', target.platform]])),
+        ...result.plan.targets.map(t => definitions([['Host', t.host], ['Platform', t.platform],
+          ['Selected', names(items.filter(i => i.feature.target === t.id).map(i => i.feature.id))]]))),
       ...(graphUsed ? [node('details', {}, node('summary', {}, 'Included package graph'), packageList(ui, reviewed))] : []),
       p('Saving adds these definitions to your library. Recipes stay unchanged.', 'hint'));
   }

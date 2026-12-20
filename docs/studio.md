@@ -205,13 +205,39 @@ node tests/test_studio_application_bundle.cjs http://127.0.0.1:5187 .artifacts/s
 
 Studio loads one optional `application.json` from an [installed bundle](#application-bundles) or from the operator’s mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
 
-The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the editable target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Additional targets are matched by ID and must remain unchanged. This first adapter supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
+The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the primary target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Targets other than the primary stay fixed unless the profile explicitly allows [multi-host capabilities](#multi-host-capabilities). Studio supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
 
-Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. Only presentation data and the readiness target are sent to the browser. Recreate the worker after changing the profile.
+Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. The browser receives target conventions and the readiness target. Probe environment values stay on the worker. Recreate the worker after changing the profile.
 
 The editor API uses `includeReference`, `settingOverride`, `includeSettings`, `includeAssets` and `assemblyPackages`. The v1 serializer preserves the original field names in saved files, backups and shared declarations so that existing approval hashes and catalog digests remain valid.
 
 For a separate review-only test, run `python3 tests/stage_sample_profile.py .artifacts/keelchart/cli .artifacts/reports`. Use the resulting directory as `RIVETLINE_KEELCHART` in a fresh workspace. This fixture uses one AMD64 target with a host-provided CSV feature and a placeholder base index. Run `node tests/test_studio_profiles.cjs <reports-studio-url> <unconfigured-studio-url>` with Playwright available.
+
+### Multi-host capabilities
+
+A capability can group contributions for different hosts. Each contribution maps to one host in the application preset. For example, a single **User Tasks** checkbox can add a workflow activity and an API to the Backend and an inbox to Studio. See [Create a capability for two hosts](studio-discovery.md#create-a-capability-for-two-hosts) for the authoring steps.
+
+Application publishers opt in by adding the following field to `application.json`. This example uses a target named `studio` in `targets`, the preset and the recipe. Use the exact shell name and Nuplane feed name from the target.
+
+```json
+{
+  "additionalTargets": {
+    "studio": {
+      "runtimeKind": "elsa.studio",
+      "shell": "Default",
+      "feedName": "studio-core-packages",
+      "desiredFile": "desired.json"
+    }
+  }
+}
+```
+
+- Give each mapped target a distinct host ID. Stage its baseline packages and approved optional archives under the target's recipe feed. Put optional pins in that host's `available` inventory and include their feature declarations. Keep optional features and packages out of the starting shell, desired list and lock.
+- Use the profile's manifest convention and the matching runtime kind. Verify the package dependency closure against the intended host. Additional targets accept staged archives only. Separate package reviews and assembly extraction are available on the primary target.
+- Keep the target's `shells.json` in its context. Studio writes the selected shell features, the Nuplane lock and either `desired.json` or `profile-desired.json` next to the target package directory. If an additional host has no changes, Studio retains its original context bytes.
+- Regenerate the planner input pins when updating the inventory. Changing the extra target conventions changes the application pin. Existing profiles that omit the field keep their previous pins. A separately registered host pair continues to use its own reviewed mappings.
+
+Each selection goes through one Keelchart plan and a single approval covering all contexts. The build returns one distribution lock and receipt with a separate OCI archive for every target. A readiness probe checks its configured target. Test cross-host behavior against both running images.
 
 ## Build the published Elsa Foundation hosts together
 

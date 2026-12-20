@@ -18,7 +18,7 @@ internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? R
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
-    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false)
+    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false, AdditionalTarget? options = null)
     {
         using var archive = ZipFile.OpenRead(path);
         JsonNode? Metadata(string name)
@@ -40,7 +40,7 @@ internal sealed partial class Workspace
                 if (item.Mapping is not null) throw new ArgumentException("Package declarations must omit host mappings.");
             }
             PackageMetadata Result(DiscoveredFeature[] features, string? diagnostic = null) =>
-                new(package, features, PilotReady && archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
+                new(package, features, options is null && PilotReady && archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
             if (!PilotReady) return Result([], "Mount an application profile to discover host features.");
             if (manifest is null) return Result([], "No host feature manifest.");
             if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported host manifest version.");
@@ -54,7 +54,7 @@ internal sealed partial class Workspace
                 var native = (string?)f?["id"];
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
                 var runtimes = f!["compatibility"]?["runtimeKinds"] is JsonArray kinds ? Names(kinds) : [];
-                if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(App.RuntimeKind)) continue;
+                if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(options?.RuntimeKind ?? App.RuntimeKind)) continue;
                 var categories = f["categories"] is JsonArray names ? Names(names)
                     : (string?)f["category"] is { } category ? [category] : Array.Empty<string>();
                 var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
@@ -95,16 +95,28 @@ internal sealed partial class Workspace
     private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
         .Single(t => (string?)t!["id"] == App.Primary)!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
 
-    internal FeatureInventory Discovery(Guid? reviewId)
+    internal FeatureInventory Discovery(Guid? reviewId, string? targetId = null)
     {
+        targetId ??= App.Primary;
+        var options = TargetOptions(targetId);
+        if (options is not null && reviewId.HasValue)
+            throw new ArgumentException("Additional hosts use only the packages pinned in the application.");
         var inventory = PilotDocument("inventory");
-        var target = Primary(PilotDocument("preset"));
+        var target = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == targetId)!;
         var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
         var packages = new List<PackageMetadata>();
-        var baseline = BaselinePackages();
+        var baseline = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        var feed = ApplicationProfile.Relative(TargetSpec(targetId).PackageFeed);
         var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
         foreach (var pkg in staged)
-            packages.Add(InspectArchive(pkg, Path.Combine(pilot, PrimaryFeed, new PackageSelection(pkg.Id, pkg.Version).FileName)));
+        {
+            var name = new PackageSelection(pkg.Id, pkg.Version).FileName;
+            if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
+            var path = Path.Combine(pilot, feed, name);
+            if (HashPackage(path) != "sha512:" + pkg.Sha512)
+                throw new ArgumentException($"Restore the pinned {pkg.Id} archive for {targetId}.");
+            packages.Add(InspectArchive(pkg, path, options: options));
+        }
         string? graphSha256 = null;
         if (reviewId is { } id)
         {
@@ -114,11 +126,22 @@ internal sealed partial class Workspace
         }
         var descriptions = packages.SelectMany(p => p.Features).ToDictionary(f => f.ManifestId);
         foreach (var f in host["features"]!.AsArray())
-            if (descriptions.TryGetValue((string)f!["manifestId"]!, out var metadata))
+        {
+            if ((string?)f!["manifestId"] is not { } manifest)
+            {
+                if (options is not null && f["packageId"] is not null)
+                    throw new ArgumentException($"Missing package feature manifest ID on {targetId}.");
+                continue;
+            }
+            if (descriptions.TryGetValue(manifest, out var metadata) && (string?)f["id"] == metadata.Id &&
+                (string?)f["packageId"] == metadata.PackageId)
             {
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
             }
+            else if (options is not null)
+                throw new ArgumentException($"Feature {manifest} does not match the pinned package and runtime for {targetId}.");
+        }
         return new((string)host["id"]!, host["features"]!.AsArray(), reviewId, graphSha256,
             packages.Select(p => new DiscoveredPackage(p.Package, p.HasAssembly, p.Diagnostic, p.Contributions,
                 baseline.Contains(p.Package), staged.Contains(p.Package))).ToArray());

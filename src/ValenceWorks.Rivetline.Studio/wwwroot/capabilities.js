@@ -1,4 +1,4 @@
-import { app, targetName, primary, matchesReference } from './application.js';
+import { app, reviewHosts, primary, matchesReference } from './application.js';
 import { inspectComposition } from './inspection.js';
 import { contributionName, contributionList } from './contributions.js';
 
@@ -6,7 +6,7 @@ export const capabilityKey = c => c.id + '@' + c.version;
 export const provides = c => c.contributions.map(id => c.definitions?.find(d => capabilityKey(d) === id)?.title ?? contributionName(id)).join(' · ');
 
 export async function capabilityEditor(ui, recreate, use) {
-  const { node, view, api, heading, panel, definitions, label, link, p, button, navigate } = ui;
+  const { node, view, api, heading, panel, label, link, p, button, navigate } = ui;
   const page = node('div', { class: 'detail-grid pilot capability-editor' }, p('Loading contributions…', 'hint'));
   view.replaceChildren(heading('Create capability', `Combine contributions and preview their implementation on ${app.name}.`), page);
   let snapshot;
@@ -61,18 +61,9 @@ export async function capabilityEditor(ui, recreate, use) {
       try {
         const result = await api('/capabilities/preview', draft);
         if (token !== turn || !page.isConnected) return;
-        const target = primary(result.plan), baseline = primary(snapshot.baseline);
-        const packages = target.packages.filter(pkg => !baseline.packages.some(p => p.id === pkg.id));
-        const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
-        const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
         summary.replaceChildren(p(result.matchesReference ? matchesReference()
-          : 'Keelchart validated the ' + targetName(app.primary) + ' plan.', 'notice'),
-          definitions([[`Added to ${targetName(app.primary)}`, packages.map(p => p.id + ' ' + p.version).join(', ') || 'No new packages'],
-            ['Features', direct.length + ' direct · ' + required.length + ' dependencies'],
-            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
-            ['Package files', target.assets.map(a => a.destination.split('/').pop()).join(', ') || 'None']]),
-          node('details', {}, node('summary', {}, 'Feature details'),
-            [...direct, ...required.map(f => f.id)].map(f => p(f, 'hint'))),
+          : 'Keelchart validated the host plan.', 'notice'),
+          ...reviewHosts(ui, result.plan, snapshot.baseline),
           node('details', {}, node('summary', {}, 'Capability declaration'),
             node('pre', {}, JSON.stringify(JSON.parse(result.catalog).capabilities.find(c => c.id === capabilityKey(result.definition)), null, 2))));
         reviewed = result.definition;
