@@ -3,7 +3,7 @@ import { pilotEntries } from './catalog.js';
 import { capabilityKey, provides } from './capabilities.js';
 import { contributionList } from './contributions.js';
 import { features } from './features.js';
-import { register } from './registries.js';
+import { providers, register } from './registries.js';
 
 const root = '#/explore/';
 const tabs = { images: 'Images', packages: 'Packages', features: 'Features', capabilities: 'Capabilities' };
@@ -50,7 +50,7 @@ async function images(ui, page, params) {
   choose.value = selected.id;
   choose.onchange = () => navigate(root + 'images?registry=' + choose.value);
   const connect = button('Connect registry', () => {
-    const provider = node('select', {}, ['Docker Hub', 'Azure Container Registry', 'Other OCI registry'].map(s => new Option(s, s)));
+    const provider = node('select', {}, providers(ui).map(s => new Option(s, s)));
     ui.task('Connect a registry', [ui.label('Provider', provider),
       p('Use read access to browse private images. Publishing requires write access.', 'hint')], 'Continue', () => {
       setTimeout(() => register(ui, null, r => navigate(root + 'images?registry=' + r.id), provider.value), 0);

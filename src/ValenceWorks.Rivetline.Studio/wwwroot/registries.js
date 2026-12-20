@@ -5,15 +5,20 @@ const path = entry => [entry.host, entry.namespace].filter(Boolean).join('/');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recipe';
 export const publishing = build => ['Waiting', 'Queued', 'Running'].includes(build.push?.status);
 
+export const providers = ui => ['Docker Hub', 'Azure Container Registry',
+  ...(ui.state.settings.cloudConnections ? [] : ['Other OCI registry'])];
+
 export function register(ui, existing, done, provider) {
+  const hosted = ui.state.settings.cloudConnections;
   const { task, node, label, p, api } = ui;
   const name = node('input', { required: true, maxlength: 60, placeholder: 'Team registry' });
   const host = node('input', { required: true, placeholder: 'docker.io', spellcheck: false, autocapitalize: 'none' });
   const namespace = node('input', { placeholder: 'myteam', spellcheck: false, autocapitalize: 'none' });
   const username = node('input', { autocomplete: 'off', required: !!existing, maxlength: 256 });
   const secret = node('input', { type: 'password', autocomplete: 'new-password', required: !!existing, maxlength: 16384 });
-  const kind = node('select', {}, ['Docker Hub', 'Azure Container Registry', 'Other OCI registry'].map(value => new Option(value, value)));
-  kind.value = provider ?? 'Other OCI registry';
+  const kind = node('select', {}, providers(ui).map(value => new Option(value, value)));
+  kind.value = provider ?? (hosted ? 'Docker Hub' : 'Other OCI registry');
+  if (hosted) username.required = secret.required = true;
   const address = node('div', { class: 'stack' });
   const access = p('', 'hint');
   function configure() {
@@ -27,10 +32,11 @@ export function register(ui, existing, done, provider) {
     namespace.required = docker;
     namespace.removeAttribute('pattern');
     if (docker) namespace.pattern = '[a-z0-9]+(?:[._\\-][a-z0-9]+)*';
-    address.replaceChildren(
-      label(azure ? 'Login server' : 'Registry host', host, azure ? 'Copy the login server from the registry overview in Azure.'
-        : docker ? null : 'Enter a host and optional port, without a scheme or path. The worker must trust its HTTPS certificate.'),
-      label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.'));
+    address.className = hosted && azure ? 'fields connection-fields' : 'stack';
+    const destination = label(azure ? 'Login server' : 'Registry host', host, azure ? 'Copy the login server from the registry overview in Azure.'
+        : docker ? null : 'Enter a host and optional port, without a scheme or path. The worker must trust its HTTPS certificate.');
+    const prefix = label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.');
+    address.replaceChildren(...(hosted && docker ? [prefix] : [destination, prefix]));
     access.textContent = docker ? 'Use your Docker ID and a personal access token. Browsing by namespace lists public repositories only.'
       : azure ? 'Use a service principal’s client ID and client secret. Grant access to the intended repositories.'
       : 'Use a registry account and its token or password.';
@@ -41,11 +47,14 @@ export function register(ui, existing, done, provider) {
     configure();
   };
   if (!existing) configure();
+  const identity = provider ? [label('Registry name', name)] : [label('Provider', kind), label('Registry name', name)];
   const fields = existing ? [p(path(existing))] : [
-    provider ? null : label('Provider', kind), label('Registry name', name), address, access];
+    ...(hosted && !provider ? [node('div', { class: 'fields connection-fields' }, identity)] : identity), address, access];
+  const credentialsFields = [label('Username or client ID', username), label('Access token or password', secret)];
   task(existing ? 'Update credentials' : provider ? 'Connect ' + provider : 'Add registry', [...fields,
-    label('Username or client ID', username), label('Access token or password', secret),
-    p('Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access. ') +
+    ...(hosted ? [node('div', { class: 'fields connection-fields' }, credentialsFields)] : credentialsFields),
+    p((hosted ? 'Azure Key Vault stores these credentials for workspace owners. ' :
+      'Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access. ')) +
       'Allow read access to verify digests and write access to publish.', 'hint')],
     existing ? 'Update credentials' : 'Add registry', async () => {
       if ((username.value || secret.value) && (!username.value.trim() || !secret.value.trim())) throw new Error('Provide both a username and an access token.');
@@ -61,22 +70,24 @@ export async function registryPage(ui) {
   const { api, button, heading, node, p, view, task, navigate } = ui;
   const body = node('div', { class: 'catalog' });
   const refresh = () => navigate(root);
-  view.replaceChildren(heading('Container registries', 'Choose where to push verified images when you build or from a completed build.',
+  const hosted = ui.state.settings.cloudConnections;
+  view.replaceChildren(heading('Container registries', hosted ? 'Connect a destination, then publish from a verified build.' :
+    'Choose where to push verified images when you build or from a completed build.',
     [button('Add registry', () => register(ui, null, refresh), 'primary')]), body);
   const items = await api('/registries');
-  if (!items.length) body.append(node('div', { class: 'empty' }, 'Connect Docker Hub, Azure Container Registry or another OCI registry.'));
+  if (!items.length) body.append(node('div', { class: 'empty' }, hosted ? 'Connect Docker Hub or Azure Container Registry.' : 'Connect Docker Hub, Azure Container Registry or another OCI registry.'));
   for (const entry of items) {
     body.append(node('article', { class: 'panel catalog-entry' },
       node('div', { class: 'catalog-identity' }, node('div', {}, node('h2', {}, entry.name), node('code', {}, path(entry))),
         node('span', { class: 'status' }, entry.authenticated ? 'Credentials saved' : 'Anonymous')),
       node('div', { class: 'actions' }, button('Browse images', () => navigate('#/explore/images?registry=' + entry.id)), button('Update credentials', () => register(ui, entry, refresh)),
-        button('Remove', () => task('Remove registry', [p('Remove ' + entry.name + ' and its saved credentials from this worker? Published images will stay in the registry.')],
+        button('Remove', () => task('Remove registry', [p('Remove ' + entry.name + ' and its saved credentials? Published images will stay in the registry.')],
           'Remove registry', async () => { await api('/registries/' + entry.id + '/remove', {}); await refresh(); })))));
   }
 }
 
 export function buildControl(ui, primary, open) {
-  if (!ui.state.settings.registryPublishing) return primary;
+  if (!ui.state.settings.registryPublishing || ui.state.settings.cloudConnections) return primary;
   const { button, node } = ui;
   const more = button('▾', () => toggle(action.hidden), 'primary build-toggle');
   more.setAttribute('aria-label', 'More build options');

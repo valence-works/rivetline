@@ -235,13 +235,16 @@ export async function repositoriesPage(ui, id, current, buildId) {
     const folder = node('input', { value: 'recipes', maxlength: 240 });
     const username = node('input', { autocomplete: 'off', maxlength: 200 });
     const token = node('input', { type: 'password', autocomplete: 'new-password', maxlength: 2048 });
-    task('Link recipe repository', [label('HTTPS clone URL', remote),
-      node('div', { class: 'fields' }, label('Branch', branch), label('Recipe folder', folder, 'Leave blank to search from the repository root.')),
+    task('Link recipe repository', [
+      state.settings.cloudConnections ? p('Use GitHub or Azure Repos. Only workspace owners can use this connection. Private access tokens are stored in Azure Key Vault for this workspace.', 'hint') : null,
+      label('HTTPS clone URL', remote, 'Keep usernames and tokens out of the URL.'),
+      node('div', { class: 'fields connection-fields' }, label('Branch', branch), label('Recipe folder', folder, 'Leave blank to search from the repository root.')),
       node('details', {}, node('summary', {}, 'Access token'),
         label('Git username', username), label('Access token', token, 'Use repository read access to browse and write access to commit.'))
     ], 'Link and browse', async () => {
       const linked = await api(endpoint, { remote: remote.value.trim(), branch: branch.value.trim(),
         folder: folder.value.trim(), username: username.value.trim(), token: token.value });
+      token.value = '';
       await navigate('#/repositories/' + linked.id + suffix);
     });
   }

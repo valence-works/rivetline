@@ -203,6 +203,7 @@ dd + dt { margin-top: .55rem; }
 .action-foot { margin-top: 1rem; }
 pre { margin: .7rem 0 0; overflow: auto; padding: .65rem; border-radius: 5px; background: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 dialog { width: min(34rem, calc(100% - 1.5rem)); max-height: 85dvh; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 1.35rem; box-shadow: 0 16px 40px #14242d2b; }
+dialog .connection-fields { align-items: start; margin-top: 0; }
 dialog::backdrop { background: #17293687; }
 .dialog-actions { justify-content: flex-end; margin-top: 1rem; }
 .rule-row { align-items: flex-end; }

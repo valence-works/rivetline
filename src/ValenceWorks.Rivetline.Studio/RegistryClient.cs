@@ -7,7 +7,11 @@ internal static class RegistryClient
 {
     internal static string Config(RegistryEntry registry, RegistrySecrets secrets)
     {
-        var credentials = secrets.Read(registry);
+        return Config(registry, secrets.Read(registry));
+    }
+
+    internal static string Config(RegistryEntry registry, FeedCredentials? credentials)
+    {
         return JsonSerializer.Serialize(new
         {
             incDockerCred = false, incDockerCert = false,
@@ -37,6 +41,8 @@ internal static class RegistryClient
         {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
+        foreach (var key in info.Environment.Keys.ToArray())
+            if (key is not ("PATH" or "SSL_CERT_FILE" or "SSL_CERT_DIR")) info.Environment.Remove(key);
         info.Environment["REGCTL_CONFIG"] = "/dev/stdin";
         foreach (var arg in args) info.ArgumentList.Add(arg);
         using var process = Process.Start(info) ?? throw new InvalidOperationException();

@@ -26,6 +26,6 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
             : new FeedSecrets(Path.Combine(scope, "credentials"),
                 protection.CreateProtector("Rivetline Studio Cloud workspace", workspaceId.ToString("N")));
         return new Workspace(workspaceSettings, credentials, remote,
-            recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner);
+            recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner, connectionOwner: owner && CloudConnections.Enabled(config, workspaceId));
     }
 }

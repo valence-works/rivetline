@@ -32,7 +32,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -1715,6 +1715,8 @@ async function route() {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
+    if (cloudWorkspace && ((section === 'repositories' && !settings.gitRecipes) ||
+        (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
     useApplication(settings.application);
     connection(true);
     if (section === 'applications') {

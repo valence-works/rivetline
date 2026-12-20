@@ -12,12 +12,17 @@ public sealed class RegistryPublishingFeature : IWorkerFeature
             WorkerFeature.SecretRoot(provider.GetRequiredService<IConfiguration>()),
             provider.GetRequiredService<IDataProtectionProvider>()));
         services.AddSingleton<ImagePublisher>();
+        AddDockerHub(services);
+        services.AddHostedService(provider => provider.GetRequiredService<ImagePublisher>());
+    }
+
+    internal static void AddDockerHub(IServiceCollection services)
+    {
         services.AddHttpClient("docker-hub", client =>
         {
             client.BaseAddress = new Uri("https://hub.docker.com/v2/namespaces/");
             client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        services.AddHostedService(provider => provider.GetRequiredService<ImagePublisher>());
     }
 
     public void MapEndpoints(RouteGroupBuilder api)
