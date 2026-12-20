@@ -17,6 +17,7 @@ on:
       - src/**
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
+      - tests/test_studio_*.cjs
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
@@ -41,6 +42,7 @@ on:
       - src/**
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
+      - tests/test_studio_*.cjs
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
@@ -54,6 +56,31 @@ permissions:
   contents: read
 
 jobs:
+  browser:
+    name: Studio self-service journeys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Check guided flows in Chrome with isolated API fixtures
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.61.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROME_PATH="$(command -v google-chrome)"
+          test -x "$CHROME_PATH"
+          origin=http://127.0.0.1:5187
+          python3 -m http.server 5187 --bind 127.0.0.1 --directory src/ValenceWorks.Rivetline.Studio/wwwroot > "$RUNNER_TEMP/assets.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --retry 5 --retry-connrefused --fail --silent --show-error "$origin/" > /dev/null
+          for suite in workspaces delivery dependencies git registry_guidance handoff worker_review output; do
+            node "tests/test_studio_$suite.cjs" "$origin"
+          done
+
   editions:
     name: Build Studio editions and replay the exported locks
     runs-on: ubuntu-24.04
