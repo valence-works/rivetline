@@ -14,18 +14,22 @@ async function verify(page, id, expected) {
   assert.equal(before.edition.composition.preset, 'elsa-core');
   if (expected === 'Passed') {
     await page.goto(origin + '/#/recipes/' + before.edition.id);
-    const summary = page.locator('aside details').filter({ hasText: /\d+ packages/ });
-    await summary.locator('summary').waitFor();
-    assert.equal(await summary.evaluate(el => el.open), false);
-    await summary.locator('summary').click();
-    const count = parseInt(await summary.locator('summary').innerText(), 10);
-    assert(count > 1);
-    assert.equal(await summary.locator('.pilot-list p').count(), count);
-    assert(!/object HTML/.test(await page.locator('#view').innerText()));
     await page.getByRole('button', { name: 'Review build' }).click();
-    await page.getByText(count + ' packages', { exact: true }).first().waitFor();
+    for (const target of before.receipt.targets)
+      await page.getByText(target.packages.length + ' packages', { exact: true }).first().waitFor();
+    assert(!/object HTML/.test(await page.locator('#view').innerText()));
     await page.getByRole('button', { name: 'Back' }).click();
-    await page.locator('aside a[href="#/builds/' + id + '"]').click();
+    await page.locator('#view a[href="#/builds/' + id + '"]').click();
+    for (const target of before.receipt.targets) {
+      const inventory = page.locator('.panel').filter({ hasText: target.imageManifestDigest }).locator('details');
+      const summary = inventory.locator('summary');
+      await summary.waitFor();
+      assert.equal(await inventory.evaluate(el => el.open), false);
+      assert.equal(await summary.innerText(), target.packages.length + ' packages');
+      await summary.click();
+      assert.deepEqual(await inventory.locator('.pilot-list p').allTextContents(),
+        target.packages.map(pkg => pkg.id + ' ' + pkg.version));
+    }
   } else {
     await page.goto(origin + '/#/builds/' + id);
   }
