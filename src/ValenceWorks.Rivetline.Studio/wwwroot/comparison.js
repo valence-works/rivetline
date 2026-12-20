@@ -82,7 +82,7 @@ export function changeList({ node, p }, changes, empty) {
   return node('div', {}, list, more);
 }
 
-export function compareBuilds(ui, build) {
+export function compareBuilds(ui, build, compareWith) {
   const { node, api, p, button } = ui;
   if (build.archived || build.status !== 'Verified' || !build.receipt) return null;
   const content = node('div', { class: 'stack', 'aria-live': 'polite' });
@@ -99,16 +99,22 @@ export function compareBuilds(ui, build) {
         content.replaceChildren(p('No earlier verified builds of this recipe are available.', 'hint'));
         return;
       }
-      showComparison(ui, build, previous, content);
+      if (compareWith && !previous.some(other => other.id === compareWith)) {
+        content.replaceChildren(p('The selected build is unavailable. It may have moved to Trash.', 'hint'),
+          ui.link('Choose another build', '#/builds'));
+        return;
+      }
+      showComparison(ui, build, previous, content, compareWith);
     } catch (error) {
       content.replaceChildren(p(error.message, 'form-error'), button('Retry comparison', load));
     }
   }
   details.ontoggle = () => { if (details.open && !content.childElementCount) load(); };
+  if (compareWith) details.open = true;
   return details;
 }
 
-function showComparison(ui, build, previous, content) {
+function showComparison(ui, build, previous, content, compareWith) {
   const { node, link, p, label, formatTime } = ui;
   const pick = node('select', {}, previous.map(b => new Option(formatTime(b.createdAt) + ' · ' + b.id.slice(0, 8), b.id)));
   const result = node('div', { class: 'comparison', 'aria-live': 'polite' });
@@ -132,6 +138,7 @@ function showComparison(ui, build, previous, content) {
       changeList(ui, changes, 'The compared receipt fields match.'),
       sameLock && !sameImages ? p('The same lock can produce different images. Promote a verified image by digest.', 'hint') : null].filter(Boolean));
   }
+  if (compareWith) pick.value = compareWith;
   pick.onchange = compare;
   compare();
   content.replaceChildren(label('Compare this build with', pick), result);

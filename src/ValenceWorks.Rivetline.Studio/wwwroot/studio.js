@@ -1,5 +1,5 @@
 import { compareBuilds } from './comparison.js';
-import { copyValue } from './copy-value.js';
+import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
 import { applicationBundles } from './application-bundles.js';
 import { buildOutput, buildPhase } from './build-output.js';
 import { templatesPage, previewTemplates } from './templates.js';
@@ -162,7 +162,8 @@ function table(headers, rows, searchLabel, section) {
   const purge = restoringTrash && state.settings.permanentTrash
     ? button('Delete permanently', event => showTrashDeletion(event.currentTarget, false, rows.filter(row => saved.selected.has(row.id))))
     : null;
-  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action, purge);
+  const compare = section === 'builds' ? link('Compare selected', '#/builds', 'button') : null;
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, compare, action, purge);
   const boxes = new Map();
   let visible = [];
   let restoring = false;
@@ -175,6 +176,17 @@ function table(headers, rows, searchLabel, section) {
     selectShown.checked = shown > 0 && shown === visible.length;
     selectShown.indeterminate = shown > 0 && shown < visible.length;
     count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
+    if (compare) {
+      compare.hidden = true;
+      if (saved.selected.size === 2) {
+        const [earlier, later] = rows.filter(row => saved.selected.has(row.id)).map(row => row.build)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        if (earlier.edition.id === later.edition.id && [earlier, later].every(b => b.status === 'Verified' && b.receipt)) {
+          compare.href = directions('builds', later.id) + '?compare=' + encodeURIComponent(earlier.id);
+          compare.hidden = false;
+        } else count.textContent += ' · Compare two verified builds of one recipe';
+      }
+    }
     clear.hidden = saved.selected.size === 0;
     action.disabled = clear.hidden || restoring;
     if (purge) purge.disabled = action.disabled;
@@ -1490,14 +1502,14 @@ function runtimePanel(build, token) {
     build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
 }
 
-function buildPage(id, token) {
+function buildPage(id, token, compareWith) {
   if (!id) {
-    view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
+    view.replaceChildren(heading('Builds', 'Track progress or select two verified builds of the same recipe to compare them.',
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
-      id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
-      columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
+      build, id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
+      search: [build.id, build.receipt?.lockSha256, build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
+      columns: [[link(build.edition.name, directions('builds', build.id)), node('small', {}, build.id.slice(0, 8))], formatTime(build.createdAt),
         build.edition.platform, [status(build.status), build.runtimeValidation
           ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
           build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
@@ -1530,12 +1542,13 @@ function buildPage(id, token) {
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
   view.replaceChildren(...[heading(build.edition.name + ' build',
     (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
-    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null,
+    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null, elapsed(build) ? p(elapsed(build), 'hint') : null,
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     output.details,
-    compareBuilds({ ...registryUi, formatTime, link }, build),
+    compareBuilds({ ...registryUi, formatTime, link }, build, compareWith),
+    image ? receiptDetails({ ...registryUi, definitions }, build.receipt) : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     build.push ? pushPanel(registryUi, build.push) : null,
@@ -1549,7 +1562,9 @@ function buildPage(id, token) {
           node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
     image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
         link('Download lock', apiRoot + '/builds/' + id + '/downloads/lock', 'button'),
-        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'))) : null,
+        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'),
+        state.settings.gitRecipes && build.status === 'Verified'
+          ? link('Save recipe to Git', '#/repositories?build=' + encodeURIComponent(id), 'button') : null)) : null,
     build.edition.startup ? panel('Startup packages',
       p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
       definitions(build.edition.startup.feeds.map(feed => {
@@ -1558,10 +1573,7 @@ function buildPage(id, token) {
         return [feed.name, [packages || 'Dependencies only',
           feed.credentialVariable ? node('code', {}, ' ' + feed.credentialVariable) : null]];
       }))) : null,
-    image && !build.archived ? panel('Replay in CI',
-      p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
-      build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
-      copyValue(registryUi, 'rivetline build --recipe recipe.json --lock distribution.lock.json --locked --output replay', 'Copy replay command')) : null
+    image && !build.archived && build.status === 'Verified' ? replayPanel({ ...registryUi, link }, build) : null
   ].filter(Boolean));
   output.restore();
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
@@ -1760,7 +1772,7 @@ async function route() {
         section, sections[section]);
     if (section === 'repositories') return await repositoriesPage(
       { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
-      id, () => pageChange === token);
+      id, () => pageChange === token, locationUrl.searchParams.get('build'));
     if (section === 'pairs') return await hostPairsPage(
       { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
@@ -1773,7 +1785,7 @@ async function route() {
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();
     else if (section === 'trash') trashPage();
-    else buildPage(id, token);
+    else buildPage(id, token, locationUrl.searchParams.get('compare'));
   } catch (error) {
     if (pageChange !== token) return;
     if (!state.settings) connection(false);
@@ -1832,10 +1844,16 @@ function showCloudSignIn() {
   const failed = new URLSearchParams(location.search).get('signin') === 'failed';
   view.replaceChildren(
     node('span', { class: 'status active' }, 'Preview'),
-    heading('Rivetline Studio Cloud', 'Compose a Nuplane and CShells application from packages and build a Docker image.'),
+    heading('Rivetline Studio Cloud', 'Turn NuGet packages into a Docker image for your Nuplane and CShells application.'),
     ...(failed ? [node('p', { class: 'form-error', role: 'alert' }, 'Sign-in did not complete. Please try again.')] : []),
     node('div', { class: 'actions' }, primaryLink('Create an account', '/cloud/login?signup=true'),
-      link('Sign in', '/cloud/login', 'button')));
+      link('Sign in', '/cloud/login', 'button')),
+    node('section', { class: 'panel quick-intro' }, node('h2', {}, 'Your first build'),
+      node('ol', {}, [
+        ['Choose a starting point', 'Try Hello with the bundled packages, or connect your own NuGet feed.'],
+        ['Review your recipe', 'Check the base image, packages and startup settings before you build.'],
+        ['Take the result with you', 'Download the verified image or repeat the build in your own pipeline.']
+      ].map(([title, explanation]) => node('li', {}, node('strong', {}, title), p(explanation, 'hint'))))));
 }
 
 async function cloudRequest(path, body) {

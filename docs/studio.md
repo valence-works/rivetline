@@ -569,6 +569,8 @@ Nuplane resolves the requested packages against the chosen feeds with the baked 
 
 ## Compare verified builds
 
+On **Builds**, select two verified builds of one recipe and choose **Compare selected**. The newer build opens with the selected baseline. You can bookmark that comparison or choose another baseline. Search by recipe, platform, status, build ID or lock hash. Each build's **Inputs and toolchain** shows the recorded source, builder versions, lock and target digests. The elapsed time includes the queue when the build has a recorded completion event.
+
 Open the newer build and expand **Compare builds**. Choose an earlier verified build of the same saved recipe by time and short ID. Studio reads the stored receipts. It ignores failed builds and items in Trash. Cloud history covers the most recent 100 active builds for the recipe.
 
 Check the lock hash, toolchain, source revision and each target’s base image and package versions. The comparison flags changed package bytes even when the version is the same. A matching image manifest can have different OCI archive checksums. Use the verified manifest digest when promoting an image.
@@ -586,6 +588,16 @@ Registry connections are local to the Studio instance. The worker encrypts crede
 After a push, **Copy pinned reference** gives you the verified repository and digest for each confirmed image, for example `registry.example.org/team/backend@sha256:…`. A target without a confirmed digest has no copy action.
 
 ## Replay a Studio build in CI
+
+For a single-platform build, open **Replay in CI → Set up a build pipeline** on the verified build. Choose GitHub Actions or Azure DevOps and download the YAML.
+
+1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. A recipe saved from Studio's Git editor still needs the other files from the bundle.
+2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
+3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.0.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
+
+Build-only pipelines do not publish. To promote the original Studio build, download its archives, receipt and lock into one directory and use [the publishing script](../examples/RecipePipeline/ci/publish.sh) with a signed-in Docker client on your own runner. A replay may have a different manifest digest.
+
+### Run the CLI yourself
 
 Use **Download CI bundle** on a verified build. **Copy replay command** copies the locked build command for runners that have `rivetline` on their path.
 
