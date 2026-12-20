@@ -125,12 +125,18 @@ async function images(ui, page, params) {
   }
 }
 
-function packages(ui, page, params) {
+function packages(ui, page, params, drafts = new Map()) {
   const { node, p, state, link, button, navigate, connectFeed, browsePackages, sourceType } = ui;
   const sources = state.sources.filter(s => !s.archived && !s.builtIn);
   const source = sources.find(s => s.id === params.get('source')) ?? sources[0];
   const choose = node('select', { 'aria-label': 'Package source' }, sources.map(s => new Option(s.name, s.id)));
-  choose.onchange = () => navigate(root + 'packages?source=' + choose.value);
+  choose.onchange = () => {
+    generation++;
+    const next = new URLSearchParams({ source: choose.value });
+    history.replaceState(history.state, '', root + 'packages?' + next);
+    packages(ui, page, next, drafts);
+    page.querySelector('select')?.focus({ preventScroll: true });
+  };
   const details = node('div', { class: 'explore-surface stack', hidden: true, 'aria-live': 'polite' });
   const actions = node('div', { class: 'actions' }, button('Connect feed', connectFeed),
     ui.cloud ? null : button('Connect folder', ui.connectFolder), link('Manage sources', '#/sources'));
@@ -139,7 +145,8 @@ function packages(ui, page, params) {
       : 'Search a NuGet feed, browse a mounted folder or upload package archives.', 'hint'), actions));
   choose.value = source.id;
   let generation = 0;
-  const selection = state.settings.templates.manual ? new Map() : null;
+  const selection = state.settings.templates.manual ? drafts.get(source.id) ?? new Map() : null;
+  if (selection) drafts.set(source.id, selection);
   const create = selection && button('Create recipe from selection', () => {
     const query = new URLSearchParams({ source: source.id });
     for (const { id, version } of selection.values()) {
@@ -148,8 +155,10 @@ function packages(ui, page, params) {
     }
     navigate('#/recipes/new?' + query);
   }, 'primary');
-  if (create) create.hidden = true;
+  if (create) create.hidden = !selection.size;
   const catalog = browsePackages(source, selection, () => {
+    generation++;
+    details.hidden = true;
     create.hidden = !selection.size;
   }, async item => {
     const turn = ++generation;
@@ -211,7 +220,9 @@ function packages(ui, page, params) {
     }
   }, create);
   page.replaceChildren(node('div', { class: 'explore-bar' }, choose, p(sourceType(source), 'hint'), actions), details,
-    node('div', { class: 'explore-surface' }, catalog));
+    node('div', { class: 'explore-surface' },
+      selection ? p('Choose packages from one source. Switch back to see your selections. Dependencies can come from other trusted sources.', 'hint') : null,
+      catalog));
 }
 
 async function profilesFor({ api }) {
