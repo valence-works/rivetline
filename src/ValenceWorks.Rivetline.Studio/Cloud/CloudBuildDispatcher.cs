@@ -81,13 +81,15 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
             if (!(await output.ExistsAsync(token)).Value)
             {
                 var locations = await jobs.TaskLocationsAsync(job, token);
+                var reservation = await jobs.ReservationAsync(job, token);
+                if (reservation is null) await jobs.RetireIdleReviewAsync(runner, token);
                 await runner.ExecuteAsync(job.Build, locations.Image, locations.Input, locations.Output, token, async line =>
                 {
                     var updated = running.Append(line);
                     if (updated == running) return;
                     running = updated;
                     await jobs.SaveAsync(job, running, token);
-                });
+                }, reservation);
             }
             running = running.Record(BuildStep.Collecting);
             await jobs.SaveAsync(job, running, token);

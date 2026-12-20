@@ -11,7 +11,7 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 internal sealed record CloudBuildMessage(Guid Workspace, Guid Build);
 
-internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements)
+internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -42,6 +42,7 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
             command.Parameters.AddWithValue(build.Id);
             command.Parameters.AddWithValue(JsonSerializer.Serialize(build, Json));
             await command.ExecuteNonQueryAsync(token);
+            await ClaimReviewAsync(transaction, workspaceId, editionId, build.Id, token);
             await transaction.CommitAsync(token);
             return build;
         }

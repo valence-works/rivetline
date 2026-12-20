@@ -129,6 +129,14 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         }
 
         var builds = api.MapGroup("");
+        if (app.Configuration.GetValue<bool>("Cloud:PredictiveWorkers"))
+        {
+            builds.MapPost("/editions/{id:guid}/worker", (Guid workspaceId, Guid id, Workspace workspace,
+                CloudBuildJobs jobs, AzureBatchBuildRunner runner, CancellationToken token) =>
+                jobs.PrepareWorkerAsync(workspaceId, workspace, id, runner, token));
+            builds.MapGet("/editions/{id:guid}/worker", (Guid workspaceId, Guid id, CloudBuildJobs jobs,
+                AzureBatchBuildRunner runner, CancellationToken token) => jobs.ReviewStatusAsync(workspaceId, id, runner, token));
+        }
         builds.MapGet("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
             Results.Ok(await jobs.ListAsync(workspaceId, id, token)));
         builds.MapGet("/builds", async (Guid workspaceId, CloudBuildJobs jobs, CancellationToken token) =>

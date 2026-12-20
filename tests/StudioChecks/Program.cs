@@ -496,10 +496,29 @@ static async Task CheckCapacityAsync(IServiceProvider services, IStudioEntitleme
         await command.ExecuteNonQueryAsync();
     }
 
+    configuration["Cloud:PredictiveWorkers"] = "true";
+    configuration["Cloud:WorkerGalleryImage"] = BatchLauncherCheck.Gallery;
+    using var handler = new BatchLauncherCheck();
+    var runner = handler.Runner(configuration);
+    Task<WorkerReview> Prepare(Guid workspace) => jobs.PrepareWorkerAsync(workspace, catalogs[workspace],
+        editions[workspace].Id, runner, default);
+    var reviews = await Task.WhenAll(Prepare(id), Prepare(id));
+    Check(reviews.Any(x => x.State == "Preparing") && handler.Prepared.HasValue, "Prepare exactly one worker");
+    Check((await Prepare(id)).State == "Preparing" && (await Prepare(workspaces[1].Id)).State == "OnDemand",
+        "Reopening review reuses the reservation without borrowing from another workspace");
+    Check((await jobs.ReviewStatusAsync(id, editions[id].Id, runner, default)).State == "Ready"
+        && (await jobs.ReviewStatusAsync(workspaces[1].Id, editions[id].Id, runner, default)).State == "OnDemand"
+        && (await jobs.ReviewStatusAsync(id, Guid.NewGuid(), runner, default)).State == "OnDemand"
+        && uploads.Count == 0, "Review must not stage inputs or expose another recipe's worker");
+
     var queued = await Task.WhenAll(TryAsync(() => Queue(id)), TryAsync(() => Queue(id)));
     Check(queued.Count(x => x) == 1, "Only one queued build per workspace");
     var active = (await jobs.ListAsync(id, null, default)).Single();
     var message = new CloudBuildMessage(id, active.Id);
+    Check(await jobs.ReservationAsync(message, default) == handler.Prepared &&
+        await jobs.ReservationAsync(new(workspaces[1].Id, active.Id), default) is null,
+        "Bind the job only to the matching build");
+    Check(!await TryAsync(() => Prepare(id)), "Review checks capacity like an actual build");
     await jobs.SaveAsync(message, active.Record(BuildStep.WaitingForWorker) with { Status = BuildStatus.Running }, default);
     Check((await jobs.GetAsync(message, default))?.Output?.Last().Step == BuildStep.WaitingForWorker,
         "Persist output in the hosted build detail");

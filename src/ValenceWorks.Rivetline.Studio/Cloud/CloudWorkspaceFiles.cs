@@ -22,7 +22,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
             var token = context.RequestAborted;
             var expected = await RestoreAsync(blob, snapshot, catalog, token);
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
-            if (HttpMethods.IsPost(context.Request.Method))
+            if (HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.OnStarting(async () =>
                 {

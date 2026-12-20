@@ -53,6 +53,17 @@ internal sealed class CloudAccounts(NpgsqlDataSource data, IStudioEntitlements e
                 send_after timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (workspace_id, id)
             );
+            CREATE TABLE IF NOT EXISTS rivetline.worker_reviews (
+                id uuid PRIMARY KEY,
+                workspace_id uuid NOT NULL REFERENCES rivetline.workspaces(id),
+                edition_id uuid NOT NULL,
+                image text NOT NULL,
+                created_at timestamptz NOT NULL DEFAULT now(),
+                claimed_by uuid,
+                cancelled boolean NOT NULL DEFAULT false,
+                UNIQUE (workspace_id, claimed_by)
+            );
+            CREATE INDEX IF NOT EXISTS worker_reviews_created ON rivetline.worker_reviews (created_at);
             CREATE INDEX IF NOT EXISTS builds_pending ON rivetline.builds (send_after)
                 WHERE state IN ('Queued', 'Running');
             """;

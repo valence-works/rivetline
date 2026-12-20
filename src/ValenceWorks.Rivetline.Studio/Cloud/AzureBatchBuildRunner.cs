@@ -13,65 +13,141 @@ internal sealed class AzureBatchBuildRunner(HttpClient http, TokenCredential ide
     private readonly Uri endpoint = new(CloudAuthentication.Required(configuration, "Cloud:BatchEndpoint").TrimEnd('/') + "/");
     private readonly string vmSize = CloudAuthentication.Required(configuration, "Cloud:BatchVmSize");
 
-    internal async Task ExecuteAsync(Guid build, Uri image, Uri input, Uri output, CancellationToken token,
-        Func<BuildLine, Task>? report = null)
+    private readonly string? gallery = configuration["Cloud:WorkerGalleryImage"] is { Length: > 0 } id ? id : null;
+
+    internal Task ReleaseAsync(Guid id) => TerminateAsync($"rv-{id:N}");
+
+    internal async Task<bool> HasPoolAsync(CancellationToken token)
     {
-        var job = "rv-" + build.ToString("N");
-        try
+        using var response = await SendAsync(HttpMethod.Get, "pools", null, token);
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+        return body.RootElement.GetProperty("value").GetArrayLength() > 0;
+    }
+
+    internal Task PrepareAsync(Guid reservation, CancellationToken token) =>
+        CreateJobAsync($"rv-{reservation:N}", "PT5M", token);
+
+    private Task CreateJobAsync(string job, string lifetime, CancellationToken token) =>
+        SubmitAsync("jobs", new
         {
-            await SubmitAsync("jobs", new
+            id = job,
+            constraints = new { maxWallClockTime = lifetime },
+            poolInfo = new
             {
-                id = job,
-                constraints = new { maxWallClockTime = "PT30M" },
-                poolInfo = new
+                autoPoolSpecification = new
                 {
-                    autoPoolSpecification = new
+                    poolLifetimeOption = "job",
+                    keepAlive = false,
+                    pool = new
                     {
-                        poolLifetimeOption = "job",
-                        keepAlive = false,
-                        pool = new
+                        vmSize,
+                        targetDedicatedNodes = 1,
+                        taskSlotsPerNode = 1,
+                        resizeTimeout = "PT10M",
+                        // The host task uses the VM's Docker daemon.
+                        // Batch containerConfiguration would require containerSettings on every task.
+                        virtualMachineConfiguration = new
                         {
-                            vmSize,
-                            targetDedicatedNodes = 1,
-                            taskSlotsPerNode = 1,
-                            resizeTimeout = "PT10M",
-                            // The host task loads the private worker archive into the VM's Docker daemon.
-                            // Batch containerConfiguration would require containerSettings on every task.
-                            virtualMachineConfiguration = new
-                            {
-                                imageReference = new { publisher = "microsoft-dsvm", offer = "ubuntu-hpc", sku = "2204", version = "latest" },
-                                nodeAgentSKUId = "batch.node.ubuntu 22.04"
-                            }
+                            imageReference = gallery is not null
+                                ? (object)new { virtualMachineImageId = gallery }
+                                : new { publisher = "microsoft-dsvm", offer = "ubuntu-hpc", sku = "2204", version = "latest" },
+                            nodeAgentSKUId = "batch.node.ubuntu 22.04"
                         }
                     }
                 }
-            }, token);
+            }
+        }, token);
 
+    internal async Task<bool> IsReadyAsync(Guid reservation, CancellationToken token)
+    {
+        using var response = await SendAsync(HttpMethod.Get, $"jobs/rv-{reservation:N}", null, token);
+        response.EnsureSuccessStatusCode();
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+        if (!body.RootElement.TryGetProperty("executionInfo", out var info) ||
+            !info.TryGetProperty("poolId", out var pool)) return false;
+        using var nodes = await SendAsync(HttpMethod.Get, $"pools/{pool.GetString()}/nodes", null, token);
+        if (!nodes.IsSuccessStatusCode) return false;
+        using var list = JsonDocument.Parse(await nodes.Content.ReadAsStreamAsync(token));
+        return list.RootElement.GetProperty("value").EnumerateArray().Any(node => node.GetProperty("state").GetString() == "idle");
+    }
+
+    internal async Task ExecuteAsync(Guid build, Uri image, Uri input, Uri output, CancellationToken token,
+        Func<BuildLine, Task>? report = null, Guid? reservation = null)
+    {
+        var job = $"rv-{build:N}";
+        try
+        {
+            if (reservation is Guid prepared)
+            {
+                // Batch measures the deadline from job creation, including time spent reviewing.
+                using var extended = await SendAsync(HttpMethod.Patch, $"jobs/rv-{prepared:N}",
+                    new { constraints = new { maxWallClockTime = "PT35M" } }, token);
+                if (extended.IsSuccessStatusCode)
+                {
+                    job = $"rv-{prepared:N}";
+                    if (report is not null) await report(new(DateTimeOffset.UtcNow, BuildStep.WorkerReserved));
+                }
+                else if (extended.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.Conflict))
+                    extended.EnsureSuccessStatusCode();
+            }
+            if (job == $"rv-{build:N}")
+            {
+                if (configuration.GetValue<bool>("Cloud:PredictiveWorkers"))
+                {
+                    // Pool deletion can outlast the previous build by several minutes.
+                    // A redelivery can also be reconnecting to its own existing pool.
+                    using var existing = await SendAsync(HttpMethod.Get, $"jobs/{job}", null, token);
+                    if (existing.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        if (report is not null) await report(new(DateTimeOffset.UtcNow, BuildStep.WaitingForWorker));
+                        for (var attempt = 0; await HasPoolAsync(token); attempt++)
+                        {
+                            if (attempt >= 120) throw new IOException("Azure worker capacity unavailable.");
+                            await Task.Delay(TimeSpan.FromSeconds(5), token);
+                        }
+                    }
+                    else existing.EnsureSuccessStatusCode();
+                }
+                await CreateJobAsync(job, "PT30M", token);
+            }
+
+            var settings = new List<object>
+            {
+                new { name = "RIVETLINE_INPUT", value = input.AbsoluteUri },
+                new { name = "RIVETLINE_OUTPUT", value = output.AbsoluteUri }
+            };
+            string install;
+            if (gallery is null)
+            {
+                settings.Add(new { name = "RIVETLINE_IMAGE", value = image.AbsoluteUri });
+                install = """curl --silent --show-error --fail --retry 3 "$RIVETLINE_IMAGE" -o worker.tar; run_docker load -i worker.tar;""";
+            }
+            else
+            {
+                var revision = Path.GetFileNameWithoutExtension(CloudAuthentication.Required(configuration, "Cloud:WorkerImageBlob"));
+                settings.Add(new { name = "RIVETLINE_REVISION", value = revision });
+                install = """test "$(run_docker inspect -f "{{index .Config.Labels \"org.opencontainers.image.revision\"}}" rivetline-cloud-task:worker)" = "$RIVETLINE_REVISION";""";
+            }
             await SubmitAsync($"jobs/{job}/tasks", new
             {
                 id = "build",
-                commandLine = """
+                commandLine = $$"""
                     /bin/bash -c 'set -euo pipefail;
-                    curl --silent --show-error --fail --retry 3 "$RIVETLINE_IMAGE" -o worker.tar;
                     run_docker() { if [[ -w /var/run/docker.sock ]]; then docker "$@"; else sudo -n docker "$@"; fi; };
-                    run_docker load -i worker.tar;
+                    {{install}}
                     run_docker run --pull=never --rm -v /var/run/docker.sock:/var/run/docker.sock -e BUILDX_BUILDER=rivetline-job
                     rivetline-cloud-task:worker run-cloud-build "$RIVETLINE_INPUT" "$RIVETLINE_OUTPUT"'
                     """.ReplaceLineEndings(" "),
                 userIdentity = new { autoUser = new { scope = "task", elevationLevel = "admin" } },
-                environmentSettings = new[]
-                {
-                    new { name = "RIVETLINE_IMAGE", value = image.AbsoluteUri },
-                    new { name = "RIVETLINE_INPUT", value = input.AbsoluteUri },
-                    new { name = "RIVETLINE_OUTPUT", value = output.AbsoluteUri }
-                },
+                environmentSettings = settings,
                 constraints = new { maxWallClockTime = "PT20M", maxTaskRetryCount = 0 }
             }, token);
 
             if (report is not null) await report(new(DateTimeOffset.UtcNow, BuildStep.WaitingForWorker));
             var started = false;
             var reported = 0;
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(8));
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
             while (await timer.WaitForNextTickAsync(token))
             {
                 using var response = await SendAsync(HttpMethod.Get, $"jobs/{job}/tasks/build", null, token);

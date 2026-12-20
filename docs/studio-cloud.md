@@ -10,6 +10,12 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## Prepare a worker during review
+
+Open a saved recipe and select **Review build**. When predictive provisioning is enabled, Studio can reserve a new Azure VM while you check the recipe. **Build image** works immediately, even while the worker is starting. Review alone never submits a build task, uploads recipe inputs or consumes a build credit. Azure charges for the VM while it runs.
+
+An available worker shows its reservation deadline in local time. Reopening the same review preserves the original deadline. Studio checks capacity again when you start the build. If the reservation expired or preparation was unavailable, Studio requests capacity at build time. An accepted reservation adds **Using the worker requested during review** to the build output.
+
 ## Preview limits
 
 Hosted Studio loads the Entitlements feature at startup. If its policy is missing, the cloud host cannot start.
@@ -24,7 +30,7 @@ Studio checks ownership while holding the account lock and checks build capacity
 
 The public app runs in Azure Container Apps. PostgreSQL stores accounts, workspace memberships, invitations, and durable build records. The app uses the OIDC issuer and subject to identify a person, so accounts with the same email address remain separate. Azure Blob Storage stores the workspace catalog and build artifacts. Key Vault stores private feed credentials and protects the web session key ring.
 
-The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The Ubuntu HPC VM runs a host task that loads the private worker archive into Docker and starts the bundled Rivetline SDK without the Studio app’s identity. Leave Batch container mode off for this pool. Enabling it requires a container image in the task definition and prevents the host launcher from running. The build downloads become available after the worker produces and verifies the distribution receipt.
+The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The Ubuntu HPC VM runs a host task that uses the preinstalled worker or loads the private worker archive into Docker and starts the bundled Rivetline SDK without the Studio app’s identity. Leave Batch container mode off for this pool. Enabling it requires a container image in the task definition and prevents the host launcher from running. The build downloads become available after the worker produces and verifies the distribution receipt.
 
 ## Deploy
 
@@ -33,3 +39,15 @@ Use the [Azure templates](../deploy/azure). Use the same Azure environment origi
 Set the web application secret in Key Vault under `studio-oidc`. Publish the hosted container image to the instance’s private registry, pin its digest in the deployment, and provide the per-job Docker worker image archive in the private artifact container. The worker archive uses the local image name `rivetline-cloud-task:worker`.
 
 Deploy `storage.bicep` and `platform.bicep` in the dedicated resource group. If PostgreSQL has no local capacity, set `postgresLocation` to an available EU region. The template supplies private DNS and VNet peering. Pass `databasePassword` through a secure parameter. Copy the platform output values into the `app.bicep` deployment parameters. Provide the Auth0 issuer, client ID, exact web image digest, and the blob name of the matching worker image archive. The platform template stores the database connection in Key Vault and assigns permissions to the application managed identity.
+
+## Configure faster Azure builds
+
+These switches are independent and off by default. Local builds and the CLI are unchanged.
+
+1. Produce the Linux AMD64 worker archive tagged `rivetline-cloud-task:worker` with the full Git SHA in the OCI revision label. Store it privately as `workers/<sha>.tar`.
+2. Start a clean Gen2 Ubuntu HPC 22.04 VM with Docker and AzCopy. Give its temporary managed identity permission to read only that archive. Set `WORKER_REVISION` to the SHA, `WORKER_URL` to the unsigned HTTPS blob URL, and `BUILDKIT_IMAGE` to the digest-pinned image in [worker.sh](../src/ValenceWorks.Rivetline.Studio/worker.sh). Run [install-worker.sh](../deploy/azure/install-worker.sh) as root. Verify both image IDs and the Buildx version.
+3. Revoke the temporary access, remove provisioning artifacts, clean cloud-init state, deprovision the guest and capture a [generalized Azure Compute Gallery image](https://learn.microsoft.com/en-us/azure/batch/batch-sig-images) in the Batch region. Use a private, versioned replica. Give the Studio Batch caller access to that image. Delete the temporary VM and disks after capture.
+4. Set `workerGalleryImage` in the app template (environment variable `Cloud__WorkerGalleryImage`) to the full gallery version resource ID. The worker revision must match the configured archive name. Rebuild the gallery version when the worker or BuildKit pin changes. Clear this setting to return to the archive launcher.
+5. Set `predictiveWorkers` (`Cloud__PredictiveWorkers`) to true for a dedicated single-pool Batch account. A review reserves at most one empty job across the service. Each workspace can start one reservation per ten minutes. A review is claimable for four minutes. Batch enforces a five-minute deadline on abandoned jobs, followed by pool deletion. An actual build takes priority over an idle reservation and may wait for Azure to release the pool. Claimed workers are never reused for subsequent builds.
+
+Measure review-to-click time separately from click-to-receipt time. A faster click-to-receipt measurement can include work that moved earlier. Compare each with a similar build on the same VM size.
