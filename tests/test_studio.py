@@ -206,6 +206,11 @@ def verify(origin, cli, proof):
     assert api(origin, "/package-sources") == [], "The Hello package is private to the sample workflow."
     hello = api(origin, "/editions", {"name": "Hello", "platform": settings["defaultPlatform"], "helloEnabled": True})
     original = build(origin, hello)
+    assert not api(origin, "/builds")[0].get("output")
+    events = original["output"]
+    assert events[0]["step"] == "Queued"
+    assert [entry["step"] for entry in events[-3:]] == ["Assembly", "ArtifactVerification", "Verified"]
+    assert events[-2]["target"] == "hello" and sum(line["step"] == "Verified" for line in events) == 1
     sample_bundle = proof / "hello.zip"
     download(origin, original, "bundle", sample_bundle)
     with zipfile.ZipFile(sample_bundle) as archive:

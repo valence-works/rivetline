@@ -1,4 +1,5 @@
 import { applicationBundles } from './application-bundles.js';
+import { buildOutput, buildPhase } from './build-output.js';
 import { templatesPage, previewTemplates } from './templates.js';
 import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { chooseFolder } from './mounted-folders.js';
@@ -20,14 +21,6 @@ const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
 const sections = { applications: 'Application', templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
-const phases = {
-  Inputs: 'Preparing recipe inputs',
-  PackageResolution: 'Verifying baked packages',
-  BaseResolution: 'Checking the pinned base image',
-  Assembly: 'Assembling the image with Buildx',
-  ArtifactVerification: 'Verifying the OCI archive',
-  Completion: 'Receipt committed'
-};
 const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
 const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build) || publishing(build);
 const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] };
@@ -1470,7 +1463,8 @@ function buildPage(id, token) {
   const build = state.builds.find(item => item.id === id);
   if (!build) throw new Error('This build could not be found.');
   breadcrumbs('builds', build.edition.name);
-  const phase = phases[build.phase];
+  const phase = buildPhase(build);
+  const output = buildOutput({ node, button, view }, build);
   const targets = build.receipt?.targets ?? [];
   const image = targets[0];
   const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
@@ -1495,6 +1489,7 @@ function buildPage(id, token) {
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
+    output.details,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     build.push ? pushPanel(registryUi, build.push) : null,
@@ -1522,6 +1517,7 @@ function buildPage(id, token) {
       build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
       node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
   ].filter(Boolean));
+  output.restore();
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
 }
 
@@ -1532,8 +1528,11 @@ function scheduleBuildRefresh(token, id) {
       const current = id ? [await api('/builds/' + id)] : await api('/builds');
       if (pageChange !== token) return;
       const editingListSearch = !id && document.activeElement?.matches('input[type="search"]');
-      if (buildSignature(id, current) !== previous && !element('task-dialog').open && !editingListSearch) await route();
-      else scheduleBuildRefresh(token, id);
+      if (buildSignature(id, current) === previous || element('task-dialog').open || editingListSearch)
+        return scheduleBuildRefresh(token, id);
+      if (!id) return await route();
+      state.builds = current;
+      buildPage(id, token);
     } catch (error) {
       if (pageChange !== token) return;
       showError(error);
@@ -1544,7 +1543,7 @@ function scheduleBuildRefresh(token, id) {
 
 function buildSignature(id, builds) {
   return builds.filter(build => !id || build.id === id)
-    .map(build => [build.id, build.status, build.phase, build.target, build.archived, build.runtimeValidation?.status, build.push?.status, build.push?.images.filter(i => i.digest).length].join('/')).join('|');
+    .map(build => [build.id, build.status, build.phase, build.target, build.archived, id && build.output?.length, id && build.output?.at(-1)?.at, build.runtimeValidation?.status, build.push?.status, build.push?.images.filter(i => i.digest).length].join('/')).join('|');
 }
 
 function backupsPage() {
@@ -1627,10 +1626,9 @@ async function route() {
   const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
   try {
     const [settings, recipes, bases, sources, builds] = await Promise.all([
-      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'), api('/builds')
+      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'),
+      section === 'builds' && id ? api('/builds/' + id).then(build => [build]) : api('/builds')
     ]);
-    if (section === 'builds' && id && !builds.some(build => build.id === id))
-      builds.push(await api('/builds/' + id));
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     for (const [section, enabled] of [['applications', settings.applicationBundles], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {

@@ -446,6 +446,14 @@ To exercise the UI with trusted local builds, give the browser test a verified, 
 node tests/test_studio_runtime.cjs http://127.0.0.1:5187 READY_BUILD_ID [FAILING_BUILD_ID]
 ```
 
+## Follow a build
+
+Open **Builds**, select a build and expand **Build output** under **Build status**. Studio shows the latest 64 events in local time. Scroll up to read an earlier event or return to the bottom to follow new events. **Copy output** copies the displayed lines.
+
+Cloud builds show when Studio requests a worker, when the task starts and when Studio collects the image and receipt. SDK phases appear as the worker reports them. A zero worker exit code alone does not mean the downloads are ready. Wait for **Verified**. Older builds without recorded events show their saved status.
+
+Studio records known progress events, target names and exit codes. Raw tool output can contain private feed credentials or signed storage links, so Studio excludes it from this view.
+
 ## Start with the Hello sample
 
 1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
