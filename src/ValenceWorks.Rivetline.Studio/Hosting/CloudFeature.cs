@@ -131,6 +131,15 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
 
         var api = CoreFeature.MapWorkspaceApi(app, "/api/w/{workspaceId:guid}");
         CloudConnectionRoutes.Map(app, api);
+        if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 })
+        {
+            var profile = app.Services.GetRequiredService<CloudWorkspaceAccess>().Open(Guid.Empty, null);
+            profile.RequireHostedProfile();
+            api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
+                workspace.InspectCompositionAsync(null, token));
+            api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
+                workspace.ReviewCompositionAsync(intent, token));
+        }
         if (app.Environment.IsDevelopment())
         {
             CoreFeature.MapWorkspaceBuilds(api);
@@ -163,8 +172,8 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
             jobs.MoveToTrashAsync(workspaceId, input, token));
         api.MapPost("/trash/restore", (Guid workspaceId, RestoreTrashInput input, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
             workspace.RestoreTrashAsync(input, token, (ids, requestToken) => jobs.SetArchivedAsync(workspaceId, ids, false, requestToken)));
-        builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
-            Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token)));
+        builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, string? approval, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
+            Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token, approval)));
         builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
             jobs.DownloadAsync(new CloudBuildMessage(workspaceId, id), kind, token));
     }

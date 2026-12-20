@@ -41,6 +41,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     {
         predictiveWorkers = hostedWorkspace && config.GetValue<bool>("Cloud:PredictiveWorkers"),
         application = Presentation(),
+        approvedImages = hostedWorkspace ? approvedImages : null,
+        approvedFeeds = hostedWorkspace ? approvedFeedEndpoints : null,
         applicationBundles = features?.ApplicationBundles == true,
         templates = TemplateSettings(),
         cloudConnections = hostedWorkspace,
@@ -116,12 +118,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 throw new ArgumentException("This recipe does not use a composition review.");
             if (recipe.Composition is { } intent)
             {
-                if (approval is null || intent.Approval != approval)
-                    throw new ArgumentException("Review and approve this composition before building.");
-                var actual = await ReviewCompositionAsync(intent, token, Input(build.Id));
+                var actual = await StageApprovedCompositionAsync(build, approval, token);
                 targets = actual.Contexts.Keys;
-                if (actual.Digest != approval)
-                    throw new ArgumentException("The composition changed. Review it again before building.");
             }
             lock (edits)
             {
@@ -268,6 +266,17 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 build = build with { RuntimeValidation = await RuntimeValidator.InterruptAsync(check) };
             if (build != original) Save(build);
         }
+    }
+
+    private async Task<CompositionReview> StageApprovedCompositionAsync(StudioBuild build, string? approval, CancellationToken token)
+    {
+        var intent = build.Edition.Composition!;
+        if (approval is null || intent.Approval != approval)
+            throw new ArgumentException("Review and approve this composition before building.");
+        var actual = await ReviewCompositionAsync(intent, token, Input(build.Id));
+        if (actual.Digest != approval)
+            throw new ArgumentException("The composition changed. Review it again before building.");
+        return actual;
     }
 
     internal async Task<string> PrepareAsync(StudioBuild build, IProgress<DistributionBuildProgress> progress, CancellationToken token)

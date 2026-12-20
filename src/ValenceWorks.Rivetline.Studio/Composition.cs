@@ -39,6 +39,14 @@ internal sealed partial class Workspace
 
     private void ValidateComposition(Composition intent)
     {
+        if (hostedWorkspace)
+        {
+            if (!PilotReady || intent.HostPair is not null || intent.LocalPreset is not null ||
+                intent.HostMapping is not null || intent.Capabilities is not null || intent.Features is { Count: > 0 } ||
+                intent.Package is not null || intent.SettingOverride is not null)
+                throw new ArgumentException("Choose the hosted foundation and its available capabilities.");
+            CheckHostedProfile(FoundationRecipe);
+        }
         if (intent.HostPair is { } pair)
         {
             CheckPairId(pair);

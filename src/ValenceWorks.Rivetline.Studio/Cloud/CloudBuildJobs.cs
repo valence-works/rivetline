@@ -18,19 +18,18 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
         Converters = { new JsonStringEnumConverter() }
     };
 
-    internal async Task<StudioBuild> StageAsync(Guid workspaceId, Workspace workspace, Guid editionId, CancellationToken token)
+    internal async Task<StudioBuild> StageAsync(Guid workspaceId, Workspace workspace, Guid editionId, CancellationToken token, string? approval = null)
     {
         var edition = workspace.HostedBuildEdition(editionId);
         var build = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Queued);
         await using var connection = await data.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
         await RequireCapacityAsync(transaction, workspaceId, token);
-        var recipe = await workspace.PrepareAsync(build, new Progress<DistributionBuildProgress>(), token);
         var input = Blob(workspaceId, build.Id, "input.zip");
         var archive = Path.Combine(Path.GetTempPath(), $"rivetline-input-{build.Id:N}.zip");
         try
         {
-            ZipFile.CreateFromDirectory(Path.GetDirectoryName(recipe)!, archive, CompressionLevel.NoCompression, includeBaseDirectory: false);
+            build = build with { HostedInput = await workspace.StageHostedInputAsync(build, approval, archive, token) };
             await input.UploadAsync(archive, overwrite: false, token);
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
@@ -49,7 +48,6 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
         finally
         {
             DistributionFiles.TryCleanup(() => File.Delete(archive));
-            DistributionFiles.TryCleanup(() => Directory.Delete(Path.GetDirectoryName(recipe)!, recursive: true));
         }
     }
 
@@ -204,24 +202,17 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
     internal BlobClient Blob(Guid workspace, Guid build, string name) =>
         blobs.GetBlobContainerClient("artifacts").GetBlobClient($"builds/{workspace:N}/{build:N}/{name}");
 
-    internal async Task<DistributionBuildReceipt> PublishOutputAsync(CloudBuildMessage message, CancellationToken token)
+    internal async Task<DistributionBuildReceipt> PublishOutputAsync(CloudBuildMessage message, StudioBuild build, CancellationToken token)
     {
         var archive = Path.Combine(Path.GetTempPath(), $"rivetline-output-{message.Build:N}.zip");
         try
         {
             await Blob(message.Workspace, message.Build, "output.zip").DownloadToAsync(archive, token);
             using var zip = ZipFile.OpenRead(archive);
-            var receiptEntry = zip.GetEntry("build-receipt.json") ?? throw new InvalidDataException("A verified receipt is missing.");
-            await using var stream = receiptEntry.Open();
-            var receipt = await JsonSerializer.DeserializeAsync<DistributionBuildReceipt>(stream, Json, token)
-                ?? throw new InvalidDataException("The build receipt could not be read.");
-            var image = Path.GetFileName(receipt.Targets.Single().Archive);
-            foreach (var (source, destination) in new[]
+            var receipt = await HostedArtifacts.ValidateAsync(zip, build, token);
+            foreach (var (destination, source) in HostedArtifacts.Files(receipt))
             {
-                ("build-receipt.json", "receipt"), ("distribution.lock.json", "lock"), (image, "oci"), ("replay.zip", "bundle")
-            })
-            {
-                var file = zip.GetEntry(source) ?? throw new InvalidDataException("A build artifact is missing.");
+                var file = zip.GetEntry(source)!;
                 // Block blob uploads need a seekable input for retries of large archives.
                 var path = Path.Combine(Path.GetTempPath(), $"rivetline-artifact-{Guid.NewGuid():N}");
                 try
@@ -229,6 +220,11 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
                     using (var output = File.Create(path))
                     await using (var contents = file.Open())
                         await contents.CopyToAsync(output, token);
+                    if (destination == "bundle")
+                        await HostedArtifacts.VerifyReplayAsync(path, receipt, token);
+                    var target = receipt.Targets.FirstOrDefault(t => t.Archive == source);
+                    if (target is not null && await DistributionFiles.HashAsync(path, token) != target.ArchiveSha256)
+                        throw new InvalidDataException("A hosted image does not match the receipt.");
                     await Blob(message.Workspace, message.Build, destination).UploadAsync(path, overwrite: true, token);
                 }
                 finally
@@ -249,17 +245,15 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
         var build = await GetAsync(message, token);
         if (build is not { Status: BuildStatus.Verified, Receipt: not null, Archived: false })
             return Results.NotFound();
-        var file = kind switch
-        {
-            "receipt" => ("build-receipt.json", "application/json"),
-            "lock" => ("distribution.lock.json", "application/json"),
-            "oci" => (Path.GetFileName(build.Receipt.Targets.Single().Archive), "application/x-tar"),
-            "bundle" => ("replay.zip", "application/zip"),
-            _ => default
-        };
-        if (file.Item1 is null)
+        if (!HostedArtifacts.Files(build.Receipt).TryGetValue(kind, out var file))
             return Results.NotFound();
+        var contentType = kind switch
+        {
+            "receipt" or "lock" => "application/json",
+            "bundle" => "application/zip",
+            _ => "application/x-tar"
+        };
         BlobDownloadStreamingResult output = (await Blob(message.Workspace, message.Build, kind).DownloadStreamingAsync(cancellationToken: token)).Value;
-        return Results.File(output.Content, file.Item2, file.Item1);
+        return Results.File(output.Content, contentType, file);
     }
 }

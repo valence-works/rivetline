@@ -46,7 +46,7 @@ def context_hash(folder):
     return digest.hexdigest()
 
 
-def stage(pilot, example, output):
+def stage(pilot, example, output, hosted=False):
     if output.exists():
         raise SystemExit("Choose a new host pair directory.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -55,6 +55,24 @@ def stage(pilot, example, output):
         folder.mkdir()
         (folder / "name").write_text("Elsa Foundation · Backend and Studio\n")
         recipe = read(example / "distribution.recipe.json")
+        if hosted:
+            # Use only the published AMD64 targets, with the same contexts and pinned inventories.
+            recipe = read(example / "distribution.multi-platform.recipe.json")
+            recipe["targets"] = [t for t in recipe["targets"] if t["platform"] == "linux/amd64"]
+            contract = read(Path(__file__).parent / "host-contracts/foundation/contract.json")
+            if (recipe["source"] != contract["source"] or
+                    [t["context"] for t in recipe["targets"]] != ["backend", "studio"] or
+                    [t["baseImage"] for t in recipe["targets"]] != [h["image"] for h in contract["hosts"]]):
+                raise ValueError("Use the reviewed Foundation example matching the host contract.")
+            if (pilot / "revision").read_text().strip() != "4a983cc25de987364993d1dc23cd019b575ccc88":
+                raise ValueError("Stage the reviewed Keelchart revision first.")
+            shutil.copyfile(pilot / "revision", folder / "revision")
+            shutil.copytree(pilot / "cli", folder / "cli", ignore=shutil.ignore_patterns("*.pdb"))
+            app = read(Path(__file__).with_name("application.json"))
+            app.update(name="Elsa 4 Foundation", targets={"server": "Backend", "studio": "Studio"},
+                       description="Build Elsa Core with JavaScript, workflow design and management. Add Scheduling if needed.",
+                       readiness=None)
+            write(folder / "application.json", app)
         revision = recipe["source"]["revision"]
         preset = read(pilot / "preset.json")
         inventory = read(pilot / "inventory.json")
@@ -99,6 +117,12 @@ def stage(pilot, example, output):
                 (context / "profile").mkdir()
             profile = "app" if key == "server" else "profile"
             write(context / profile / "nuplane.lock.json", lock)
+            if hosted:
+                # The worker extracts ZIP directories with the default Unix directory mode.
+                for path in [context, *context.rglob("*")]:
+                    if path.is_symlink():
+                        raise ValueError("Unexpected symbolic link in the build context.")
+                    path.chmod(0o755 if path.is_dir() else 0o644)
             target.update(platform=spec["platform"], baseImage=spec["baseImage"], contextSha256=context_hash(context),
                           packages=[{"id": pkg["id"], "version": pkg["version"],
                                      "sha512": pkg["hash"].removeprefix("sha512:")} for pkg in lock["packages"]])
@@ -121,4 +145,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("pilot", "example", "output"):
         parser.add_argument(argument, type=Path)
+    parser.add_argument("--hosted", action="store_true", help="Stage a standalone operator profile for Linux AMD64.")
     stage(**vars(parser.parse_args()))

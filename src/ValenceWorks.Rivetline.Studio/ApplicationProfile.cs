@@ -64,17 +64,14 @@ internal sealed partial class Workspace
     private volatile ActiveApplication active = LoadApplication(config);
     private ApplicationProfile? application => active.Profile;
     internal ApplicationProfile App => application ?? throw new ArgumentException("Install an application bundle or mount a profile on the worker.");
-    private TargetRecipe? primaryRecipe;
-    private TargetRecipe PrimaryRecipe => primaryRecipe ??= DistributionFiles.ReadSnapshot<DistributionRecipe>(
-        File.ReadAllBytes(Path.Combine(pilot, "recipe.json"))).Model.Targets.Single(t => t.Name == App.Primary);
+    private DistributionRecipe? foundationRecipe;
+    private DistributionRecipe FoundationRecipe => foundationRecipe ??= DistributionFiles.ReadSnapshot<DistributionRecipe>(
+        File.ReadAllBytes(Path.Combine(pilot, "recipe.json"))).Model;
+    private TargetRecipe TargetSpec(string target) => FoundationRecipe.Targets.Single(t => t.Name == target);
+    private TargetRecipe PrimaryRecipe => TargetSpec(App.Primary);
     private AdditionalTarget? TargetOptions(string target) => target == App.Primary ? null :
         App.AdditionalTargets?.GetValueOrDefault(target) ??
         throw new ArgumentException($"The application does not allow mappings for target {target}.");
-
-    private TargetRecipe TargetSpec(string target) => target == App.Primary ? PrimaryRecipe :
-        DistributionFiles.ReadSnapshot<DistributionRecipe>(File.ReadAllBytes(Path.Combine(pilot, "recipe.json")))
-            .Model.Targets.Single(t => t.Name == target);
-
     private string PrimaryFeed => ApplicationProfile.Relative(PrimaryRecipe.PackageFeed);
     private JsonNode Primary(JsonNode document) =>
         document["targets"]!.AsArray().Single(t => (string?)t!["id"] == App.Primary)!;
@@ -87,6 +84,7 @@ internal sealed partial class Workspace
         var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
         return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.PrimaryTarget, App.Baseline, App.Reference,
             App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
+            images = FoundationRecipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
             primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
             setting = ReferenceSetting()?["name"] };
     }

@@ -93,7 +93,7 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
             }
             running = running.Record(BuildStep.Collecting);
             await jobs.SaveAsync(job, running, token);
-            var receipt = await jobs.PublishOutputAsync(job, token);
+            var receipt = await jobs.PublishOutputAsync(job, running, token);
             await jobs.SaveAsync(job, running.Record(BuildStep.Verified) with
             {
                 Status = BuildStatus.Verified,
@@ -101,7 +101,7 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
                 Receipt = receipt
             }, token);
         }
-        catch (Exception failure) when (failure is HttpRequestException or RequestFailedException or IOException)
+        catch (Exception failure) when (failure is HttpRequestException or RequestFailedException or IOException or InvalidDataException or System.Text.Json.JsonException)
         {
             logger.LogWarning("Isolated build {Build} failed with {FailureType}.", job.Build, failure.GetType().Name);
             await jobs.SaveAsync(job, running.Record(BuildStep.Failed) with
