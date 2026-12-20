@@ -67,6 +67,18 @@ async function verify(page, origin) {
   await page.getByRole('button', { name: 'Link repository' }).click();
   await page.getByText(/Azure Key Vault/).waitFor();
   assert(requests.includes('git-repositories'));
+  await page.keyboard.press('Escape');
+  await page.route(origin + '/api/w/existing/git-repositories**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const link = { id: 'demo', branch: 'main', folder: 'recipes', remote: 'https://github.com/team/demo.git' };
+    if (path.endsWith('/builds/verified')) return route.fulfill({ json: {
+      name: 'Hello', recipeSha256: 'sha256:example', content: '{"targets":[{"context":"app"}]}' } });
+    if (path.endsWith('/demo/recipes')) return route.fulfill({ json: { revision: '0123456789', recipes: [] } });
+    return route.fulfill({ json: [link] });
+  });
+  await page.goto(origin + '/?workspace=existing&owner=true#/repositories/demo?build=verified');
+  const bundle = page.getByRole('link', { name: 'Download CI bundle' });
+  assert.equal(await bundle.getAttribute('href'), '/api/w/existing/builds/verified/downloads/bundle');
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
@@ -74,7 +86,7 @@ async function verify(page, origin) {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     await verify(await browser.newPage(), process.argv[2]);
-    console.log('Workspace suggestions, edits, failed submissions and returning users passed.');
+    console.log('Workspace suggestions, returning users, owner connections and scoped CI downloads passed.');
   } finally {
     await browser.close();
   }

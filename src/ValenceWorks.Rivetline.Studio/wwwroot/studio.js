@@ -1795,7 +1795,7 @@ async function route() {
       return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
     if (section === 'repositories') return await repositoriesPage(
-      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
+      { node, p, button, panel, definitions, view, api, apiRoot, heading, link, label, navigate, task, notice, state },
       id, () => pageChange === token, locationUrl.searchParams.get('build'));
     if (section === 'pairs') return await hostPairsPage(
       { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
