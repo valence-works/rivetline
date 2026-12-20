@@ -39,6 +39,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
 
     internal object Settings => new
     {
+        predictiveWorkers = hostedWorkspace && config.GetValue<bool>("Cloud:PredictiveWorkers"),
         application = Presentation(),
         applicationBundles = features?.ApplicationBundles == true,
         templates = TemplateSettings(),

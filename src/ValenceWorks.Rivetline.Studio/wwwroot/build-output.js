@@ -2,6 +2,7 @@ const messages = {
   Queued: 'Build queued',
   Preparing: 'Preparing the workspace and staging packages',
   Dispatching: 'Requesting an Azure worker',
+  WorkerReserved: 'Using the worker requested during review',
   WaitingForWorker: 'Waiting for the Azure worker to start',
   WorkerStarted: 'Azure worker started',
   Inputs: 'Preparing recipe inputs',

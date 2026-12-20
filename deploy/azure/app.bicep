@@ -7,6 +7,8 @@ param image string
 param batchEndpoint string
 param batchVmSize string = 'Standard_D2s_v3'
 param workerImageBlob string
+param workerGalleryImage string = ''
+param predictiveWorkers bool = false
 param publicOrigin string
 param oidcIssuer string
 param oidcClientId string
@@ -84,6 +86,8 @@ resource application 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'Cloud__BatchEndpoint', value: batchEndpoint }
             { name: 'Cloud__BatchVmSize', value: batchVmSize }
             { name: 'Cloud__WorkerImageBlob', value: workerImageBlob }
+            { name: 'Cloud__WorkerGalleryImage', value: workerGalleryImage }
+            { name: 'Cloud__PredictiveWorkers', value: string(predictiveWorkers) }
           ], hostedFeeds)
           resources: {
             cpu: json('1.0')

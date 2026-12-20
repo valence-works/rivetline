@@ -4,7 +4,7 @@ namespace ValenceWorks.Rivetline.Studio;
 internal enum BuildStep
 {
     Queued, Preparing, Inputs, PackageResolution, BaseResolution, StartingBuilder, Assembly, ArtifactVerification,
-    Dispatching, WaitingForWorker, WorkerStarted, WorkerRejected, WorkerExited, Collecting, Verified, Failed, Interrupted
+    Dispatching, WorkerReserved, WaitingForWorker, WorkerStarted, WorkerRejected, WorkerExited, Collecting, Verified, Failed, Interrupted
 }
 
 internal sealed record BuildLine(DateTimeOffset At, BuildStep Step, string? Target = null, int? ExitCode = null)

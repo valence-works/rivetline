@@ -1162,14 +1162,42 @@ async function recipePage(id, query, token, presetAction = null) {
     updateReview();
   }
 
+  async function prepareWorker(hint) {
+    const path = '/editions/' + recipe.id + '/worker';
+    const fallback = 'Studio will request a worker when you build.';
+    try {
+      let review = await api(path, {});
+      while (hint.isConnected && !saving && review.state !== 'OnDemand') {
+        const until = new Date(review.expiresAt);
+        const remaining = until.getTime() - Date.now();
+        if (!(remaining > 0)) break;
+        if (review.state === 'Ready') {
+          hint.textContent = 'Worker ready until ' + until.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' local time.';
+          setTimeout(() => { if (hint.isConnected) hint.textContent = fallback; }, remaining);
+          return;
+        }
+        hint.textContent = 'Preparing an isolated worker. You can start the build now.';
+        await new Promise(resolve => setTimeout(resolve, 6000));
+        if (!hint.isConnected || saving) return;
+        review = await api(path);
+      }
+    } catch {
+      // Preparation is optional. The normal build request still enforces capacity.
+    }
+    hint.textContent = fallback;
+  }
+
   async function showReview() {
     reviewing = true;
     error.textContent = '';
-    form.replaceChildren(imageSummary(), dependencyReview, error,
+    const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
+    const prepare = cloudWorkspace && recipe && !editing && state.settings.predictiveWorkers;
+    form.replaceChildren(imageSummary(), dependencyReview, ...(prepare ? [workerHint] : []), error,
       node('div', { class: 'journey-actions' }, back, editing ? save : null, control));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
       editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value, form);
     updateReview();
+    if (prepare) void prepareWorker(workerHint);
     if (submit.value === 'review' && !submit.disabled) await resolveDependencies(dependencyRequest());
   }
 
