@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace ValenceWorks.Rivetline.Studio;
 
 // Values in this form are data only. The worker owns the Dockerfile and resolves every archive.
-internal sealed record CustomApplication(SourceProvenance Source, string Manifest, string Primary, DesignedHost[] Hosts,
+internal sealed record CustomApplication(SourceProvenance? Source, string Manifest, string Primary, DesignedHost[] Hosts,
     DesignedProbe? Probe = null);
 internal sealed record DesignedProbe(string Target, int Port, string Path);
 internal sealed record DesignedHost(string Id, string Label, string Image, AdditionalTarget Options,
@@ -15,11 +15,12 @@ internal sealed partial class Workspace
 {
     private static void CheckDesign(CustomApplication app, string platform)
     {
-        if (app.Source is null || app.Source.Repository is not { Length: > 0 and <= 512 } ||
-            app.Source.Repository.Any(char.IsWhiteSpace) || !Uri.TryCreate(app.Source.Repository, UriKind.Absolute, out var url) ||
-            url.Scheme != "https" || url.UserInfo.Length + url.Query.Length + url.Fragment.Length != 0 ||
-            !Regex.IsMatch(app.Source.Revision ?? "", @"\A[0-9a-f]{40}(?:[0-9a-f]{24})?\z"))
-            throw new ArgumentException("Enter an HTTPS source repository without credentials and a full Git commit.");
+        if (app.Source is { } source)
+        {
+            if (source.Repository?.Length > 512) throw new ArgumentException("Choose a shorter Git repository URL.");
+            try { DistributionBuilder.ValidateSource(source); }
+            catch (InvalidOperationException e) { throw new ArgumentException(e.Message); }
+        }
         if (!Platforms.Contains(platform) || app.Hosts is not { Length: > 0 and <= 16 } ||
             app.Hosts.Any(h => h is null) || !app.Hosts.Any(h => h.Id == app.Primary) ||
             app.Hosts.DistinctBy(h => h.Id).Count() != app.Hosts.Length ||

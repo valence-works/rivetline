@@ -11,7 +11,7 @@ internal sealed record ApplicationBundle(string Schema, string Id, string Versio
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BundleLibrary? Library = null);
 internal sealed record BundleLibrary(LocalContribution[] Contributions, LocalCapability[] Capabilities, LocalHostMapping[] Mappings);
 internal sealed record ApplicationTarget(string Name, string Platform, string BaseImage, bool Embedded, int Packages);
-internal sealed record ApplicationVariant(string Name, string Revision, ApplicationTarget[] Targets);
+internal sealed record ApplicationVariant(string Name, string? Revision, ApplicationTarget[] Targets, string? Repository = null);
 internal sealed record ApplicationSummary(string Id, string Version, string Name, string Sha256, string PlannerRevision,
     string[] Templates, string[] Presets, string Capability, string[] Contributions, ApplicationVariant[] Variants,
     string[]? AdditionalCapabilities = null, string[]? HostMappings = null);
@@ -278,7 +278,7 @@ internal sealed partial class Workspace
                 targets.Add(new(App.Targets[target.Name], target.Platform, target.BaseImage, target.BaseLayout is not null,
                     planned["packages"]!.AsArray().Count));
             }
-            variants.Add(new(pair?.Name ?? App.Name, recipe.Source.Revision, targets.ToArray()));
+            variants.Add(new(pair?.Name ?? App.Name, recipe.Source?.Revision, targets.ToArray(), recipe.Source?.Repository));
         }
     }
 }

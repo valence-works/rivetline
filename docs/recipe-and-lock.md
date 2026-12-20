@@ -4,7 +4,7 @@ A recipe declares what to build. A distribution lock records the resolved inputs
 
 ## Recipe fields
 
-The root object has `schemaVersion: 1`, a `source` with an HTTPS `repository` and an exact Git `revision`, and a non-empty `targets` array. Use a unique lowercase target name for each output. Each target has a Linux `platform` such as `linux/amd64` or `linux/arm64`.
+The root object requires `schemaVersion: 1` and a non-empty `targets` array. The `application` and `source` fields are optional. Use a unique lowercase target name for each output. Each target has a Linux `platform` such as `linux/amd64` or `linux/arm64`.
 
 | Target field | Purpose |
 | --- | --- |
@@ -20,6 +20,28 @@ The root object has `schemaVersion: 1`, a `source` with an HTTPS `repository` an
 | `targetFramework` | Framework for NuGet resolution. Defaults to `net10.0`. |
 
 Paths in the recipe are relative to the recipe file. Keep the output and lock outside the input directories. Use a trusted Dockerfile and context. The Dockerfile uses a single `FROM rivetline-base` and Docker’s bundled frontend. Rivetline supplies the selected base and makes verified staged archives available in the named `rivetline-packages` build context. The Dockerfile decides which files land in the image.
+
+## Application and Git
+
+For an application created locally, a recipe can look like this.
+
+```json
+{
+  "schemaVersion": 1,
+  "application": { "id": "team.orders", "version": "1.0.0" },
+  "targets": [
+    { "name": "api", "platform": "linux/amd64", "baseImage": "example/foundation:stable", "context": "api" }
+  ]
+}
+```
+
+Every new receipt includes `application.id`, `application.version` and `application.contentSha256`. Specify an ID of up to 128 ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. The version is an optional semantic version. Without an explicit identity, the SDK joins the sorted target names with dots. Without a version, it uses `0.0.0+sha256.<first 12 hash digits>`. Supply a stable ID for a product whose set of targets changes.
+
+The content hash covers all targets in name order, including their platforms, pinned bases, selected platform digests, assembly context hashes and exact package IDs, versions and SHA-512 hashes. It excludes the application label, Git fields, JSON formatting, toolchain and output timestamps. Compare the OCI digests to identify particular output images. A change to the recipe file still invalidates its old lock, even when the effective content hash stays the same.
+
+If you have a Git reference, add a root-level `source` with an HTTPS `repository` and a full lowercase 40- or 64-digit hexadecimal `revision`. Omit credentials, query strings and fragments. The SDK also accepts a [caller-supplied checkout](sdk.md#application-and-git) for builds from a connected repository. No Git client is required for a standalone SDK build.
+
+Older tools that require `source` and reject unknown fields cannot read these new recipes. Use the CLI from the same revision as Studio for local testing. Existing version 1 recipes and their locks remain valid.
 
 ## Choose a package mode
 

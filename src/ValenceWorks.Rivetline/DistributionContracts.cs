@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ValenceWorks.Rivetline;
 
@@ -9,16 +10,24 @@ public interface IDistributionBuilder
 }
 
 public sealed record DistributionBuildRequest(string RecipePath, string OutputDirectory, string? LockPath = null, bool RequireLock = false,
-    IProgress<DistributionBuildProgress>? Progress = null);
+    IProgress<DistributionBuildProgress>? Progress = null)
+{
+    /// <summary>Optional checkout recorded by the caller without modifying a locked recipe.</summary>
+    public SourceProvenance? Source { get; init; }
+}
 public sealed record DistributionBuildResult(string LockPath, string ReceiptPath, DistributionBuildReceipt Receipt);
 public sealed record DistributionBuildReceipt(
     int SchemaVersion,
     string BuilderVersion,
     string RecipeSha256,
     string LockSha256,
-    SourceProvenance Source,
+    SourceProvenance? Source,
     IReadOnlyList<TargetBuildReceipt> Targets,
-    BuildToolchain Toolchain);
+    BuildToolchain Toolchain)
+{
+    /// <summary>Present on new builds. Older receipt files may omit this field.</summary>
+    public ApplicationProvenance? Application { get; init; }
+}
 public sealed record TargetBuildReceipt(
     string Name,
     string Platform,
@@ -29,10 +38,15 @@ public sealed record TargetBuildReceipt(
     string Archive,
     string ArchiveSha256,
     IReadOnlyList<PackageArchive> Packages);
+public sealed record ApplicationProvenance(string Id, string Version, string ContentSha256);
 public sealed record SourceProvenance(string Repository, string Revision);
 public sealed record PackageArchive(string Id, string Version, string Sha512);
 
-internal sealed record DistributionRecipe(int SchemaVersion, SourceProvenance Source, IReadOnlyList<TargetRecipe> Targets);
+internal sealed record ApplicationIdentity(string Id, string? Version = null);
+internal sealed record DistributionRecipe(int SchemaVersion,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SourceProvenance? Source,
+    IReadOnlyList<TargetRecipe> Targets,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ApplicationIdentity? Application = null);
 internal sealed record TargetRecipe(
     string Name,
     string Platform,

@@ -289,7 +289,7 @@ async Task CheckApplicationBundlesAsync()
     RejectDesign(custom with { Hosts = [apiHost with { ShellDirectory = "app\nRUN echo" }] });
     RejectDesign(custom with { Hosts = [apiHost with { PackageFolder = "../packages" }] });
     RejectDesign(custom with { Probe = new("web", 90000, "/ready") });
-    RejectDesign(custom with { Source = contract.Source with { Repository = "https://example.com/team?private=1" } });
+    RejectDesign(custom with { Source = contract.Source! with { Repository = "https://example.com/team?private=1" } });
     RejectDesign(custom with { Manifest = "../manifest.json" });
     RejectDesign(custom with { Hosts = [apiHost with { Provided = ["Orders", "orders"] }] });
     var discovered = JsonSerializer.SerializeToElement(await workspace.DiscoverHostsAsync(blank, default), JsonSerializerOptions.Web);

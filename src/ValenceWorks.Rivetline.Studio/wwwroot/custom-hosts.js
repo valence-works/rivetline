@@ -9,7 +9,7 @@ export function customHosts(ui, controls, done) {
   const host = () => ({ id: '', label: '', image: '', provided: [], packages: [], sourceId: zero,
     profileDirectory: 'app/profile', shellDirectory: 'app/profile', packageFolder: 'packages',
     options: { runtimeKind: '', shell: 'default', feedName: 'baked', desiredFile: 'profile-desired.json' } });
-  const custom = { source: { repository: '', revision: '' }, manifest: 'package.json', hosts: [host()] };
+  const custom = { manifest: 'package.json', hosts: [host()] };
   const model = { platform: state.settings.defaultPlatform || 'linux/amd64' };
   let primary = custom.hosts[0], inventory, selection;
   function names(obj, key, title, placeholder) {
@@ -23,20 +23,10 @@ export function customHosts(ui, controls, done) {
     return columns(name, id);
   }
   function identity() {
-    const repository = field(custom.source, 'repository', 'Repository URL', { type: 'url', maxlength: 512, pattern: 'https://.+', placeholder: 'https://github.com/team/orders' });
-    const commit = field(custom.source, 'revision', 'Commit SHA', { maxlength: 64, pattern: '[a-f0-9]{40}([a-f0-9]{24})?', placeholder: 'Full Git commit hash' });
-    repository.addEventListener('input', () => {
-      const match = custom.source.repository.match(/^(https:\/\/[^?#]+?)\/(?:-\/)?commit\/([0-9a-f]{40}(?:[0-9a-f]{24})?)\/?$/);
-      if (!match) return;
-      repository.querySelector('input').value = custom.source.repository = match[1];
-      commit.querySelector('input').value = custom.source.revision = match[2];
-    });
     show(0, 'Design your application', 'Give this application a name and a version. Each host you add will produce a separate image.',
-      stack(panel('Application', stack(names(design, 'name', 'Application name', 'Order management'),
+      panel('Application', stack(names(design, 'name', 'Application name', 'Order management'),
         columns(field(design, 'version', 'Version', { pattern: '[0-9]+[.][0-9]+[.][0-9]+' }),
           choice(model, 'platform', 'Build platform', ['linux/amd64', 'linux/arm64'].map(v => [v, v]))))),
-        panel('Source for the build receipt', stack(hint('Paste a GitHub commit link to fill in both fields, or enter the repository and commit separately. Studio records these without cloning the repository.'),
-          repository, commit))),
       null, 'Define hosts', editHosts);
   }
   function editHosts() {

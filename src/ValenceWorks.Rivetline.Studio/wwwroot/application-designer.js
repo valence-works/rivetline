@@ -277,17 +277,37 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         match.readiness ? check('Offer a runtime readiness check at ' + match.readiness, design.readiness, yes => { design.readiness = yes; }) : null),
       features, 'Review application', () => {
         if (design.otherPresets.some(item => !item.capabilities.length)) throw Error('Choose a capability for each additional preset.');
-        summary();
+        return summary();
       });
   }
 
-  function summary() {
+  // A workspace can have unrelated repositories. Pin only the one associated with this design.
+  let repositoryId = '';
+  async function summary() {
+    let repositories = [], warning;
+    if (state.settings.gitRecipes) {
+      try { repositories = await api('/git-repositories'); }
+      catch { warning = hint('Could not load Git connections. You can still build without Git.'); }
+      if (!current()) return;
+    }
+    const repository = node('select', { onchange: e => { repositoryId = e.target.value; } },
+      new Option(match.source ? 'Keep the source provided by the host' : 'No Git repository', ''),
+      repositories.map(r => new Option(r.remote + ' · ' + r.branch, r.id)));
+    if (repositoryId && !repositories.some(r => r.id === repositoryId)) {
+      warning = hint('The previously selected repository is unavailable. Review the build record before exporting.');
+      repositoryId = '';
+    }
+    repository.value = repositoryId;
     const template = (title, preset) => title === preset ? title : title + ' → ' + preset;
     show(steps.length - 1, 'Review ' + design.name, design.id + ' · v' + design.version + ' · ' + selection.platform,
       stack(panel('Recipe templates', stack(p(template(design.baselineTemplate, design.baseline) + ' · Baseline'),
         p(template(design.extendedTemplate, design.extended) + ' · Adds ' + design.capability),
         ...design.otherPresets.map(item => p(item.name + ' · Adds ' + item.capabilities.map(i => capabilityNames()[i]).join(', '))))),
-      custom ? panel('Source for the build receipt', stack(p(selection.custom.source.repository), node('code', {}, selection.custom.source.revision))) : null,
+      panel('Build record', stack(
+        p('Each build records ' + design.id + ' v' + design.version + ' and a fingerprint of the inputs used for all its images.'),
+        repositories.length ? label('Git repository (optional)', repository) : null,
+        repositories.length ? hint('Choose a linked branch to record its current commit when you export. Studio won’t push your changes.') : null,
+        warning)),
       selection.custom?.probe ? panel('Readiness check', p(selection.targets[selection.custom.probe.target] + ' · HTTP ' +
         selection.custom.probe.port + selection.custom.probe.path)) : null,
       inventory.map(host => panel(selection.targets[host.id], stack(
@@ -304,7 +324,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
           ...c.assets.map(entry => hint('Include ' + entry)))),
         !design.contributions.some(c => c.target === host.id) ? hint('Unchanged in every preset.') : null)))),
       presets, 'Check and export', async () => {
-        const result = await api(path + 'create', { ...design, selection });
+        const result = await api(path + 'create', { ...design, selection, gitRepositoryId: repositoryId || null });
         if (!current()) return;
         const install = button('Review installation', async () => {
           install.disabled = true;

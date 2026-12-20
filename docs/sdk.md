@@ -36,6 +36,22 @@ foreach (var image in built.Receipt.Targets)
 
 Both returned paths are absolute. Retain the lock, receipt, and original OCI archives with the producer’s build record. Resolve the archive paths relative to the receipt directory. Verify their hashes against `Receipt.Targets` when moving them.
 
+## Application and Git
+
+Read `built.Receipt.Application` for the ID, version and [input content hash](recipe-and-lock.md#application-and-git). Older receipts can lack this field. `built.Receipt.Source` is nullable. A recipe can omit Git entirely.
+
+When your CI integration knows the actual checkout, pass it directly without editing the recipe or changing its lock.
+
+```csharp
+var request = new DistributionBuildRequest(recipePath, outputDirectory)
+{
+    Source = new SourceProvenance(repositoryHttpsUrl, fullCommitHash)
+};
+var result = await builder.BuildAsync(request, cancellationToken);
+```
+
+The SDK validates the URL and revision format. If the recipe also declares a source, the two must match. A request-only source applies to that build. Pass it again on replay if needed. The SDK never infers a repository from the working directory.
+
 ## Replay a retained lock
 
 ```csharp

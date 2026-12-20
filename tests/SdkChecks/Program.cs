@@ -41,6 +41,27 @@ switch (scenario)
         }
         break;
 
+    case "git-optional":
+        var local = await builder.BuildAsync(request);
+        Check(local.Receipt is { Source: null, Application: { Id: "orders", Version: "1.2.3", ContentSha256.Length: 71 } },
+            "Local build has a content identity and no Git source");
+        var source = new SourceProvenance("https://example.invalid/team/orders", new string('a', 40));
+        var connected = await builder.BuildAsync(request with
+        {
+            OutputDirectory = "connected", LockPath = local.LockPath, RequireLock = true, Source = source
+        });
+        Check(connected.Receipt.Source == source && connected.Receipt.Application == local.Receipt.Application &&
+            connected.Receipt.LockSha256 == local.Receipt.LockSha256, "The checkout leaves the replay inputs unchanged");
+        break;
+
+    case "conflicting-source":
+        await ExpectFailure(request with { Source = new("https://example.invalid/other", new string('b', 40)) },
+            DistributionFailureCategory.InvalidInput, DistributionBuildPhase.Inputs);
+        await ExpectFailure(request with { Source = new("https://sensitive@example.invalid/team", "main") },
+            DistributionFailureCategory.InvalidInput, DistributionBuildPhase.Inputs);
+        Check(!Directory.Exists(output), "Bad source metadata must fail before assembly");
+        break;
+
     case "omitted-strict":
         await ExpectFailure(request with { RequireLock = true }, DistributionFailureCategory.InvalidInput,
             DistributionBuildPhase.Inputs);

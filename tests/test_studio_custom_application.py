@@ -3,6 +3,7 @@
 import argparse
 import io
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -16,6 +17,8 @@ def verify(origin, build):
     if not re.fullmatch(r"http://127\.0\.0\.1:\d+", origin):
         raise ValueError("Use a disposable local Studio on the loopback interface.")
     wait_for_studio(origin)
+    link_id = os.environ.get("RIVETLINE_TEST_GIT_LINK")
+    link = next(item for item in api(origin, "/git-repositories") if item["id"] == link_id) if link_id else None
     status = api(origin, "/application-bundles")
     if (not status["plannerRevision"] or status["installed"] or status["mounted"] or status["pending"]
             or api(origin, "/package-sources") or api(origin, "/dependency-source-rules") or api(origin, "/editions")):
@@ -40,6 +43,14 @@ def verify(origin, build):
         bundle = Path(output) / "orders.zip"
         subprocess.run(["node", str(Path(__file__).with_suffix(".cjs")), origin, str(bundle)], check=True)
         with zipfile.ZipFile(bundle) as archive:
+            recipe = json.loads(archive.read("profile/recipe.json"))
+            assert recipe["application"] == dict(id="orders", version="1.0.0")
+            if link:
+                assert recipe["source"]["repository"] == link["remote"]
+                assert re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", recipe["source"]["revision"])
+                assert link_id.encode() not in archive.read("profile/recipe.json")
+            else:
+                assert "source" not in recipe
             profile = json.loads(archive.read("profile/application.json"))
             assert profile["primary"] == "api" and profile["additionalTargets"]["web"]["shell"] == "Portal"
             assert profile["readiness"]["target"] == "web"
@@ -49,6 +60,7 @@ def verify(origin, build):
 
     presets = {item["definition"]["name"]: item["composition"] for item in api(origin, "/presets")}
     basic = dict(preset="orders-baseline", includeReference=False, features={})
+    hashes = set()
     for key, composition in [("Baseline", basic), ("Orders with auditing", presets["Orders with auditing"])]:
         review = api(origin, "/composition-reviews", composition)
         assert set(review["changes"]) == {"api", "web"}
@@ -65,6 +77,14 @@ def verify(origin, build):
             job = api(origin, "/editions/" + edition["id"] + "/builds?approval=" + digest, {})
             result = wait_for_build(origin, job)
             assert {target["name"] for target in result["receipt"]["targets"]} == {"api", "web"}
+            receipt = result["receipt"]
+            assert receipt.get("source") == recipe.get("source")
+            identity = receipt["application"]
+            assert identity["id"] == "orders" and identity["version"] == "1.0.0"
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", identity["contentSha256"])
+            hashes.add(identity["contentSha256"])
+    if build:
+        assert len(hashes) == 2, "Different host inputs must have different content hashes"
     print("Custom host mapping, transitive packages, export, installation and preset review passed.")
 
 

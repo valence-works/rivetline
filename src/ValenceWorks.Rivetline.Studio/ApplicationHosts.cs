@@ -5,7 +5,7 @@ namespace ValenceWorks.Rivetline.Studio;
 
 // Operator-owned compatibility data describes the inputs a pinned host can load. It contains no
 // application, catalog, capability, preset or user mapping. Never run a Dockerfile from a feed.
-internal sealed record HostContract(string Product, SourceProvenance Source, string[] Platforms,
+internal sealed record HostContract(string Product, SourceProvenance? Source, string[] Platforms,
     Dictionary<string, string> Sources, HostDefinition[] Hosts, string Primary, string Manifest, string RuntimeKind,
     string AssetDirectory, ReadinessProbe? Readiness, Dictionary<string, string> Guidance);
 internal sealed record HostDefinition(string Id, string Label, string Image, string PackageSource, HostPin[] Pins, HostAsset[] Assets, AdditionalTarget? Options = null);

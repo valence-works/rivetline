@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -70,6 +72,12 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
 
         var (recipe, recipeHash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(recipePath, token));
         ValidateRecipe(recipe);
+        if (request.Source is { } checkout)
+        {
+            ValidateSource(checkout);
+            if (recipe.Source is not null && recipe.Source != checkout)
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, "The supplied checkout differs from the recipe's Git source.");
+        }
         DistributionLock? known = null;
         string? knownHash = null;
         if (File.Exists(lockPath))
@@ -122,7 +130,10 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                     Path.Combine(output, target.Recipe.Name + ".oci.tar"));
             var builderVersion = typeof(DistributionBuilder).Assembly
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-            var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source, receipts, toolchain);
+            var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source ?? request.Source, receipts, toolchain)
+            {
+                Application = IdentifyApplication(recipe.Application, planned)
+            };
             var receiptPath = Path.Combine(output, "build-receipt.json");
             var result = new DistributionBuildResult(lockPath, receiptPath, receipt);
             deleteWorkspace(workspace);
@@ -289,13 +300,38 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             archive, await DistributionFiles.HashAsync(outputPath, token), target.Lock.Packages);
     }
 
+    // Hash effective assembly inputs, independent of JSON formatting, Git metadata and build timestamps.
+    private static ApplicationProvenance IdentifyApplication(ApplicationIdentity? identity, IReadOnlyList<PreparedTarget> planned)
+    {
+        var inputs = planned.OrderBy(t => t.Lock.Name, StringComparer.Ordinal).Select(t => new
+        {
+            t.Lock.Name, t.Lock.Platform, t.Lock.BaseImage, t.BasePlatformDigest, t.Lock.ContextSha256,
+            Packages = t.Lock.Packages.OrderBy(p => p.Id, StringComparer.Ordinal)
+        }).ToArray();
+        var hash = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(inputs)));
+        return new(identity?.Id ?? string.Join(".", inputs.Select(t => t.Name)),
+            identity?.Version ?? "0.0.0+sha256." + hash[..12], "sha256:" + hash);
+    }
+
+    internal static void ValidateSource(SourceProvenance source)
+    {
+        if (string.IsNullOrEmpty(source.Repository) || source.Repository.Any(char.IsWhiteSpace) ||
+            !Uri.TryCreate(source.Repository, UriKind.Absolute, out var url) || url.Scheme != "https" ||
+            url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 ||
+            !SourceRevision().IsMatch(source.Revision ?? ""))
+            throw new InvalidOperationException("Use an HTTPS repository without credentials and a full Git commit.");
+    }
+
     internal static void ValidateRecipe(DistributionRecipe recipe)
     {
-        if (recipe.SchemaVersion != Version || recipe.Source is null ||
-            !Uri.TryCreate(recipe.Source.Repository, UriKind.Absolute, out var source) || source.Scheme != "https" ||
-            source.UserInfo.Length != 0 || source.Query.Length != 0 || source.Fragment.Length != 0 ||
-            !SourceRevision().IsMatch(recipe.Source.Revision ?? "") || recipe.Targets is not { Count: > 0 })
-            throw new InvalidOperationException("Use a version 1 recipe with named targets and HTTPS source provenance pinned to a Git commit.");
+        if (recipe.SchemaVersion != Version || recipe.Targets is not { Count: > 0 })
+            throw new InvalidOperationException("Use a version 1 recipe with named targets.");
+        if (recipe.Source is not null) ValidateSource(recipe.Source);
+        if (recipe.Application is { } app && (app.Id is not { Length: > 0 and <= 128 } ||
+            !Regex.IsMatch(app.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") ||
+            app.Version is { } version && (version.Length > 128 || version.Any(char.IsWhiteSpace) ||
+                !NuGet.Versioning.SemanticVersion.TryParse(version, out _))))
+            throw new InvalidOperationException("Use a valid application ID and an optional semantic version.");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in recipe.Targets)
         {

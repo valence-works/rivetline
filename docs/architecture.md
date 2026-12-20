@@ -25,13 +25,13 @@ flowchart LR
 
 ## What the receipt binds
 
-- The source revision named by the recipe, recipe hash, and lock hash.
+- The application ID, version, input content hash, optional Git revision, recipe hash and lock hash.
 - The Rivetline build version, .NET SDK, Buildx, selected builder, and reported BuildKit worker versions.
 - The platform and selected platform-specific base digest for each target.
 - The staged package inventory and SHA-512 archive hashes.
 - Each OCI archive’s file name and SHA-256, image manifest digest, and image config digest.
 
-A caller supplies source provenance. The recipe’s revision does not constitute a source signature or a checkout operation. Verify a receipt’s hashes when moving artifacts and bind the independently verified outputs to the consumer’s release record.
+The recipe or SDK caller may supply a Git reference. A declared revision alone cannot prove which files produced the images. See [application and Git](recipe-and-lock.md#application-and-git) for the hash inputs. Verify a receipt’s hashes when moving artifacts and bind the independently verified outputs to the consumer’s release record.
 
 ## Responsibilities
 

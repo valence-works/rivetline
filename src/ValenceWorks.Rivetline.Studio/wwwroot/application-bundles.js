@@ -33,7 +33,8 @@ export async function applicationBundles(ui, current, creating) {
       node('summary', {}, item.name, node('span', { class: 'hint' }, item.targets[0].platform + ' · ' +
         (item.targets.every(t => t.embedded) ? 'Bases included' : 'Registry access needed'))),
       node('dl', { class: 'stack' }, item.targets.map(target => field(target.name + ' · ' + target.packages + ' baseline packages',
-        node('code', {}, target.baseImage))), field('Source revision', node('code', {}, item.revision)))));
+        node('code', {}, target.baseImage))), item.repository ? field('Git repository', item.repository) : null,
+        item.revision ? field('Git commit', node('code', {}, item.revision)) : null)));
     return node('section', { class: 'panel' },
       node('div', { class: 'bundle-title' }, node('h2', {}, bundle.name), node('span', { class: 'hint' }, 'v' + bundle.version),
         status(installed ? 'Installed' : 'Checked')),

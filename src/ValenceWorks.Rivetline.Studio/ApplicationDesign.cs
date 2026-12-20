@@ -7,7 +7,8 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record ApplicationDesign(HostSelection Selection, string Id, string Name, string Version,
     string Baseline, string Extended, string Capability, string Description, MappedContribution[] Contributions,
     string BaselineTemplate, string ExtendedTemplate, bool Readiness,
-    Dictionary<string, string[]>? Enabled = null, string[]? OtherCapabilities = null, DesignedPreset[]? OtherPresets = null);
+    Dictionary<string, string[]>? Enabled = null, string[]? OtherCapabilities = null, DesignedPreset[]? OtherPresets = null,
+    Guid? GitRepositoryId = null);
 internal sealed record DesignedPreset(string Name, int[] Capabilities);
 internal sealed record MappedContribution(string Title, string Target, string[] Features, FeatureSetting[] Settings, string[] Assets, int Group = 0);
 
@@ -52,6 +53,11 @@ internal sealed partial class Workspace
             if (contract.Hosts.Any(host => !BaseImages().Any(b => !b.Archived && b.Reference == host.Image &&
                     b.Platforms.Contains(draft.Selection.Platform))))
                 throw new ArgumentException("A selected image is unavailable. Review the hosts and connect again.");
+            if (draft.GitRepositoryId is { } link)
+            {
+                if (git is null) throw new ArgumentException("Git sync is disabled. Continue without a repository.");
+                contract = contract with { Source = await git.ResolveSourceAsync(link, ct) };
+            }
             var profile = Path.Combine(inputs, "profile");
             Directory.CreateDirectory(profile);
             var author = new ApplicationAuthor(draft, contract, profile);
@@ -72,7 +78,7 @@ internal sealed partial class Workspace
         private readonly List<TargetRecipe> recipes = [];
         private readonly List<object> targets = [];
         private readonly List<object> hosts = [];
-        private string Revision => contract.Source.Revision;
+        private string Revision => design.Version;
         private string HostId(string target) => design.Id + "/" + target;
         private string CatalogId => design.Id + ".features";
         private string PresetId => design.Id + "/baseline";
@@ -237,7 +243,7 @@ internal sealed partial class Workspace
                 design.Readiness ? contract.Readiness : null, additional.Count == 0 ? null : additional,
                 contract.Hosts.Single(h => h.Id == contract.Primary).Options);
             Save("application.json", app);
-            Save("recipe.json", new { schemaVersion = 1, contract.Source, targets = recipes });
+            Save("recipe.json", new DistributionRecipe(1, contract.Source, recipes, new(design.Id, design.Version)));
             object Pin(string file, string id, string revision, object declaration)
             {
                 Save(file + ".json", declaration);

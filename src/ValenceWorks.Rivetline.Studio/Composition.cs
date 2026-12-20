@@ -96,7 +96,11 @@ internal sealed partial class Workspace
 
             var recipeBytes = await File.ReadAllBytesAsync(Path.Combine(compositionRoot, "recipe.json"), token);
             var recipe = DistributionFiles.ReadSnapshot<DistributionRecipe>(recipeBytes).Model;
-            if (recipe.Targets.Count != plan["targets"]!.AsArray().Count || recipe.Targets.Count != App.Targets.Count || recipe.Source.Revision != (string?)plan["intent"]!["preset"]!["revision"])
+            DistributionBuilder.ValidateRecipe(recipe);
+            // Profiles predating application identity pinned their preset to the declared Git commit.
+            var revision = recipe.Application?.Version ?? recipe.Source?.Revision;
+            if (recipe.Targets.Count != plan["targets"]!.AsArray().Count || recipe.Targets.Count != App.Targets.Count ||
+                revision is null || revision != (string?)plan["intent"]!["preset"]!["revision"])
                 throw new ArgumentException("The application recipe and preset revisions differ.");
             var contexts = new Dictionary<string, string>();
             var targets = plan["targets"]!.AsArray().ToDictionary(t => (string)t!["id"]!);
@@ -112,6 +116,14 @@ internal sealed partial class Workspace
                 var project = spec.Name == App.Primary || !JsonNode.DeepEquals(target, before);
                 contexts[spec.Name] = await ProjectTargetAsync(target!, spec, input, scratch.FullName,
                     buildInput != null, project, intent, compositionRoot, token);
+            }
+            // A legacy or repackaged profile may have a different identity. Bind the installed
+            // bundle to the reviewed build without rewriting the original profile or past locks.
+            if (active.Bundle?.Summary is { } bundle)
+            {
+                var identity = new ApplicationIdentity(bundle.Id, bundle.Version);
+                if (recipe.Application != identity)
+                    recipeBytes = JsonSerializer.SerializeToUtf8Bytes(recipe with { Application = identity }, ProfileJson);
             }
             await File.WriteAllBytesAsync(Path.Combine(input, "recipe.json"), recipeBytes, token);
             Write(Path.Combine(docs, "plan.json"), plan);

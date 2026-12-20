@@ -22,7 +22,7 @@ internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOff
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
-    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true)
+    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, GitRecipes? git = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -320,7 +320,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         Write(recipe, new
         {
             schemaVersion = 1,
-            source = new { repository = "https://github.com/valence-works/nuplane-image-builder", revision = "db86fadd92aea38d9d0711acade0e4205cb73fc2" },
+            application = new { id = edition.Id.ToString("D") },
             targets = new[]
             {
                 new

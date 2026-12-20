@@ -107,6 +107,13 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
         lock (edits) return Workspace.Read<GitLink>(GitLinkPath(id));
     }
 
+    internal Task<SourceProvenance> ResolveSourceAsync(Guid id, CancellationToken token)
+    {
+        var link = GitLinks().SingleOrDefault(item => item.Id == id)
+            ?? throw new ArgumentException("The selected repository was disconnected. Select another repository or continue without Git.");
+        return WithGitAsync(link, (_, head, current) => Task.FromResult(new SourceProvenance(current.Remote, head)), token);
+    }
+
     internal Task<GitFolder> ReadGitFolderAsync(Guid id, CancellationToken token) =>
         WithGitAsync(GetGitLink(id), async (git, head, link) =>
         {
