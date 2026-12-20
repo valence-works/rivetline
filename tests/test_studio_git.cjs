@@ -83,7 +83,7 @@ async function verify(page, origin) {
   await apply.waitFor();
   assert(await review.isDisabled());
   assert.equal(await editor.inputValue(), draft);
-  assert.match(await page.locator('.change-list').innerText(), /arm64/);
+  assert.match(await page.getByLabel('Recipe editor').locator('.change-list').innerText(), /arm64/);
   await apply.click();
   await review.click();
   assert.match(await dialog.innerText(), /Changed fields · 2/);
