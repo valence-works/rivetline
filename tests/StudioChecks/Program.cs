@@ -78,6 +78,8 @@ try
               settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
         Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
         _ = app.Services.GetRequiredService<BuildQueue>();
+        if (git && !registry && !validation && !bundles)
+            GitRecipeCheck.Run(workspace, root.FullName);
         if (!git && !registry && !validation && !bundles)
             await CheckDisabledRestartAsync(app, workspace);
     }
@@ -366,6 +368,7 @@ static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, boo
     var hosted = services.GetServices<IHostedService>().ToArray();
     Check(HasRoute(app, "/api/git-repositories") == git &&
           HasRoute(app, "/api/git-repositories/{id:guid}/recipe") == git &&
+          HasRoute(app, "/api/git-repositories/builds/{buildId:guid}") == git &&
           (services.GetService<GitRecipes>() is not null) == git, "Git Sync composition");
     Check(HasRoute(app, "/api/registries") == registry &&
           HasRoute(app, "/api/registries/{id:guid}/browse") == registry &&

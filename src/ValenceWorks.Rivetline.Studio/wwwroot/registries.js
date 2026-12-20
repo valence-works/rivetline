@@ -1,3 +1,5 @@
+import { copyValue } from './copy-value.js';
+
 const root = '#/registries';
 const path = entry => [entry.host, entry.namespace].filter(Boolean).join('/');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recipe';
@@ -10,24 +12,43 @@ export function register(ui, existing, done, provider) {
   const namespace = node('input', { placeholder: 'myteam', spellcheck: false, autocapitalize: 'none' });
   const username = node('input', { autocomplete: 'off', required: !!existing, maxlength: 256 });
   const secret = node('input', { type: 'password', autocomplete: 'new-password', required: !!existing, maxlength: 16384 });
-  const docker = provider === 'Docker Hub';
-  const azure = provider === 'Azure Container Registry';
-  if (docker) {
-    host.value = 'docker.io';
-    host.readOnly = true;
-    namespace.required = true;
+  const kind = node('select', {}, ['Docker Hub', 'Azure Container Registry', 'Other OCI registry'].map(value => new Option(value, value)));
+  kind.value = provider ?? 'Other OCI registry';
+  const address = node('div', { class: 'stack' });
+  const access = p('', 'hint');
+  function configure() {
+    const docker = kind.value === 'Docker Hub';
+    const azure = kind.value === 'Azure Container Registry';
+    host.readOnly = docker;
+    host.value = docker ? 'docker.io' : '';
+    host.placeholder = azure ? 'myteam.azurecr.io' : 'registry.example.org';
+    host.removeAttribute('pattern');
+    if (azure) host.pattern = '[A-Za-z0-9\\-]+[.]azurecr[.]io';
+    namespace.required = docker;
+    namespace.removeAttribute('pattern');
+    if (docker) namespace.pattern = '[a-z0-9]+(?:[._\\-][a-z0-9]+)*';
+    address.replaceChildren(
+      label(azure ? 'Login server' : 'Registry host', host, azure ? 'Copy the login server from the registry overview in Azure.'
+        : docker ? null : 'Enter a host and optional port, without a scheme or path. The worker must trust its HTTPS certificate.'),
+      label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.'));
+    access.textContent = docker ? 'Use your Docker ID and a personal access token. Browsing by namespace lists public repositories only.'
+      : azure ? 'Use a service principal’s client ID and client secret. Grant access to the intended repositories.'
+      : 'Use a registry account and its token or password.';
   }
-  if (azure) {
-    host.placeholder = 'myteam.azurecr.io';
-    host.pattern = '[A-Za-z0-9-]+[.]azurecr[.]io';
-  }
+  kind.onchange = () => {
+    // Never carry credentials entered for one provider into another connection.
+    username.value = secret.value = '';
+    configure();
+  };
+  if (!existing) configure();
   const fields = existing ? [p(path(existing))] : [
-    label('Registry name', name), label(azure ? 'Login server' : 'Registry host', host, azure ? 'Copy the login server from the registry overview in Azure.' : docker ? 'Sign in with a Docker Hub username and personal access token for private pulls.' : 'Enter a registry host without a scheme or path.'),
-    label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.')];
-  task(existing ? 'Update credentials' : provider ? 'Connect ' + provider : 'Add registry', [...fields, label('Username or client ID', username, azure ? 'Use a service principal with repository read access and its client secret.' : null),
-    label('Access token or password', secret),
-    p('Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access.'), 'hint')],
+    provider ? null : label('Provider', kind), label('Registry name', name), address, access];
+  task(existing ? 'Update credentials' : provider ? 'Connect ' + provider : 'Add registry', [...fields,
+    label('Username or client ID', username), label('Access token or password', secret),
+    p('Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access. ') +
+      'Allow read access to verify digests and write access to publish.', 'hint')],
     existing ? 'Update credentials' : 'Add registry', async () => {
+      if ((username.value || secret.value) && (!username.value.trim() || !secret.value.trim())) throw new Error('Provide both a username and an access token.');
       const credentials = username.value || secret.value ? { username: username.value.trim(), secret: secret.value } : null;
       const saved = existing ? await api('/registries/' + existing.id + '/credentials', credentials)
         : await api('/registries', { name: name.value, host: host.value, namespace: namespace.value, credentials });
@@ -75,7 +96,7 @@ export function buildControl(ui, primary, open) {
 }
 
 export async function choosePush(ui, name, targets, send, previous) {
-  const { node, label, p, task, api, showError } = ui;
+  const { node, label, p, task, api, showError, button } = ui;
   const href = location.href;
   let entries;
   try { entries = await api('/registries'); }
@@ -99,27 +120,115 @@ export async function choosePush(ui, name, targets, send, previous) {
     return { target, repository };
   });
   const preview = node('div', { class: 'push-preview', 'aria-live': 'polite' });
+  const selection = () => entries.find(e => e.id === registry.value);
+  const checks = node('div', { class: 'stack', 'aria-live': 'polite' });
+  const checkTag = button('Check existing tags', check, 'text-action');
+  let browsing, checking;
+  function resetBrowser() {
+    browsing?.abort();
+    for (const field of fields) field.results.replaceChildren();
+  }
   function update() {
-    const selected = entries.find(e => e.id === registry.value);
+    resetBrowser();
+    checking?.abort();
+    checks.replaceChildren();
+    const selected = selection();
+    for (const field of fields) {
+      field.browse.disabled = !selected || (selected.host === 'docker.io' && !selected.namespace && !field.repository.value.includes('/'));
+      field.repository.setCustomValidity('');
+    }
+    checkTag.disabled = !selected || !tag.validity.valid;
     if (!selected) return preview.replaceChildren();
-    preview.replaceChildren(...fields.map(f => node('code', {}, path(selected) + '/' + f.repository.value + ':' + (tag.value || '<tag>'))));
+    preview.replaceChildren(...fields.map(f => {
+      const repository = f.repository.value;
+      const full = path(selected) + '/' + repository;
+      if (selected.host === 'docker.io' && full.split('/').length !== 3)
+        f.repository.setCustomValidity(selected.namespace ? 'Enter just the repository name. The namespace is already included.' : 'Enter namespace/repository.');
+      else if (full.length > 255) f.repository.setCustomValidity('Shorten the repository path to fit the 255-character limit including the host.');
+      else if (fields.some(other => other !== f && other.repository.value === repository))
+        f.repository.setCustomValidity('Use a different repository for each image.');
+      if (!f.repository.validity.valid) checkTag.disabled = true;
+      return node('code', {}, full + ':' + (tag.value || '<tag>'));
+    }));
+  }
+  async function browse(field, after, history = []) {
+    resetBrowser();
+    const selected = selection();
+    const prefix = selected.namespace || (selected.host === 'docker.io' ? field.repository.value.split('/')[0] : '');
+    const controller = new AbortController();
+    browsing = controller;
+    const { results, repository } = field;
+    results.replaceChildren(p('Reading repositories…', 'hint'));
+    try {
+      const data = await api('/registries/' + selected.id + '/browse', { after, hubNamespace: prefix }, controller.signal);
+      if (controller.signal.aborted || !results.isConnected) return;
+      results.replaceChildren(
+        selected.host === 'docker.io' ? p('Docker Hub lists public repositories only. Enter a private repository manually.', 'hint') : null,
+        data.items.length ? node('div', { class: 'explore-options' }, data.items.map(item => button(item, () => {
+          repository.value = selected.namespace ? item.slice(selected.namespace.length + 1) : item;
+          update();
+          repository.focus();
+        }))) : p(data.next ? 'No repositories in this namespace on this page.' : 'No repositories found. You can enter a name manually.', 'hint'),
+        node('div', { class: 'actions' },
+          history.length ? button('Previous page', () => browse(field, history.at(-1), history.slice(0, -1))) : null,
+          data.next ? button('Next page', () => browse(field, data.next, [...history, after])) : null,
+          button('Close list', () => { resetBrowser(); repository.focus(); })));
+    } catch (error) {
+      if (!controller.signal.aborted) results.replaceChildren(p(error.message, 'form-error'),
+        button('Try again', () => browse(field, after, history)));
+    }
+  }
+  async function check() {
+    const selected = selection();
+    const controller = new AbortController();
+    checking = controller;
+    checkTag.disabled = true;
+    checks.replaceChildren(p('Looking up tags…', 'hint'));
+    const findings = [];
+    for (const field of fields) {
+      const repository = [selected.namespace, field.repository.value].filter(Boolean).join('/');
+      try {
+        const data = await api('/registries/' + selected.id + '/browse', { repository, tag: tag.value }, controller.signal);
+        findings.push(p(field.target + ' · This tag already exists. Pushing may replace it.', 'hint'), node('code', {}, data.reference));
+      } catch {
+        findings.push(p(field.target + ' · Tag unconfirmed. It may be new or inaccessible. Check read access or choose another tag.', 'hint'));
+      }
+      if (controller.signal.aborted || !checks.isConnected) return;
+    }
+    checks.replaceChildren(...findings);
+    checkTag.disabled = false;
+  }
+  for (const field of fields) {
+    field.results = node('div', { class: 'stack', 'aria-live': 'polite' });
+    field.browse = button('Browse repositories', () => browse(field), 'text-action');
+    field.browse.setAttribute('aria-label', 'Browse repositories for ' + field.target);
   }
   for (const field of [registry, tag, ...fields.map(f => f.repository)]) field.oninput = update;
   update();
   const title = previous === undefined ? 'Build & Push' : 'Push images';
-  task(title, [label('Container registry', registry), ...fields.map(f => label('Repository for ' + f.target, f.repository)),
-    label('Tag', tag), preview, p('Only verified images will be uploaded. Existing tags may be replaced. Check repository visibility before pushing.', 'hint')],
+  task(title, [label('Container registry', registry),
+    ...fields.map(f => node('div', {}, label('Repository for ' + f.target, f.repository), f.browse, f.results)),
+    label('Tag', tag), preview, node('div', {}, checkTag, checks),
+    p('Only verified images will be uploaded. Existing tags may be replaced. Check repository visibility before pushing.', 'hint')],
     title, async () => {
       const images = fields.map(f => ({ target: f.target, repository: f.repository.value.trim() }));
-      if (new Set(images.map(i => i.repository)).size !== images.length) throw new Error('Use a different repository for each image.');
       await send({ registryId: registry.value, images, tag: tag.value });
     });
+  registry.closest('dialog')?.addEventListener('close', () => {
+    browsing?.abort();
+    checking?.abort();
+  }, { once: true });
 }
 
 export function pushPanel(ui, push) {
   const { panel, p, node, status } = ui;
   return panel('Registry push', node('div', { class: 'pills action-foot' }, status(push.status), p(push.registry.name)),
     push.message ? p(push.message, 'form-error') : null,
-    ...push.images.map(image => node('div', { class: 'push-preview action-foot' }, node('code', {}, image.reference),
-      image.digest ? p('Verified · ' + image.digest, 'hint') : p('Remote digest unconfirmed', 'hint'))));
+    ...push.images.map(image => {
+      const confirmed = image.digest && image.reference.endsWith(':' + push.tag);
+      const pinned = confirmed ? image.reference.slice(0, -push.tag.length - 1) + '@' + image.digest : null;
+      return node('div', { class: 'push-preview action-foot' }, node('code', {}, image.reference),
+        pinned ? p('Verified digest', 'hint') : p(image.digest ? 'Verified · ' + image.digest : 'Remote digest unconfirmed', 'hint'),
+        pinned ? copyValue(ui, pinned, 'Copy pinned reference') : null);
+    }));
 }

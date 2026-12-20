@@ -192,3 +192,38 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .author-steps li:not([aria-current]) { font-size: 0; }
   .author-steps li span { font-size: .78rem; }
 }
+
+.first-recipe { display: grid; gap: .75rem; }
+.first-recipe > p { color: var(--muted); max-width: 62ch; }
+.first-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .85rem; margin-block: .5rem; }
+.first-path { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; background: var(--soft); border-radius: 8px; padding: 1.1rem; }
+.first-path h3 { font-weight: 550; font-size: 1rem; }
+.first-path a { margin-top: auto; padding-top: .6rem; font-size: .9rem; }
+.first-foot, .catalog-choice { display: flex; align-items: center; justify-content: space-between; gap: .7rem; flex-wrap: wrap; }
+.catalog-choice > details { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+
+.comparison { display: grid; gap: .75rem; min-width: 0; }
+.change-list { padding: 0; list-style: none; margin: 0; max-height: 22rem; overflow: auto; }
+.change-list li { border-top: 1px solid var(--line); padding-block: .7rem; overflow-wrap: anywhere; }
+.change-list li > strong { display: block; font-size: .88rem; font-weight: 550; margin-bottom: .35rem; }
+.change-list li > div { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .3rem; padding: .18rem 0; align-items: baseline; }
+.change-list code, .copy-value code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .81rem; }
+.copy-value { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.copy-value code { flex: 1 1 14rem; min-width: 0; }
+.build-comparison { border-top: 1px solid var(--line); margin-top: .9rem; padding-top: .85rem; }
+.build-comparison summary { cursor: pointer; font-size: .9rem; font-weight: 500; }
+.build-comparison .stack { grid-template-columns: minmax(0, 1fr); }
+
+.quick-intro ol { list-style: none; padding: 0; margin: 1rem 0 0; counter-reset: step; }
+.quick-intro li { position: relative; padding-inline-start: 2.6rem; counter-increment: step; }
+.quick-intro li + li { margin-top: 1.1rem; }
+.quick-intro li::before { content: counter(step); position: absolute; inset-inline-start: 0; top: .1rem;
+  display: grid; place-items: center; width: 1.85rem; height: 1.85rem; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent-text); font-size: .88rem; font-weight: 500; }
+.quick-intro strong { font-weight: 550; font-size: .96rem; }
+.build-comparison code, .replay-steps { overflow-wrap: anywhere; }
+.build-comparison dl, .panel > .copy-value { margin-top: .75rem; }
+.replay-guide .stack { margin: .5rem 0 0; }
+.replay-guide .button { justify-self: start; }
+.replay-steps { margin: 0; padding-inline-start: 1.4rem; font-size: .92rem; }
+.replay-steps li + li { margin-top: .5rem; }
