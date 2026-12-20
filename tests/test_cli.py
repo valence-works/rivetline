@@ -109,12 +109,87 @@ class TestDistribution(unittest.TestCase):
     def write_recipe(self, *targets):
         (self.root / "recipe.json").write_text(json.dumps({"schemaVersion": 1, "source": SOURCE, "targets": targets}))
 
-    def build(self, output, *flags, lock="lock.json"):
+    def build(self, output, *flags, lock="lock.json", command="build"):
         return subprocess.run(
-            ["dotnet", str(CLI), "build", "--recipe", "recipe.json", "--output", output,
+            ["dotnet", str(CLI), command, "--recipe", "recipe.json", "--output", output,
              *(["--lock", lock] if lock is not None else []), *flags],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
             timeout=90)
+
+    def test_prepare_and_build_share_one_lock_and_declared_files(self):
+        module = self.package("Example.Module", "1.0.0")
+        with zipfile.ZipFile(module, "a") as package:
+            package.writestr("lib/net10.0/module.dll", b"fixture")
+        (self.context / "settings.json").write_text("{}")
+        (self.context / "ignored.txt").write_text("private")
+        targets = [self.target(name, packageSources=[{"directory": "feed", "include": ["Example.Module"]}])
+                   for name in ("server", "studio")]
+        plans = {"server": {"packagesTo": "/app/modules", "nuplaneTo": "/app/profile",
+                            "files": {"settings.json": "/app/settings.json"},
+                            "extract": [{"package": "Example.Module", "path": "lib/net10.0/module.dll",
+                                         "to": "/app/scan/module.dll"}],
+                            "links": {"/app/cache": "/tmp/cache"}, "environment": {"HOME": "/tmp"}},
+                 "studio": {"packagesTo": "/widgets", "preservePackageCase": ["Example.Module"]}}
+        (self.root / "profile.json").write_text(json.dumps({"assembly": plans}))
+        (self.root / "recipe.json").write_text(json.dumps(dict(schemaVersion=1, applicationProfile="profile.json",
+                                                               targets=targets)))
+        run = self.build("local", lock=None, command="prepare")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        output = self.root / "local"
+        self.assertTrue(Path(run.stdout.strip()).samefile(output / "prepare-receipt.json"))
+        self.assertFalse((self.root / "docker-calls").exists())
+        self.assertEqual({p.name for p in output.iterdir()}, {"targets", "distribution.lock.json", "prepare-receipt.json"})
+        prepared = json.loads((output / "prepare-receipt.json").read_bytes())
+        self.assertEqual([t["directory"] for t in prepared["targets"]], ["targets/server", "targets/studio"])
+        server = output / "targets/server/app"
+        self.assertEqual((server / "modules/example.module.1.0.0.nupkg").read_bytes(), module.read_bytes())
+        self.assertEqual((server / "scan/module.dll").read_bytes(), b"fixture")
+        self.assertEqual((server / "settings.json").read_text(), "{}")
+        self.assertFalse((server / "cache").is_symlink())
+        self.assertFalse(list(output.rglob("ignored.txt")))
+        self.assertFalse(list(output.rglob("Dockerfile")))
+        for name in ("nuplane.lock.json", "profile-desired.json"):
+            metadata = json.loads((server / "profile" / name).read_bytes())
+            self.assertEqual(metadata["packages"][0]["id"], "Example.Module")
+        self.assertEqual([p.name for p in (output / "targets/studio/widgets").iterdir()], ["Example.Module.1.0.0.nupkg"])
+        lock = output / "distribution.lock.json"
+        original = lock.read_bytes()
+        replay = self.build("images", "--locked", lock=lock)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        built = json.loads((self.root / "images" / self.receipt).read_bytes())
+        for key in ("application", "recipeSha256", "lockSha256"):
+            self.assertEqual(prepared[key], built[key])
+        for files, image in zip(prepared["targets"], built["targets"]):
+            for key in ("name", "platform", "baseImage", "basePlatformDigest", "packages"):
+                self.assertEqual(files[key], image[key])
+        (self.context / "settings.json").write_text("changed")
+        self.assertIn("context changed", self.build("changed", "--locked", lock=lock, command="prepare").stderr)
+        self.assertEqual(lock.read_bytes(), original)
+        self.assertFalse((self.root / "changed/prepare-receipt.json").exists())
+
+    def test_prepare_refuses_imperative_targets_load_and_unsafe_destinations(self):
+        target = self.target("server", assembly={"files": {"Dockerfile": "/app/file"}})
+        self.write_recipe(target, self.target("other"))
+        self.assertIn("declarative assembly", self.build("mixed", command="prepare").stderr)
+        self.write_recipe(target)
+        for args in (["--load"], ["--tag", "server=test:1"]):
+            self.assertIn("Only build", self.build("invalid", *args, command="prepare").stderr)
+        self.assertNotEqual(self.build("missing", "--locked", command="prepare").returncode, 0)
+        self.write_recipe(target, self.target("unsafe", assembly={"files": {"Dockerfile": "/../outside"}}))
+        self.assertNotEqual(self.build("bad", command="prepare").returncode, 0)
+        self.assertFalse((self.root / "bad/targets").exists())
+        self.assertFalse((self.root / "bad/prepare-receipt.json").exists())
+        self.assertFalse((self.root / "docker-calls").exists())
+
+    def test_prepare_rejects_overlaps_without_exposing_partial_targets(self):
+        self.package("Example.Module", "1.0.0")
+        self.write_recipe(self.target("one", assembly={}),
+                          self.target("two", packageSources=[{"directory": "feed", "include": ["Example.Module"]}],
+                                      assembly={"packagesTo": "/pkg", "files": {"Dockerfile": "/pkg/example.module.1.0.0.nupkg"}}))
+        result = self.build("collision", command="prepare")
+        self.assertIn("overlap", result.stderr)
+        self.assertFalse((self.root / "collision/prepare-receipt.json").exists())
+        self.assertFalse((self.root / "collision/targets").exists())
 
     def test_application_profile_and_extracted_files_are_locked(self):
         (self.context / "Dockerfile").unlink()
@@ -458,13 +533,16 @@ class TestDistribution(unittest.TestCase):
                 self.assertFalse((self.root / "invalid").exists())
 
     def test_sdk_contract_and_completion(self):
-        for scenario in ("fresh", "git-optional", "conflicting-source", "omitted-strict", "malformed",
+        for scenario in ("fresh", "prepare", "git-optional", "conflicting-source", "omitted-strict", "malformed",
                          "marker-cleanup", "workspace-cleanup", "preserve-original"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=self.root) as directory:
                 case = Path(directory)
                 shutil.copytree(self.context, case / "context")
                 self.write_recipe(self.target("broken" if scenario == "preserve-original" else "server"))
-                if scenario == "git-optional":
+                if scenario == "prepare":
+                    self.write_recipe(self.target("server", assembly={"files": {"Dockerfile": "/app/example"}}))
+                    shutil.copy(self.root / "recipe.json", case / "recipe.json")
+                elif scenario == "git-optional":
                     (case / "recipe.json").write_text(json.dumps(dict(schemaVersion=1, targets=[self.target("server")],
                                                                      application=dict(id="orders", version="1.2.3"))))
                 elif scenario == "malformed":

@@ -1,8 +1,9 @@
 using ValenceWorks.Rivetline;
 
-if (args is ["--help"] or ["build", "--help"])
+if (args is ["--help"] or ["build" or "prepare", "--help"])
 {
     Console.WriteLine("Usage: rivetline build --recipe FILE --output DIRECTORY [--lock FILE] [--locked] [--revision SHA] [--load [--tag TARGET=IMAGE:TAG]...]");
+    Console.WriteLine("       rivetline prepare --recipe FILE --output DIRECTORY [--lock FILE] [--locked] [--revision SHA]");
     return 0;
 }
 
@@ -16,9 +17,11 @@ Console.CancelKeyPress += (_, cancel) =>
 try
 {
     var request = ReadRequest(args);
-    IDistributionBuilder builder = new DistributionBuilder();
-    var result = await builder.BuildAsync(request, cancellation.Token);
-    Console.WriteLine(result.ReceiptPath);
+    var builder = new DistributionBuilder();
+    var receipt = args[0] == "prepare"
+        ? (await builder.PrepareAsync(request, cancellation.Token)).ReceiptPath
+        : (await builder.BuildAsync(request, cancellation.Token)).ReceiptPath;
+    Console.WriteLine(receipt);
     return 0;
 }
 catch (DistributionBuildCancelledException error)
@@ -33,7 +36,7 @@ catch (DistributionBuildException error)
 }
 catch (ArgumentException error)
 {
-    Console.Error.WriteLine($"Rivetline build failed. {error.Message}");
+    Console.Error.WriteLine($"Rivetline command failed. {error.Message}");
     return 1;
 }
 
@@ -45,8 +48,8 @@ static void PrintFailure(DistributionBuildFailure failure)
 
 static DistributionBuildRequest ReadRequest(string[] arguments)
 {
-    if (arguments.FirstOrDefault() != "build")
-        throw new ArgumentException("Use rivetline build --help.");
+    if (arguments.FirstOrDefault() is not ("build" or "prepare"))
+        throw new ArgumentException("Use rivetline --help.");
 
     var values = new Dictionary<string, string>(StringComparer.Ordinal);
     var locked = false;
@@ -81,7 +84,7 @@ static DistributionBuildRequest ReadRequest(string[] arguments)
     }
 
     if (!values.ContainsKey("--recipe") || !values.ContainsKey("--output"))
-        throw new ArgumentException("The build requires --recipe and --output.");
+        throw new ArgumentException("Specify --recipe and --output.");
     return new DistributionBuildRequest(values["--recipe"], values["--output"], values.GetValueOrDefault("--lock"), locked)
     {
         Revision = values.GetValueOrDefault("--revision"), Load = load, Tags = tags
