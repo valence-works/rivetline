@@ -71,6 +71,17 @@ async function verify(page, origin, password) {
   assert.equal(pushed.push.images[0].digest, pushed.receipt.targets[0].imageManifestDigest);
   assert.equal(pushed.push.images[0].reference, reference);
 
+  // Inspect the destination just published, without publishing it again.
+  await click('Push to registry');
+  await click('Browse repositories for ' + name);
+  await click(name + '/example');
+  assert.equal(await field('Repository for ' + name).inputValue(), 'example');
+  await click('Check existing tags');
+  await page.getByText(/This tag already exists/).waitFor();
+  await page.locator('dialog').getByText(reference.slice(0, -5) + '@' + pushed.push.images[0].digest).waitFor();
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await get(route)).push, pushed.push);
+
   await go('recipes/' + pushed.edition.id);
   await click('Review build');
   await click('Build image');

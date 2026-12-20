@@ -577,9 +577,11 @@ Check the lock hash, toolchain, source revision and each target’s base image a
 
 ## Push verified images to a container registry
 
-1. Open **Administration → Connections → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
-2. For Docker Hub, use `docker.io`, your username or organization as the namespace, and your Docker username and a write-enabled access token. For Azure Container Registry, use the registry's login server (for example `myteam.azurecr.io`) and a client ID and secret with permission to push. A namespace can prefix all repositories. Leave both credential fields empty only for registries that permit anonymous uploads.
-3. On the recipe’s final build button, open the arrow and choose **Build & Push**. You can also use **Push to registry** on a verified build. Choose a registry, enter one repository per target and a shared tag, then review the full image references before confirming. Check repository visibility and existing tags. The registry may allow the tag to be overwritten.
+1. In self-hosted Studio, open **Administration → Connections → Container registries → Add registry**. Pick a provider and give the connection a name.
+2. For **Docker Hub**, enter your username or organization as the namespace, then your Docker ID and access token. For **Azure Container Registry**, enter the login server (such as `myteam.azurecr.io`), a service principal client ID and its secret. For **Other OCI registry**, enter the HTTPS host and optional port without a scheme or path. The worker must trust its certificate. Grant read access for digest verification and write access for uploads.
+3. On the recipe’s final build button, open the arrow and choose **Build & Push**. You can also use **Push to registry** on a verified build.
+4. Choose a registry and select **Browse repositories** for each target, or enter a name directly. Studio adds the configured namespace to each name. Docker Hub lists only public repositories here. Enter private names directly, as you would for a registry that restricts listing.
+5. Enter a shared tag and review the full references and repository visibility. **Check existing tags** looks up each destination without writing to it. An unconfirmed tag may already exist if the account lacks read access. Tags can change after the check. Choose a fresh tag to avoid replacing an existing release, then confirm the push.
 
 The main Build action stays local. Studio checks every archive against the receipt before uploading and confirms each remote manifest digest. A failed push leaves the verified build available. Earlier targets may already be published. Check the per-image results, use **Update credentials** if needed, and select **Retry push** to publish again without rebuilding. Studio records the most recent attempt and never automatically resumes an interrupted push.
 
