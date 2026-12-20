@@ -11,7 +11,7 @@ async function verify(page, id, expected) {
   const read = async () => (await page.request.get(origin + path)).json();
   const before = await read();
   assert.equal(before.status, 'Verified');
-  assert.equal(before.edition.composition.preset, 'elsa-core');
+  assert.equal(before.edition.composition.preset, process.env.RIVETLINE_TEST_PRESET || 'elsa-core');
   if (expected === 'Passed') {
     await page.goto(origin + '/#/recipes/' + before.edition.id);
     await page.getByRole('button', { name: 'Review build' }).click();

@@ -231,8 +231,10 @@ internal sealed partial class Workspace
         var id = metadata?.Element(metadata.Name.Namespace + "id")?.Value.Trim() ?? "";
         var version = metadata?.Element(metadata.Name.Namespace + "version")?.Value.Trim();
         if (!PackageIdentity.IsMatch(id) || version is not { Length: <= 100 }
-            || !NuGetVersion.TryParse(version, out var exact) || exact.HasMetadata)
+            || !NuGetVersion.TryParse(version, out var exact))
             throw new InvalidDataException("The NuGet manifest has an invalid package ID or version.");
+        // NuGet strips build metadata from archive identities (e.g. 10.0.9+MySQL26.7.0).
+        // Requested versions still have to be normalized and locks verify the exact bytes.
         return new PackageSelection(id, exact.ToNormalizedString());
     }
 

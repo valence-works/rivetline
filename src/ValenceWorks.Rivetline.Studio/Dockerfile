@@ -36,6 +36,7 @@ COPY src/ValenceWorks.Rivetline.Studio/licenses/regctl.txt /usr/share/licenses/r
 COPY --from=build /studio/ .
 COPY --from=sample /sample/ /sample/
 COPY --from=startup-host /startup-host/CShells.Host.dll /sample/CShells.Host.dll
+COPY examples/elsa-core/host-contracts/ /host-contracts/
 COPY src/ValenceWorks.Rivetline.Studio/worker.sh /worker.sh
 ENV ASPNETCORE_HTTP_PORTS=8080 RIVETLINE_STUDIO_WORKER=true DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=true
 ENTRYPOINT ["/bin/bash", "/worker.sh"]

@@ -1677,8 +1677,8 @@ async function route() {
     connection(true);
     if (section === 'applications') {
       if (!settings.applicationBundles) return navigate('#/recipes');
-      breadcrumbs(section, id === 'new' ? 'Create bundle' : null);
-      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange, id === 'new');
+      breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : null);
+      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange, id);
     }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');

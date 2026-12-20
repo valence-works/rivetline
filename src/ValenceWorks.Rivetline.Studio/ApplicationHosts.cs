@@ -1,0 +1,157 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace ValenceWorks.Rivetline.Studio;
+
+// Operator-owned compatibility data describes the inputs a pinned host can load. It contains no
+// application, catalog, capability, preset or user mapping. Never run a Dockerfile from a feed.
+internal sealed record HostContract(string Product, SourceProvenance Source, string[] Platforms,
+    Dictionary<string, string> Sources, HostDefinition[] Hosts, string Primary, string Manifest, string RuntimeKind,
+    string AssetDirectory, ReadinessProbe? Readiness, Dictionary<string, string> Guidance);
+internal sealed record HostDefinition(string Id, string Label, string Image, string PackageSource, HostPin[] Pins, HostAsset[] Assets);
+internal sealed record HostPin(string Id, string Version, string Sha512, string Source, bool Optional = false)
+{
+    internal PackageArchive Archive => new(Id, Version, Sha512);
+    internal PackageSelection Selection => new(Id, Version);
+}
+internal sealed record HostAsset(string PackageId, string Entry, string Destination, string Sha256, string? RequiredBy = null);
+internal sealed record HostLookup(string Reference);
+internal sealed record HostSelection(string Reference, string Platform, Dictionary<string, Guid> Sources,
+    Dictionary<string, string> Targets, string Revision);
+internal sealed record HostScan(HostDefinition Host, string[] Enabled, string[] Disabled, DiscoveredFeature[] Features,
+    Dictionary<string, string> Archives);
+
+internal sealed partial class Workspace
+{
+    private readonly string contracts = Path.GetFullPath(config["RIVETLINE_HOST_CONTRACTS"] ?? "/host-contracts");
+
+    private (HostContract Contract, string Folder, string Revision) FindContract(string reference)
+    {
+        lock (edits) CheckInstall();
+        if (reference is null || reference.Length > 512 || !RepositoryDigest.IsMatch(reference))
+            throw new ArgumentException("Enter a full image reference pinned with @sha256 and its digest.");
+        if (Directory.Exists(contracts))
+        {
+            foreach (var directory in Directory.EnumerateDirectories(contracts))
+            {
+                var file = Path.Combine(directory, "contract.json");
+                if (!File.Exists(file)) continue;
+                var bytes = File.ReadAllBytes(file);
+                var contract = JsonSerializer.Deserialize<HostContract>(bytes, ProfileJson) ?? throw new InvalidDataException();
+                if (contract.Hosts.Any(h => h.Image == reference))
+                {
+                    // Pin the actual hosting instructions as well as the package manifest.
+                    var files = contract.Hosts.SelectMany(h => Directory.EnumerateFiles(Path.Combine(directory, h.Id)))
+                        .Order(StringComparer.Ordinal).Select(path => new
+                        {
+                            path = Path.GetRelativePath(directory, path), sha256 = Fingerprint(File.ReadAllBytes(path))
+                        });
+                    return (contract, directory, Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
+                        new { contract = Fingerprint(bytes), files, PlannerRevision })));
+                }
+            }
+        }
+        throw new ArgumentException("This image has no matching host definition on this worker. Check its digest or use a manual recipe.");
+    }
+
+    internal object MatchHosts(string reference)
+    {
+        var (contract, _, revision) = FindContract(reference);
+        return new
+        {
+            contract.Product, contract.Source, contract.Primary, contract.Platforms, contract.Guidance, revision,
+            readiness = contract.Readiness?.Path,
+            hosts = contract.Hosts.Select(h => new { h.Id, h.Label, h.Image, packages = h.Pins.Length }),
+            sources = contract.Sources.Select(s => new { key = s.Key, url = s.Value,
+                packages = contract.Hosts.Sum(h => h.Pins.Count(p => p.Source == s.Key)) }),
+            connections = PackageSources().Where(s => !s.Archived).Select(s => new { s.Name, s.Id, s.Location })
+        };
+    }
+
+    private (HostContract Contract, string Folder) ValidateSelection(HostSelection selection)
+    {
+        if (selection?.Sources is null || selection.Targets is null) throw new ArgumentException("Choose hosts and package sources.");
+        var (contract, folder, revision) = FindContract(selection.Reference);
+        if (selection.Revision != revision || !contract.Platforms.Contains(selection.Platform) ||
+            !contract.Hosts.Select(h => h.Id).ToHashSet().SetEquals(selection.Targets.Keys) ||
+            !contract.Sources.Keys.ToHashSet().SetEquals(selection.Sources.Keys))
+            throw new ArgumentException("Review the matching images, platform and feeds again.");
+        var names = selection.Targets.Values.Select(n => Label(n, "host")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (names.Count != contract.Hosts.Length) throw new ArgumentException("Use a different name for each host.");
+        return (contract, folder);
+    }
+
+    internal async Task<object> DiscoverHostsAsync(HostSelection selection, CancellationToken token)
+    {
+        await applicationGate.WaitAsync(token);
+        try
+        {
+            var (contract, folder) = ValidateSelection(selection);
+            // Empty IDs mean the user explicitly chose the displayed public source. Reuse an
+            // anonymous connection on retry, never silently send an existing credential.
+            foreach (var (key, url) in contract.Sources)
+            {
+                if (selection.Sources[key] != Guid.Empty) continue;
+                var saved = PackageSources().FirstOrDefault(s => !s.Archived && !s.Authenticated && s.Location == url);
+                saved ??= await CreateSourceAsync(new(key, FeedKind.NuGet, url), token);
+                selection.Sources[key] = saved.Id;
+            }
+            var scans = await ScanHostsAsync(contract, folder, selection, token);
+            ValidateSelection(selection);
+            foreach (var host in contract.Hosts)
+            {
+                if (BaseImages().Any(b => !b.Archived && b.Reference == host.Image && b.Platforms.Contains(selection.Platform))) continue;
+                RegisterBase(new(contract.Product + " " + selection.Targets[host.Id], host.Image, contract.Platforms));
+            }
+            return new
+            {
+                selection,
+                hosts = scans.Select(s => new
+                {
+                    s.Host.Id, s.Enabled, s.Disabled, s.Features, packages = s.Host.Pins,
+                    assets = s.Host.Assets.Where(a => s.Host.Pins.Any(p => p.Optional && p.Id == a.PackageId))
+                })
+            };
+        }
+        finally { applicationGate.Release(); }
+    }
+
+    private async Task<HostScan[]> ScanHostsAsync(HostContract contract, string folder, HostSelection selection, CancellationToken token)
+    {
+        var sources = PackageSources().Where(s => !s.Archived).ToDictionary(s => s.Id);
+        if (selection.Sources.Values.Any(id => !sources.ContainsKey(id))) throw new ArgumentException("Select active sources and discover packages again.");
+        var rules = SourceRules();
+        foreach (var pin in contract.Hosts.SelectMany(host => host.Pins))
+        {
+            var source = sources[selection.Sources[pin.Source]];
+            if (PackageInTrash(source, pin.Selection)) throw new ArgumentException($"Restore {pin.Id} from Trash first.");
+            var rule = MatchingRule(rules, pin.Id);
+            if (rule is not null && rule.Pattern != "*" && rule.SourceId != source.Id)
+                throw new ArgumentException($"Choose the configured trusted source for {pin.Id}.");
+        }
+        var scans = new List<HostScan>();
+        foreach (var host in contract.Hosts)
+        {
+            var shell = JsonNode.Parse(File.ReadAllBytes(Path.Combine(folder, host.Id, "shells.json")))!;
+            var flags = shell["CShells"]!["Shells"]!.AsObject().Single().Value!["Features"]!.AsObject();
+            var enabled = flags.Where(k => k.Value?.GetValueKind() != JsonValueKind.False).Select(k => k.Key).Order(StringComparer.Ordinal).ToArray();
+            var disabled = flags.Select(k => k.Key).Except(enabled).Order(StringComparer.Ordinal).ToArray();
+            var archives = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+            await Parallel.ForEachAsync(host.Pins, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 6 },
+                async (pin, ct) =>
+                {
+                    var source = sources[selection.Sources[pin.Source]];
+                    var path = await AcquirePackageAsync(source, pin.Selection, ct);
+                    if (HashPackage(path) != "sha512:" + pin.Sha512 || !SamePackage(ReadPackage(path), pin.Selection))
+                        throw new ArgumentException($"The bytes for {pin.Id} {pin.Version} from {source.Name} do not match this host. Check the source.");
+                    archives[pin.Id] = path;
+                });
+            var features = host.Pins.SelectMany(pin => InspectArchive(pin.Archive, archives[pin.Id], contract: contract).Features)
+                .OrderBy(f => f.Id, StringComparer.Ordinal).ToArray();
+            if (features.DistinctBy(f => f.Id).Count() != features.Length)
+                throw new ArgumentException($"Multiple packages declare the same feature for {host.Label}.");
+            scans.Add(new(host, enabled, disabled, features, new(archives)));
+        }
+        return scans.ToArray();
+    }
+}
