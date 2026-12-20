@@ -22,7 +22,7 @@ internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOff
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
-    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, GitRecipes? git = null)
+    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, bool connectionOwner = false, GitRecipes? git = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -43,8 +43,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         application = Presentation(),
         applicationBundles = features?.ApplicationBundles == true,
         templates = TemplateSettings(),
-        gitRecipes = features?.GitSync == true,
-        registryPublishing = features?.RegistryPublishing == true,
+        cloudConnections = hostedWorkspace,
+        gitRecipes = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:GitSync") : features?.GitSync == true,
+        registryPublishing = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:RegistryPublishing") : features?.RegistryPublishing == true,
         runtimeValidation = features?.RuntimeValidation == true,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",

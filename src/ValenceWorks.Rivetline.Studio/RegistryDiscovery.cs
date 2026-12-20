@@ -15,6 +15,12 @@ internal sealed partial class Workspace
         // The empty ID is a public Docker Hub lookup. Never send saved credentials to the Hub catalog API.
         var registry = id == Guid.Empty ? new RegistryEntry(id, "Docker Hub", "docker.io", "", false)
             : Read<RegistryEntry>(RegistryPath(id));
+        return await BrowseRegistryAsync(registry, query, clients, () => RegistryClient.Config(registry, RegistryCredentials), token);
+    }
+
+    internal static async Task<object> BrowseRegistryAsync(RegistryEntry registry, RegistryQuery query, IHttpClientFactory clients,
+        Func<string> configuration, CancellationToken token)
+    {
         var hub = registry.Host == "docker.io";
         var prefix = registry.Namespace.Length > 0 ? registry.Namespace : hub ? query.HubNamespace ?? "" : "";
         if (prefix.Length > 0 && !Repository(prefix)) throw new ArgumentException("Enter a lowercase repository namespace.");
@@ -39,7 +45,7 @@ internal sealed partial class Workspace
                 return new { items = names, next = doc.RootElement.GetProperty("next").ValueKind == JsonValueKind.String ? (page + 1).ToString() : null };
             }
 
-            var config = RegistryClient.Config(registry, RegistryCredentials);
+            var config = configuration();
             async Task<object> List(string command, string path, Func<string, bool> valid)
             {
                 var args = new List<string> { command, "ls", path, "--limit", (size + 1).ToString() };

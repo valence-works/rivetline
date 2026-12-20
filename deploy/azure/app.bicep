@@ -9,6 +9,9 @@ param batchVmSize string = 'Standard_D2s_v3'
 param workerImageBlob string
 param workerGalleryImage string = ''
 param predictiveWorkers bool = false
+param gitSync bool = false
+param registryPublishing bool = false
+param connectionWorkspaces string = ''
 param publicOrigin string
 param oidcIssuer string
 param oidcClientId string
@@ -88,6 +91,9 @@ resource application 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'Cloud__WorkerImageBlob', value: workerImageBlob }
             { name: 'Cloud__WorkerGalleryImage', value: workerGalleryImage }
             { name: 'Cloud__PredictiveWorkers', value: string(predictiveWorkers) }
+            { name: 'Cloud__GitSync', value: string(gitSync) }
+            { name: 'Cloud__RegistryPublishing', value: string(registryPublishing) }
+            { name: 'Cloud__ConnectionWorkspaces', value: connectionWorkspaces }
           ], hostedFeeds)
           resources: {
             cpu: json('1.0')

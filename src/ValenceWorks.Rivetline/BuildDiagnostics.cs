@@ -7,7 +7,8 @@ public enum DistributionBuildPhase
     BaseResolution,
     Assembly,
     ArtifactVerification,
-    Completion
+    Completion,
+    DockerImport
 }
 
 public enum DistributionFailureCategory

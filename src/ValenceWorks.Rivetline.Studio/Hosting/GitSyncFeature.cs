@@ -12,6 +12,13 @@ public sealed class GitSyncFeature : IWorkerFeature
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
+        api.MapGet("/git-repositories/builds/{buildId:guid}", (Guid buildId, Workspace workspace) =>
+            workspace.ReadGitBuildRecipe(buildId));
+        MapGit(api);
+    }
+
+    internal static void MapGit(RouteGroupBuilder api)
+    {
         api.MapGet("/git-repositories", (GitRecipes git) => git.GitLinks());
         api.MapPost("/git-repositories", (GitLinkInput input, GitRecipes git, CancellationToken token) =>
             git.LinkGitAsync(input, token));

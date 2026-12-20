@@ -14,6 +14,9 @@ public sealed record DistributionBuildRequest(string RecipePath, string OutputDi
 {
     /// <summary>Optional checkout recorded by the caller without modifying a locked recipe.</summary>
     public SourceProvenance? Source { get; init; }
+    public string? Revision { get; init; }
+    public bool Load { get; init; }
+    public IReadOnlyDictionary<string, string>? Tags { get; init; }
 }
 public sealed record DistributionBuildResult(string LockPath, string ReceiptPath, DistributionBuildReceipt Receipt);
 public sealed record DistributionBuildReceipt(
@@ -46,7 +49,8 @@ internal sealed record ApplicationIdentity(string Id, string? Version = null);
 internal sealed record DistributionRecipe(int SchemaVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SourceProvenance? Source,
     IReadOnlyList<TargetRecipe> Targets,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ApplicationIdentity? Application = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ApplicationIdentity? Application = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ApplicationProfile = null);
 internal sealed record TargetRecipe(
     string Name,
     string Platform,
@@ -58,8 +62,19 @@ internal sealed record TargetRecipe(
     string? NuGetConfig = null,
     string? PackageFeed = null,
     string? PackageInventory = null,
-    string TargetFramework = "net10.0");
-internal sealed record DistributionLock(int SchemaVersion, string RecipeSha256, IReadOnlyList<TargetLock> Targets);
+    string TargetFramework = "net10.0",
+    IReadOnlyList<ArchiveSource>? PackageSources = null,
+    AssemblyPlan? Assembly = null);
+
+internal sealed record ArchiveSource(string? Directory = null, string? Inventory = null, string? Image = null,
+    string[]? Include = null, string? NuGetCache = null);
+internal sealed record AssemblyPlan(string? PackagesTo = null, string? NuplaneTo = null,
+    Dictionary<string, string>? Files = null, PackageFile[]? Extract = null,
+    Dictionary<string, string>? Links = null, Dictionary<string, string>? Environment = null,
+    string[]? Entrypoint = null, string[]? PreservePackageCase = null);
+internal sealed record PackageFile(string Package, string Path, string To);
+
+internal sealed record DistributionLock(int SchemaVersion, string RecipeSha256, IReadOnlyList<TargetLock> Targets, string? Revision = null);
 internal sealed record TargetLock(
     string Name,
     string Platform,

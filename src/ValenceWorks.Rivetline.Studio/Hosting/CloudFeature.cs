@@ -16,6 +16,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
     public void ConfigureServices(IServiceCollection services)
     {
         builder.AddCloudAccounts();
+        CloudConnectionRoutes.Add(builder);
         var protection = services.AddDataProtection().SetApplicationName("Rivetline.Studio.Cloud");
         services.AddHttpContextAccessor();
         services.AddSingleton<CloudWorkspaceAccess>();
@@ -101,6 +102,17 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 context.Items[CloudWorkspaceAccess.WorkspaceKey] = workspace.Id;
                 context.Items[CloudWorkspaceAccess.OwnerKey] = workspace.Role == CloudAccounts.Owner;
                 var workspaceLock = context.RequestServices.GetRequiredService<CloudWorkspaceLock>();
+                if (context.GetEndpoint()?.Metadata.GetMetadata<CloudConnectionRoutes>() is not null)
+                {
+                    if (workspace.Role != CloudAccounts.Owner || !CloudConnections.Enabled(app.Configuration, workspace.Id))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
+                    }
+                    // Connection operations never open or rewrite the workspace ZIP.
+                    await workspaceLock.RunAsync(workspace.Id, () => next(context), context.RequestAborted, connections: true);
+                    return;
+                }
                 await workspaceLock.RunAsync(workspace.Id, async () =>
                 {
                     if (context.RequestServices.GetService<CloudWorkspaceFiles>() is { } files)
@@ -118,6 +130,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         app.UseStaticFiles();
 
         var api = CoreFeature.MapWorkspaceApi(app, "/api/w/{workspaceId:guid}");
+        CloudConnectionRoutes.Map(app, api);
         if (app.Environment.IsDevelopment())
         {
             CoreFeature.MapWorkspaceBuilds(api);

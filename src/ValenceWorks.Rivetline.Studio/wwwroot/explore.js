@@ -3,7 +3,7 @@ import { pilotEntries } from './catalog.js';
 import { capabilityKey, provides } from './capabilities.js';
 import { contributionList } from './contributions.js';
 import { features } from './features.js';
-import { register } from './registries.js';
+import { providers, register } from './registries.js';
 
 const root = '#/explore/';
 const tabs = { images: 'Images', packages: 'Packages', features: 'Features', capabilities: 'Capabilities' };
@@ -50,7 +50,7 @@ async function images(ui, page, params) {
   choose.value = selected.id;
   choose.onchange = () => navigate(root + 'images?registry=' + choose.value);
   const connect = button('Connect registry', () => {
-    const provider = node('select', {}, ['Docker Hub', 'Azure Container Registry', 'Other OCI registry'].map(s => new Option(s, s)));
+    const provider = node('select', {}, providers(ui).map(s => new Option(s, s)));
     ui.task('Connect a registry', [ui.label('Provider', provider),
       p('Use read access to browse private images. Publishing requires write access.', 'hint')], 'Continue', () => {
       setTimeout(() => register(ui, null, r => navigate(root + 'images?registry=' + r.id), provider.value), 0);
@@ -125,12 +125,18 @@ async function images(ui, page, params) {
   }
 }
 
-function packages(ui, page, params) {
+function packages(ui, page, params, drafts = new Map()) {
   const { node, p, state, link, button, navigate, connectFeed, browsePackages, sourceType } = ui;
   const sources = state.sources.filter(s => !s.archived && !s.builtIn);
   const source = sources.find(s => s.id === params.get('source')) ?? sources[0];
   const choose = node('select', { 'aria-label': 'Package source' }, sources.map(s => new Option(s.name, s.id)));
-  choose.onchange = () => navigate(root + 'packages?source=' + choose.value);
+  choose.onchange = () => {
+    generation++;
+    const next = new URLSearchParams({ source: choose.value });
+    history.replaceState(history.state, '', root + 'packages?' + next);
+    packages(ui, page, next, drafts);
+    page.querySelector('select')?.focus({ preventScroll: true });
+  };
   const details = node('div', { class: 'explore-surface stack', hidden: true, 'aria-live': 'polite' });
   const actions = node('div', { class: 'actions' }, button('Connect feed', connectFeed),
     ui.cloud ? null : button('Connect folder', ui.connectFolder), link('Manage sources', '#/sources'));
@@ -139,7 +145,22 @@ function packages(ui, page, params) {
       : 'Search a NuGet feed, browse a mounted folder or upload package archives.', 'hint'), actions));
   choose.value = source.id;
   let generation = 0;
-  const catalog = browsePackages(source, null, undefined, async item => {
+  const selection = state.settings.templates.manual ? drafts.get(source.id) ?? new Map() : null;
+  if (selection) drafts.set(source.id, selection);
+  const create = selection && button('Create recipe from selection', () => {
+    const query = new URLSearchParams({ source: source.id });
+    for (const { id, version } of selection.values()) {
+      query.append('package', id);
+      query.append('version', version);
+    }
+    navigate('#/recipes/new?' + query);
+  }, 'primary');
+  if (create) create.hidden = !selection.size;
+  const catalog = browsePackages(source, selection, () => {
+    generation++;
+    details.hidden = true;
+    create.hidden = !selection.size;
+  }, async item => {
     const turn = ++generation;
     details.hidden = false;
     details.replaceChildren(p('Inspecting ' + item.id + '…', 'hint'));
@@ -197,9 +218,11 @@ function packages(ui, page, params) {
         body.append(p(e.message, 'form-error'));
       }
     }
-  });
+  }, create);
   page.replaceChildren(node('div', { class: 'explore-bar' }, choose, p(sourceType(source), 'hint'), actions), details,
-    node('div', { class: 'explore-surface' }, catalog));
+    node('div', { class: 'explore-surface' },
+      selection ? p('Choose packages from one source. Switch back to see your selections. Dependencies can come from other trusted sources.', 'hint') : null,
+      catalog));
 }
 
 async function profilesFor({ api }) {

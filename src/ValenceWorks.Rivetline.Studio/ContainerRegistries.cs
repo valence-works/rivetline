@@ -29,7 +29,7 @@ internal sealed partial class Workspace
     private static bool Repository(string? path) => path is { Length: > 0 and <= 240 } &&
         Regex.IsMatch(path, @"\A[a-z0-9]+(?:(?:[._/]|__|-+)[a-z0-9]+)*\z", RegexOptions.NonBacktracking);
 
-    internal RegistryEntry Register(RegisterRegistry input)
+    internal static RegistryEntry ValidateRegistry(RegisterRegistry input)
     {
         var host = input.Host?.Trim().ToLowerInvariant();
         if (host is not { Length: > 0 and <= 253 } ||
@@ -41,7 +41,12 @@ internal sealed partial class Workspace
         var prefix = input.Namespace?.Trim() ?? "";
         if (prefix.Length > 0 && !Repository(prefix))
             throw new ArgumentException("Enter a lowercase namespace such as team or team/apps.");
-        var entry = new RegistryEntry(Guid.NewGuid(), Label(input.Name, "registry"), host, prefix, input.Credentials is not null);
+        return new RegistryEntry(Guid.NewGuid(), Label(input.Name, "registry"), host, prefix, input.Credentials is not null);
+    }
+
+    internal RegistryEntry Register(RegisterRegistry input)
+    {
+        var entry = ValidateRegistry(input);
         lock (edits)
         {
             if (Registries().Any(r => r.Name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)))
@@ -75,7 +80,11 @@ internal sealed partial class Workspace
 
     private ImagePush PreparePush(PushRequest input, IEnumerable<string> targets, PushStatus status)
     {
-        var registry = Read<RegistryEntry>(RegistryPath(input.RegistryId));
+        return ValidatePush(Read<RegistryEntry>(RegistryPath(input.RegistryId)), input, targets, status);
+    }
+
+    internal static ImagePush ValidatePush(RegistryEntry registry, PushRequest input, IEnumerable<string> targets, PushStatus status)
+    {
         if (input.Tag is null || !Regex.IsMatch(input.Tag, @"\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z"))
             throw new ArgumentException("Enter a valid image tag of up to 128 characters.");
         if (input.Images is not { Length: > 0 } || input.Images.Any(i => i is null || !Repository(i.Repository)) ||
@@ -115,11 +124,17 @@ internal sealed class RegistrySecrets(string directory, IDataProtectionProvider 
     private IDataProtector Protector(RegistryEntry entry) =>
         protection.CreateProtector("Rivetline registry v1", entry.Id.ToString("N"), entry.Host);
 
-    internal void Save(RegistryEntry entry, FeedCredentials credentials)
+    internal static FeedCredentials Validate(FeedCredentials? credentials)
     {
-        if (string.IsNullOrWhiteSpace(credentials.Username) || credentials.Username.Length > 256 ||
+        if (credentials is null || string.IsNullOrWhiteSpace(credentials.Username) || credentials.Username.Length > 256 ||
             string.IsNullOrWhiteSpace(credentials.Secret) || credentials.Secret.Length > 16384)
             throw new ArgumentException("Provide both a username and an access token.");
+        return credentials;
+    }
+
+    internal void Save(RegistryEntry entry, FeedCredentials credentials)
+    {
+        Validate(credentials);
         Directory.CreateDirectory(directory);
         var path = FilePath(entry.Id);
         var temp = path + ".tmp";

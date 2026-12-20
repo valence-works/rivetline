@@ -2,7 +2,7 @@ using ValenceWorks.Rivetline;
 
 if (args is ["--help"] or ["build", "--help"])
 {
-    Console.WriteLine("Usage: rivetline build --recipe FILE --output DIRECTORY [--lock FILE] [--locked]");
+    Console.WriteLine("Usage: rivetline build --recipe FILE --output DIRECTORY [--lock FILE] [--locked] [--revision SHA] [--load [--tag TARGET=IMAGE:TAG]...]");
     return 0;
 }
 
@@ -50,6 +50,8 @@ static DistributionBuildRequest ReadRequest(string[] arguments)
 
     var values = new Dictionary<string, string>(StringComparer.Ordinal);
     var locked = false;
+    var load = false;
+    var tags = new Dictionary<string, string>();
     for (var index = 1; index < arguments.Length; index++)
     {
         var option = arguments[index];
@@ -59,7 +61,19 @@ static DistributionBuildRequest ReadRequest(string[] arguments)
             continue;
         }
 
-        if (option is not ("--recipe" or "--lock" or "--output") ||
+        if (option == "--load" && !load)
+        {
+            load = true;
+            continue;
+        }
+        if (option == "--tag" && index + 1 < arguments.Length)
+        {
+            var parts = arguments[++index].Split('=', 2);
+            if (parts.Length != 2 || !tags.TryAdd(parts[0], parts[1]))
+                throw new ArgumentException("Use --tag TARGET=IMAGE:TAG once per target.");
+            continue;
+        }
+        if (option is not ("--recipe" or "--lock" or "--output" or "--revision") ||
             index + 1 == arguments.Length ||
             arguments[index + 1].StartsWith("--", StringComparison.Ordinal) ||
             !values.TryAdd(option, arguments[++index]))
@@ -68,5 +82,8 @@ static DistributionBuildRequest ReadRequest(string[] arguments)
 
     if (!values.ContainsKey("--recipe") || !values.ContainsKey("--output"))
         throw new ArgumentException("The build requires --recipe and --output.");
-    return new DistributionBuildRequest(values["--recipe"], values["--output"], values.GetValueOrDefault("--lock"), locked);
+    return new DistributionBuildRequest(values["--recipe"], values["--output"], values.GetValueOrDefault("--lock"), locked)
+    {
+        Revision = values.GetValueOrDefault("--revision"), Load = load, Tags = tags
+    };
 }

@@ -81,6 +81,8 @@ try
               settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
         Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
         _ = app.Services.GetRequiredService<BuildQueue>();
+        if (git && !registry && !validation && !bundles)
+            GitRecipeCheck.Run(workspace, root.FullName);
         if (!git && !registry && !validation && !bundles)
             await CheckDisabledRestartAsync(app, workspace);
     }
@@ -108,7 +110,21 @@ try
     await using (var missingPolicy = incomplete.Build())
         Reject<InvalidOperationException>(() => cloudOnly.Configure(missingPolicy));
 
-    await using var hosted = StudioHosting.Build(Builder(cloud: true));
+    for (var mask = 0; mask < 4; mask++)
+    {
+        var featureBuilder = Builder(cloud: true, production: true);
+        featureBuilder.Configuration["Cloud:GitSync"] = ((mask & 1) != 0).ToString();
+        featureBuilder.Configuration["Cloud:RegistryPublishing"] = ((mask & 2) != 0).ToString();
+        await using var cloud = StudioHosting.Build(featureBuilder);
+        Check(HasRoute(cloud, "/api/w/{workspaceId:guid}/git-repositories") == ((mask & 1) != 0) &&
+            HasRoute(cloud, "/api/w/{workspaceId:guid}/builds/{id:guid}/push") == ((mask & 2) != 0) &&
+            !HasRoute(cloud, "/api/registries"), "Hosted connection flags");
+    }
+    var connected = Builder(cloud: true);
+    connected.Configuration["Cloud:GitSync"] = connected.Configuration["Cloud:RegistryPublishing"] = "true";
+    var connections = new CloudConnectionCheck();
+    connected.Services.AddSingleton<IStartupFilter>(connections);
+    await using var hosted = StudioHosting.Build(connected);
     Check(HasRoute(hosted, "/cloud") && HasRoute(hosted, "/api/w/{workspaceId:guid}/settings")
         && !HasRoute(hosted, "/api/application-bundles/prepare") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/application-bundles/authoring")
         && !HasRoute(hosted, "/api/application-bundles/review") && !HasRoute(hosted, "/api/w/{workspaceId:guid}/application-bundles/install")
@@ -156,6 +172,7 @@ try
         Check((await http.GetAsync("/cloud/workspaces")).StatusCode == HttpStatusCode.Unauthorized, "Workspace list access");
         Check((await http.GetAsync($"/api/w/{Guid.NewGuid()}/settings")).StatusCode == HttpStatusCode.Unauthorized, "Workspace access");
         await CheckCapacityAsync(hosted.Services, policy);
+        await connections.RunAsync(http, hosted.Services);
         Console.WriteLine("Passed cloud startup, anonymous access checks and PostgreSQL quota races.");
     }
     finally
@@ -427,6 +444,7 @@ static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, boo
     var hosted = services.GetServices<IHostedService>().ToArray();
     Check(HasRoute(app, "/api/git-repositories") == git &&
           HasRoute(app, "/api/git-repositories/{id:guid}/recipe") == git &&
+          HasRoute(app, "/api/git-repositories/builds/{buildId:guid}") == git &&
           (services.GetService<GitRecipes>() is not null) == git, "Git Sync composition");
     Check(HasRoute(app, "/api/registries") == registry &&
           HasRoute(app, "/api/registries/{id:guid}/browse") == registry &&

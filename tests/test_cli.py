@@ -31,6 +31,9 @@ if command == 'version':
 if command == 'inspect':
     print('Name: test-builder\nBuildKit version: v0.35.1')
     sys.exit(0)
+if 'RIVETLINE_TEST_CONTEXT' in os.environ:
+    assert not (p / 'context/ignored.txt').exists()
+    pathlib.Path(os.environ['RIVETLINE_TEST_CONTEXT']).write_bytes((p / 'Dockerfile').read_bytes())
 with open(p.parent.parent.parent / 'docker-calls', 'a', encoding='utf-8') as calls:
     calls.write(p.name + '\n')
 if p.name == 'slow':
@@ -112,6 +115,144 @@ class TestDistribution(unittest.TestCase):
              *(["--lock", lock] if lock is not None else []), *flags],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
             timeout=90)
+
+    def test_application_profile_and_extracted_files_are_locked(self):
+        (self.context / "Dockerfile").unlink()
+        (self.context / "settings.json").write_text("{}")
+        (self.context / "ignored.txt").write_text("not copied")
+        self.package("Example.Module", "1.0.0")
+        target = self.target("api", packageSources=[{"directory": "feed", "include": ["Example.Module"]}])
+        profile = {"targets": {"api": "API"}, "assembly": {"api": {
+            "packagesTo": "/app/modules", "nuplaneTo": "/app",
+            "files": {"settings.json": "/app/settings.json"},
+            "extract": [{"package": "Example.Module", "path": "lib/net10.0/_._", "to": "/app/scan/marker"}],
+            "preservePackageCase": ["Example.Module"], "environment": {"HOME": "/tmp"},
+            "links": {"/app/cache": "/tmp/cache"}, "entrypoint": ["dotnet", "Host.dll"]}}}
+        self.write_recipe(target)
+        recipe = self.root / "recipe.json"
+        recipe.write_text(json.dumps({**json.loads(recipe.read_bytes()), "applicationProfile": "application.json"}))
+        path = self.root / "application.json"
+        path.write_text(json.dumps(profile))
+        self.env["RIVETLINE_TEST_CONTEXT"] = str(self.root / "instructions")
+        first = self.build("fresh")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        instructions = (self.root / "instructions").read_text()
+        self.assertIn("/app/modules/Example.Module.1.0.0.nupkg", instructions)
+        self.assertIn("/app/scan/marker", instructions)
+        self.assertIn("profile-desired.json", instructions)
+        self.assertNotIn("ignored.txt", instructions)
+        self.assertIn('ENTRYPOINT ["dotnet","Host.dll"]', instructions)
+        (self.context / "ignored.txt").write_text("irrelevant change")
+        self.assertEqual(self.build("same", "--locked").returncode, 0)
+        profile["assembly"]["api"]["environment"]["HOME"] = "/var/tmp"
+        path.write_text(json.dumps(profile))
+        self.assertIn("context changed", self.build("changed", "--locked").stderr)
+
+    def test_validated_local_package_hash_is_required_and_checked(self):
+        archive = self.package("Vendor.Widget", "2.0.0")
+        inventory = self.root / "verified.json"
+        def write(digest):
+            inventory.write_text(json.dumps({"packages": [
+                {"id": "Vendor.Widget", "version": "2.0.0", "sha512": digest}]}))
+        self.write_recipe(self.target("web", packageSources=[dict(directory="feed", inventory="verified.json")]))
+        write("00" * 64)
+        self.assertIn("Archive hash changed", self.build("bad").stderr)
+        write(hashlib.sha512(archive.read_bytes()).hexdigest())
+        first = self.build("good")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        archive.write_bytes(archive.read_bytes() + b"changed")
+        write(hashlib.sha512(archive.read_bytes()).hexdigest())
+        self.assertIn("differ from the distribution lock", self.build("changed", "--locked").stderr)
+
+    def test_ambiguous_or_missing_curated_inputs_are_rejected(self):
+        self.package("Example.Module", "1.0.0")
+        for index, sources in enumerate((
+            [dict(directory="feed"), dict(directory="feed")],
+            [dict(directory="feed", include=["Missing"])],
+            [dict(image="example.invalid/base:latest", directory="/packages", inventory="/inventory.json")],
+        )):
+            with self.subTest(sources=sources):
+                self.write_recipe(self.target("web", packageSources=sources))
+                self.assertNotEqual(self.build("invalid" + str(index)).returncode, 0)
+                self.assertFalse((self.root / "docker-calls").exists())
+
+    def test_declared_file_paths_are_bounded(self):
+        for i, plan in enumerate((
+            dict(files={"../recipe.json": "/app/file"}),
+            dict(files={"Dockerfile": "/app/../file"}),
+            dict(links={"/app/logs": "/tmp/logs\nRUN false"}),
+            dict(environment={"VAR": "a\nRUN false"}),
+            dict(extract=[dict(package="Missing", path="file", to="/opt/file")]),
+        )):
+            self.write_recipe(self.target("web", assembly=plan))
+            result = self.build("bad" + str(i))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((self.root / "docker-calls").exists())
+
+    def test_git_revision_is_resolved_and_bound_to_the_lock(self):
+        self.write_recipe(self.target("worker"))
+        path = self.root / "recipe.json"
+        pinned = path.read_bytes()
+        self.assertNotEqual(self.build("immutable", "--revision", "b"*40).returncode, 0)
+        path.write_text(json.dumps({**json.loads(pinned), "source": {**SOURCE, "revision": "git"}}))
+        for args in (["init", "-q"], ["add", "recipe.json"],
+                     ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                      "commit", "--no-gpg-sign", "-qm", "test"]):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        first = self.build("fresh")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads((self.root / "lock.json").read_bytes())["revision"], head)
+        self.assertEqual(self.build("replay", "--locked", "--revision", head).returncode, 0)
+        self.assertNotEqual(self.build("drift", "--locked", "--revision", "f"*40).returncode, 0)
+
+    def test_load_failure_never_commits_a_receipt(self):
+        self.write_recipe(self.target("api"))
+        skopeo = self.root / "bin/skopeo"
+        skopeo.write_text("#!/bin/sh\nexit 14\n")
+        skopeo.chmod(0o700)
+        result = self.build("failed-import", "--load", "--tag", "api=localhost/demo:1")
+        self.assertIn("DockerImport", result.stderr)
+        self.assertFalse((self.root / "failed-import" / self.receipt).exists())
+
+    def test_default_load_tag_uses_revision_or_content(self):
+        skopeo = self.root / "bin/skopeo"
+        tag = self.root / "import-args"
+        self.env["IMPORT_ARGS"] = str(tag)
+        skopeo.write_text('#!/bin/sh\necho "$@" > "$IMPORT_ARGS"\nexit 14\n')
+        skopeo.chmod(0o700)
+        for name, source in [("standalone", {}), ("checkout", {"source": SOURCE})]:
+            (self.root / "recipe.json").write_text(json.dumps({
+                "schemaVersion": 1, **source, "targets": [self.target("api")]}))
+            self.assertEqual(self.build(name, lock=None).returncode, 0)
+            receipt = json.loads((self.root / name / self.receipt).read_bytes())
+            seed = SOURCE["revision"] if source else receipt["application"]["contentSha256"].split(":")[1]
+            result = self.build(name + "-load", "--load", "--locked", lock=name + "/distribution.lock.json")
+            self.assertIn("DockerImport", result.stderr)
+            self.assertIn("docker-archive:import.tar:api:" + seed[:12], tag.read_text())
+            self.assertFalse((self.root / (name + "-load") / self.receipt).exists())
+
+    def test_tag_selection_requires_known_distinct_targets(self):
+        self.write_recipe(self.target("api"), self.target("web"))
+        for index, args in enumerate((["--tag", "web=example:1"], ["--load", "--tag", "other=example:1"],
+                                      ["--load", "--tag", "api=example:1", "--tag", "web=example:1"])):
+            self.assertNotEqual(self.build("badtag" + str(index), *args).returncode, 0)
+            self.assertFalse((self.root / "docker-calls").exists())
+
+    def test_cached_archives_require_matching_sha256(self):
+        archive = self.package("Feature", "1.0.0")
+        cache = self.root / "cache"
+        directory = cache / "feature/1.0.0"
+        directory.mkdir(parents=True)
+        self.env["NUGET_PACKAGES"] = str(cache)
+        pin = self.root / "dependencies.json"
+        pin.write_text(json.dumps({"feature": dict(version="1.0.0", sha256=hashlib.sha256(archive.read_bytes()).hexdigest())}))
+        file = archive.rename(directory / archive.name)
+        self.write_recipe(self.target("api", packageSources=[dict(nuGetCache="dependencies.json")]))
+        result = self.build("fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        file.write_bytes(b"changed")
+        self.assertIn("Cached package hash differs", self.build("changed", "--locked").stderr)
 
     def test_locked_preflight_rejects_missing_or_changed_package_before_any_docker(self):
         package_id = "Elsa.ActorFoundation.BuiltIn.Hosting"

@@ -10,6 +10,38 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## From a first build to CI
+
+Choose **Recipes → Customize Hello** for a first build without credentials. Once the build is verified, download its CI bundle and open **Replay in CI → Set up a build pipeline**. The [pipeline guide](studio.md#replay-a-studio-build-in-ci) covers GitHub Actions and Azure DevOps. Use a private repository that can hold the package files. Use the publishing instructions on the build to promote the original archives from your own runner.
+
+The Azure Preview deployment requests a worker when you press **Build image**. Opening review does not start a VM in this configuration.
+
+## Workspace connections
+
+When the operator enables connections for your workspace, its **Owner** can manage and use them. Members can keep creating recipes and running builds. A member can see the published reference in build history but cannot browse linked repositories or registries, commit, publish, or change credentials.
+
+### Work with Git
+
+1. Open **Git repositories → Link repository**. Use an HTTPS clone URL such as `https://github.com/team/distributions.git` or `https://dev.azure.com/team/project/_git/distributions`. Choose an existing branch and folder, usually `recipes`.
+2. Expand **Access token** for a private repository or to commit. Use a dedicated account with the smallest repository permissions required. Enter the username and token separately. Signing in to Studio with GitHub does not grant repository access.
+3. Open or create a recipe file. Review the diff, destination and branch before **Commit and push**. A push can start the repository’s CI. If the branch changes, review the newer version with your draft before committing. Use a working branch for protected repositories.
+4. To save the exact recipe from a verified build, use **Save recipe to Git** on the build. Studio checks the recipe against its receipt and creates a new file. Only that recipe is committed. Supply its context, lock and package inputs separately for [strict replay](studio.md#replay-a-studio-build-in-ci). Keep private inputs out of public repositories.
+
+Studio reads the branch when you open or reload it. There is no background mirroring or automatic execution of files from a remote branch. To replace a Git token, unlink and reconnect the repository. Unlinking leaves remote files intact.
+
+### Publish a verified image
+
+1. Open **Connections → Container registries → Add registry**. Choose Docker Hub and enter a namespace, Docker ID and token, or choose Azure Container Registry and enter its public login server, scoped username and token. Grant read access for digest verification and write access to the intended repository. Azure private endpoints and custom registry hosts are outside this Preview.
+2. Open **Builds**, select a verified Linux AMD64 build outside Trash and choose **Push to registry**. Review the destination, repository visibility and tag. Prefer a new tag. A push can replace an existing tag.
+3. Studio checks the saved archive hash, uploads the original image, then verifies the remote manifest digest. Copy the pinned reference from the build. Publishing consumes no new build credit and requests no Batch VM.
+4. If interrupted or unverified, check the tag at the registry before retrying. The build remains verified. Once pending pushes finish, use **Update credentials** or **Remove** on the connection. Removal leaves published images intact.
+
+### Operator configuration
+
+Both capabilities default off. Set `Cloud__GitSync=true` or `Cloud__RegistryPublishing=true` and set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
+
+PostgreSQL stores the connection destination and ID. The hosted app uses managed identity to store credentials in Key Vault under separate Git, registry and feed names. Studio enforces workspace and owner boundaries in the application. The vault is shared across workspaces. Backups and CI bundles omit connections and credentials. Batch receives neither Git nor registry credentials. Disconnecting disables the saved credential in Studio. Revoke the original token at the provider when it is no longer needed.
+
 ## Prepare a worker during review
 
 Open a saved recipe and select **Review build**. When predictive provisioning is enabled, Studio can reserve a new Azure VM while you check the recipe. **Build image** works immediately, even while the worker is starting. Review alone never submits a build task, uploads recipe inputs or consumes a build credit. Azure charges for the VM while it runs.

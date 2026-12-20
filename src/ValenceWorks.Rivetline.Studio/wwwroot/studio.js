@@ -1,7 +1,10 @@
+import { dependencyReport } from './dependency-report.js';
+import { compareBuilds } from './comparison.js';
+import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
 import { applicationBundles } from './application-bundles.js';
 import { buildOutput, buildPhase } from './build-output.js';
 import { templatesPage, previewTemplates } from './templates.js';
-import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
+import { firstRecipe, startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { chooseFolder } from './mounted-folders.js';
 import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
@@ -29,7 +32,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -160,7 +163,8 @@ function table(headers, rows, searchLabel, section) {
   const purge = restoringTrash && state.settings.permanentTrash
     ? button('Delete permanently', event => showTrashDeletion(event.currentTarget, false, rows.filter(row => saved.selected.has(row.id))))
     : null;
-  const actions = node('div', { class: 'actions selection-actions' }, count, clear, action, purge);
+  const compare = section === 'builds' ? link('Compare selected', '#/builds', 'button') : null;
+  const actions = node('div', { class: 'actions selection-actions' }, count, clear, compare, action, purge);
   const boxes = new Map();
   let visible = [];
   let restoring = false;
@@ -173,6 +177,17 @@ function table(headers, rows, searchLabel, section) {
     selectShown.checked = shown > 0 && shown === visible.length;
     selectShown.indeterminate = shown > 0 && shown < visible.length;
     count.textContent = saved.selected.size + ' selected' + (hidden ? ' · ' + hidden + ' hidden by search' : '');
+    if (compare) {
+      compare.hidden = true;
+      if (saved.selected.size === 2) {
+        const [earlier, later] = rows.filter(row => saved.selected.has(row.id)).map(row => row.build)
+          .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        if (earlier.edition.id === later.edition.id && [earlier, later].every(b => b.status === 'Verified' && b.receipt)) {
+          compare.href = directions('builds', later.id) + '?compare=' + encodeURIComponent(earlier.id);
+          compare.hidden = false;
+        } else count.textContent += ' · Compare two verified builds of one recipe';
+      }
+    }
     clear.hidden = saved.selected.size === 0;
     action.disabled = clear.hidden || restoring;
     if (purge) purge.disabled = action.disabled;
@@ -296,8 +311,8 @@ async function buildHello(event) {
 function recipesPage() {
   const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
   const sample = hello ? 'Open Hello' : 'Build Hello sample';
-  const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
-  const actions = [state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const sampleAvailable = hello ? !hello.archived : state.bases.some(b => b.id === zero && !b.archived) && !sourceById(zero)?.archived;
+  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
       (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
@@ -316,8 +331,7 @@ function recipesPage() {
   });
   view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
     rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
-      : node('section', { class: 'empty' }, node('h2', {}, 'No active recipes'),
-        state.recipes.length ? link('Find deleted recipes in Trash', directions('trash')) : null));
+      : firstRecipe({ node, link, p, state }, state.settings.templates.hello && sampleAvailable));
 }
 
 function duplicate(recipe) {
@@ -485,7 +499,7 @@ function trashPage() {
   view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.', [empty]), contents);
 }
 
-function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null) {
+function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null, selectionAction = null) {
   if (cloudWorkspace && source.kind === 'Folder')
     return p('This source uses a folder on a self-hosted worker. Upload the packages or connect a NuGet feed instead.', 'hint');
   const manage = !inspect && !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
@@ -537,7 +551,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
     node('div', { class: 'catalog-tools' }, query,
       node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
       button('Find exact ID', () => { searchFromStart(); showVersions(query.value.trim()); })),
-    selection ? selectedDetails : null,
+    selection ? node('div', { class: 'catalog-choice' }, selectedDetails, selectionAction) : null,
     versionPanel,
     message, error, retry, empty,
     node('div', { class: 'table-panel' },
@@ -596,7 +610,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
         updateSelection();
       });
       return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
-        node('td', { class: 'catalog-package' }, inspect ? button(item.id, () => inspect(item), 'text-action') : item.id), node('td', {}, node('code', {}, item.version)),
+        node('td', { class: 'catalog-package' }, inspect ? button(item.id, () => inspect(selection?.get(key) ?? item), 'text-action') : item.id), node('td', {}, node('code', {}, item.version)),
         node('td', {}, node('button', { type: 'button', class: 'text-action', 'aria-label': 'Versions for ' + item.id,
           onclick: () => showVersions(item.id) }, 'Versions')));
     }));
@@ -913,7 +927,13 @@ async function recipePage(id, query, token, presetAction = null) {
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
-  const picked = !recipe && query.get('package') && query.get('version') && query.get('source');
+  const ids = query.getAll('package');
+  const versions = query.getAll('version');
+  const picked = !recipe && (ids.length || versions.length) && query.get('source');
+  if (picked && (ids.length !== versions.length || ids.some((id, i) => !id || !versions[i]) ||
+      new Set(ids.map(id => id.toLowerCase())).size !== ids.length))
+    return view.replaceChildren(heading('Incomplete selection', 'Select one version of each package in Explore.',
+      [link('Explore packages', '#/explore/packages')]));
   if (picked && !state.sources.some(item => item.id === picked && !item.archived))
     return view.replaceChildren(heading('Package source unavailable', 'Choose an active source in Explore.', [link('Explore packages', '#/explore/packages')]));
   const samplePreset = !recipe && query.get('preset') === 'hello';
@@ -944,10 +964,13 @@ async function recipePage(id, query, token, presetAction = null) {
   const startup = startupPackages(recipe);
   let approved = review;
   let resolving = false;
+  let resolutionError = '';
+  const sourceDrafts = new Map();
   const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !recipe && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
   const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
     pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
   const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
+  const resolutionHint = p('', 'hint');
   const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
   const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
   const showHello = offerHello || !!recipe && !recipe.shellsJson;
@@ -990,6 +1013,9 @@ async function recipePage(id, query, token, presetAction = null) {
     const canBuild = request.packages.length > 0 && !resolving;
     framework.disabled = !resolve.checked;
     frameworkField.hidden = !resolve.checked;
+    resolutionHint.textContent = resolve.checked
+      ? 'Source rules tell NuGet where to find dependencies. Map private package IDs to their trusted feed before review.'
+      : 'Only the selected archives will be baked. Select any required dependencies yourself or enable NuGet resolution.';
     cancel.disabled = back.disabled = resolving || saving;
     reviewNext.disabled = !canBuild || saving;
     packages.querySelector('#selection-count').textContent = request.packages.length ? request.packages.length + ' selected' : 'Select at least one package';
@@ -1002,39 +1028,65 @@ async function recipePage(id, query, token, presetAction = null) {
     submit.value = needsReview ? 'review' : 'build';
     submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
       : ready ? 'Build reviewed packages' : 'Build image';
-    if (!resolve.checked) {
+    if (!reviewing || !resolve.checked) {
       dependencyReview.replaceChildren();
     } else if (resolving) {
       dependencyReview.replaceChildren(p('NuGet is resolving the selected packages against your trusted sources.', 'hint'));
     } else if (ready) {
       const count = approved.packages.length;
-      dependencyReview.replaceChildren(p(count + (count === 1 ? ' package approved.' : ' packages approved.')),
-        node('details', {}, node('summary', {}, 'See approved packages'), resolvedPackages(approved)),
-        button('Resolve again', () => resolveDependencies(request)));
+      dependencyReview.replaceChildren(panel(count + (count === 1 ? ' package approved' : ' packages approved'),
+        p('Builds use this approved set of archives. Resolve again to check for updated dependencies.', 'hint'),
+        node('details', { class: 'approved-packages' }, node('summary', {}, 'See approved packages'), dependencyReport({ node, button, p, definitions }, approved)),
+        button('Resolve again', () => resolveDependencies(request))));
     } else if (matches(review)) {
       dependencyReview.replaceChildren(panel('Review resolved packages',
-        p('Check the exact versions and their sources. The build will bake these archives.', 'hint'),
-        resolvedPackages(review), button('Approve resolution', () => { approved = review; updateReview(); }, 'primary')));
+        p('Open a package to see why it’s included and check its hash. Approval covers all packages, including those hidden by filters.', 'hint'),
+        dependencyReport({ node, button, p, definitions }, review), button('Approve resolution', () => {
+          approved = review;
+          updateReview();
+          (editing ? save : submit).focus();
+        }, 'primary')));
       submit.disabled = true;
     } else {
       dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
     }
+    if (reviewing && resolutionError) {
+      if (!ready) dependencyReview.replaceChildren();
+      dependencyReview.prepend(panel('Resolution failed',
+        node('p', { class: 'form-error', role: 'alert' }, resolutionError),
+        p('Check the source rules here or go back to change the package versions or target framework. Your selections are preserved.', 'hint'),
+        button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
+    }
+  }
+
+  function editSourceRules() {
+    return dependencyRules(() => {
+      // A pending graph may no longer follow the workspace mappings. Saved approvals stay pinned.
+      review = approved;
+      resolutionError = '';
+      updateReview();
+    });
   }
 
   async function resolveDependencies(request) {
     if (resolving || saving || !form.reportValidity()) return;
     error.textContent = '';
     resolving = true;
+    resolutionError = '';
     updateReview();
     try {
       review = await api('/dependency-reviews', request);
       approved = null;
     } catch (failure) {
-      error.textContent = failure.message;
+      resolutionError = failure.message;
     } finally {
       resolving = false;
       updateReview();
-      dependencyReview.querySelector('button')?.focus();
+      const heading = dependencyReview.querySelector('h2');
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
     }
   }
 
@@ -1048,9 +1100,10 @@ async function recipePage(id, query, token, presetAction = null) {
     selectedVersions.clear();
     const chosenSource = sourceById(source.value);
     const sample = state.settings.package;
-    const initial = useSavedSelection && recipe?.sourceId === chosenSource.id ? (recipe.packages ?? (chosenSource.builtIn ? [sample] : []))
-      : useSavedSelection && picked === chosenSource.id ? [{ id: query.get('package'), version: query.get('version') }]
-      : chosenSource.builtIn ? [sample] : [];
+    const initial = sourceDrafts.get(chosenSource.id)?.packages ?? (useSavedSelection && recipe?.sourceId === chosenSource.id
+      ? recipe.packages ?? (chosenSource.builtIn ? [sample] : [])
+      : useSavedSelection && picked === chosenSource.id ? ids.map((id, i) => ({ id, version: versions[i] }))
+      : chosenSource.builtIn ? [sample] : []);
     for (const { id, version } of initial)
       selectedVersions.set(id.toLowerCase(), { id, version });
     if (chosenSource.archived) {
@@ -1066,9 +1119,12 @@ async function recipePage(id, query, token, presetAction = null) {
   platform.addEventListener('change', updateReview);
   resolve.addEventListener('change', updateReview);
   framework.addEventListener('input', updateReview);
+  let previousSource = source.value;
   source.addEventListener('change', () => {
+    sourceDrafts.set(previousSource, { packages: [...selectedVersions.values()], resolve: resolve.checked });
+    previousSource = source.value;
     if (source.value !== zero) mode.value = 'custom';
-    if (!resolve.disabled) resolve.checked = sourceById(source.value).kind === 'NuGet';
+    if (!resolve.disabled) resolve.checked = sourceDrafts.get(source.value)?.resolve ?? (sourceById(source.value).kind === 'NuGet');
     showShells();
     packages.open = true;
     showPackages(false);
@@ -1093,8 +1149,8 @@ async function recipePage(id, query, token, presetAction = null) {
   const packages = node('details', { class: 'panel pilot-advanced', open: source.value !== zero },
     node('summary', {}, 'Packages to bake', node('span', { class: 'hint', id: 'selection-count' })),
     node('div', { class: 'stack' }, packageList,
-      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), frameworkField,
-      button('Set trusted dependency sources', () => dependencyRules().catch(showError))));
+      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), resolutionHint, frameworkField,
+      button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
   const nameField = label('Recipe name', name);
   nameField.classList.add('recipe-name');
   const inputs = node('div', { class: 'fields' },
@@ -1152,6 +1208,8 @@ async function recipePage(id, query, token, presetAction = null) {
   function edit() {
     editing = true;
     reviewing = false;
+    resolutionError = '';
+    error.textContent = '';
     form.replaceChildren(customize, error, node('div', { class: 'journey-actions' }, cancel, save, reviewNext));
     journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe',
       samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
@@ -1197,6 +1255,7 @@ async function recipePage(id, query, token, presetAction = null) {
 
   async function showReview() {
     reviewing = true;
+    resolutionError = '';
     buildBlocked = false;
     error.textContent = '';
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
@@ -1264,25 +1323,6 @@ async function recipePage(id, query, token, presetAction = null) {
   } else edit();
 }
 
-function resolvedPackages(review) {
-  const dependents = new Map();
-  for (const parent of review.packages) {
-    for (const [id, range] of Object.entries(parent.dependencies)) {
-      const key = id.toLowerCase();
-      if (!dependents.has(key)) dependents.set(key, []);
-      dependents.get(key).push(parent.id + ' ' + range);
-    }
-  }
-  const result = table(['Package', 'Version', 'Required by', 'Source'], review.packages.map(item => {
-    const parents = dependents.get(item.id.toLowerCase()) ?? [];
-    const reason = item.direct ? 'Selected in recipe' : parents.join(', ') || 'NuGet dependency';
-    return { search: [item.id, item.version, item.sourceName, reason].join(' '),
-      columns: [item.id, node('code', {}, item.version), reason, item.sourceName] };
-  }), 'Filter resolved packages');
-  result.querySelector('input').addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault(); });
-  return result;
-}
-
 function registerBase(pin) {
   const name = node('input', { required: true, maxlength: 60, value: pin?.name, placeholder: 'For example, Company CShells Host' });
   const reference = node('input', { required: true, maxlength: 512, value: pin?.reference, readonly: !!pin?.reference, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
@@ -1331,7 +1371,7 @@ function basesPage(id) {
   })), 'Search base images', 'bases'));
 }
 
-async function dependencyRules() {
+async function dependencyRules(afterSave) {
   const rules = await api('/dependency-source-rules');
   const entries = node('div', { class: 'stack' });
   const rows = new Set();
@@ -1355,6 +1395,7 @@ async function dependencyRules() {
     entries, button('Add source rule', () => add().focus())
   ], 'Save source rules', async () => {
     await api('/dependency-source-rules', [...rows].map(row => ({ sourceId: row.source.value, pattern: row.pattern.value })));
+    afterSave?.();
     notice('Trusted dependency sources saved.');
   });
 }
@@ -1483,14 +1524,14 @@ function runtimePanel(build, token) {
     build.archived || validating(build) || publishing(build) ? null : node('div', { class: 'actions action-foot' }, run));
 }
 
-function buildPage(id, token) {
+function buildPage(id, token, compareWith) {
   if (!id) {
-    view.replaceChildren(heading('Builds', 'Track build progress, inspect verified images, and download bundles for locked replay.',
+    view.replaceChildren(heading('Builds', 'Track progress or select two verified builds of the same recipe to compare them.',
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
-      id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
-      columns: [link(build.edition.name, directions('builds', build.id)), formatTime(build.createdAt),
+      build, id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
+      search: [build.id, build.receipt?.lockSha256, build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
+      columns: [[link(build.edition.name, directions('builds', build.id)), node('small', {}, build.id.slice(0, 8))], formatTime(build.createdAt),
         build.edition.platform, [status(build.status), build.runtimeValidation
           ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
           build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
@@ -1524,11 +1565,13 @@ function buildPage(id, token) {
     () => archiveTask('builds', id, build.edition.name + ' build · ' + formatTime(build.createdAt), build.archived)));
   view.replaceChildren(...[heading(build.edition.name + ' build',
     (build.archived ? 'In Trash · ' : '') + 'Started ' + formatTime(build.createdAt), actions),
-    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null,
+    panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null, elapsed(build) ? p(elapsed(build), 'hint') : null,
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     output.details,
+    compareBuilds({ ...registryUi, formatTime, link }, build, compareWith),
+    image ? receiptDetails({ ...registryUi, definitions }, build.receipt) : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     application || source ? panel('Build record', definitions([
@@ -1547,7 +1590,9 @@ function buildPage(id, token) {
           node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
     image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
         link('Download lock', apiRoot + '/builds/' + id + '/downloads/lock', 'button'),
-        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'))) : null,
+        link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'),
+        state.settings.gitRecipes && build.status === 'Verified'
+          ? link('Save recipe to Git', '#/repositories?build=' + encodeURIComponent(id), 'button') : null)) : null,
     build.edition.startup ? panel('Startup packages',
       p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
       definitions(build.edition.startup.feeds.map(feed => {
@@ -1556,10 +1601,7 @@ function buildPage(id, token) {
         return [feed.name, [packages || 'Dependencies only',
           feed.credentialVariable ? node('code', {}, ' ' + feed.credentialVariable) : null]];
       }))) : null,
-    image && !build.archived ? panel('Replay in CI',
-      p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
-      build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
-      node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
+    image && !build.archived && build.status === 'Verified' ? replayPanel({ ...registryUi, link }, build) : null
   ].filter(Boolean));
   output.restore();
   if (activeBuild(build)) scheduleBuildRefresh(token, id);
@@ -1679,6 +1721,8 @@ async function route() {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
+    if (cloudWorkspace && ((section === 'repositories' && !settings.gitRecipes) ||
+        (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
     useApplication(settings.application);
     connection(true);
     if (section === 'applications') {
@@ -1757,8 +1801,8 @@ async function route() {
       return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
     if (section === 'repositories') return await repositoriesPage(
-      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
-      id, () => pageChange === token);
+      { node, p, button, panel, definitions, view, api, apiRoot, heading, link, label, navigate, task, notice, state },
+      id, () => pageChange === token, locationUrl.searchParams.get('build'));
     if (section === 'pairs') return await hostPairsPage(
       { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
@@ -1771,7 +1815,7 @@ async function route() {
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();
     else if (section === 'trash') trashPage();
-    else buildPage(id, token);
+    else buildPage(id, token, locationUrl.searchParams.get('compare'));
   } catch (error) {
     if (pageChange !== token) return;
     if (!state.settings) connection(false);
@@ -1830,10 +1874,16 @@ function showCloudSignIn() {
   const failed = new URLSearchParams(location.search).get('signin') === 'failed';
   view.replaceChildren(
     node('span', { class: 'status active' }, 'Preview'),
-    heading('Rivetline Studio Cloud', 'Compose a Nuplane and CShells application from packages and build a Docker image.'),
+    heading('Rivetline Studio Cloud', 'Turn NuGet packages into a Docker image for your Nuplane and CShells application.'),
     ...(failed ? [node('p', { class: 'form-error', role: 'alert' }, 'Sign-in did not complete. Please try again.')] : []),
     node('div', { class: 'actions' }, primaryLink('Create an account', '/cloud/login?signup=true'),
-      link('Sign in', '/cloud/login', 'button')));
+      link('Sign in', '/cloud/login', 'button')),
+    node('section', { class: 'panel quick-intro' }, node('h2', {}, 'Your first build'),
+      node('ol', {}, [
+        ['Choose a starting point', 'Try Hello with the bundled packages, or connect your own NuGet feed.'],
+        ['Review your recipe', 'Check the base image, packages and startup settings before you build.'],
+        ['Take the result with you', 'Download the verified image or repeat the build in your own pipeline.']
+      ].map(([title, explanation]) => node('li', {}, node('strong', {}, title), p(explanation, 'hint'))))));
 }
 
 async function cloudRequest(path, body) {

@@ -108,7 +108,7 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
     {
         await using var command = data.CreateCommand("""
             UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', to_jsonb($3::boolean))
-                WHERE workspace_id = $1 AND id = $2 RETURNING document
+                WHERE workspace_id = $1 AND id = $2 AND publish_owner IS NULL RETURNING document
             """);
         command.Parameters.AddWithValue(message.Workspace);
         command.Parameters.AddWithValue(message.Build);
@@ -128,7 +128,7 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
     {
         await using var command = data.CreateCommand("""
             UPDATE rivetline.builds SET document = jsonb_set(document, '{archived}', to_jsonb($3::boolean))
-                WHERE workspace_id = $1 AND id = ANY($2) RETURNING id
+                WHERE workspace_id = $1 AND id = ANY($2) AND publish_owner IS NULL RETURNING id
             """);
         command.Parameters.AddWithValue(workspace);
         command.Parameters.AddWithValue(ids);
