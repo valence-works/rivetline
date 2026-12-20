@@ -59,10 +59,7 @@ internal sealed partial class Workspace
         var catalog = JsonNode.Parse(File.ReadAllBytes(catalogFile))!;
         var mappings = JsonNode.Parse(File.ReadAllBytes(mappingFile))!;
         if (intent.HostMapping is { } mapping)
-        {
-            var primary = Primary(baseline);
-            BindMapping(mapping, inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)primary["host"])!, mappings);
-        }
+            BindMapping(mapping, inventory, baseline, mappings);
         AddContributions(intent, catalog, mappings, inventory, baseline);
         var available = catalog["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
         var pin = PilotPin();

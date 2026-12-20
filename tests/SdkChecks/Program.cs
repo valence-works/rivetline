@@ -42,6 +42,8 @@ switch (scenario)
         break;
 
     case "git-optional":
+        await ExpectFailure(request with { Source = new("https://example.invalid/team app", new string('a', 40)) },
+            DistributionFailureCategory.InvalidInput, DistributionBuildPhase.Inputs);
         var local = await builder.BuildAsync(request);
         Check(local.Receipt is { Source: null, Application: { Id: "orders", Version: "1.2.3", ContentSha256.Length: 71 } },
             "Local build has a content identity and no Git source");

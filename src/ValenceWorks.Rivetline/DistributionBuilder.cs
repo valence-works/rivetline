@@ -80,7 +80,12 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         }
         else if (request.Revision is not null && request.Revision != (recipe.Source ?? request.Source)?.Revision)
             throw new BuildInputException(DistributionFailureCategory.InvalidInput, "A pinned source revision cannot be overridden.");
-        ValidateRecipe(recipe);
+        DistributionLock? known = null;
+        string? knownHash = null;
+        if (File.Exists(lockPath))
+            (known, knownHash) = DistributionFiles.ReadSnapshot<DistributionLock>(await File.ReadAllBytesAsync(lockPath, token));
+        // 1.1 accepted whitespace in HTTPS paths. Editing an existing recipe would break its byte-bound lock.
+        ValidateRecipe(recipe, allowLegacyWhitespace: known?.RecipeSha256 == recipeHash);
         if (request.Source is { } checkout)
         {
             ValidateSource(checkout);
@@ -98,10 +103,6 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             recipe = recipe with { Targets = recipe.Targets.Select(t => t with { Assembly = plans.Assembly[t.Name] }).ToArray() };
         }
         var lockRevision = dynamicRevision ? recipe.Source!.Revision : null;
-        DistributionLock? known = null;
-        string? knownHash = null;
-        if (File.Exists(lockPath))
-            (known, knownHash) = DistributionFiles.ReadSnapshot<DistributionLock>(await File.ReadAllBytesAsync(lockPath, token));
         if (known is not null && (known.SchemaVersion != Version || known.RecipeSha256 != recipeHash || known.Revision != lockRevision ||
             known.Targets is null || !known.Targets.Select(item => item?.Name).SequenceEqual(recipe.Targets.Select(item => item.Name))))
             throw new BuildInputException(DistributionFailureCategory.Integrity, "The existing distribution lock does not match the recipe.");
@@ -352,20 +353,20 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             identity?.Version ?? "0.0.0+sha256." + hash[..12], "sha256:" + hash);
     }
 
-    internal static void ValidateSource(SourceProvenance source)
+    internal static void ValidateSource(SourceProvenance source, bool allowLegacyWhitespace = false)
     {
-        if (string.IsNullOrEmpty(source.Repository) || source.Repository.Any(char.IsWhiteSpace) ||
+        if (string.IsNullOrEmpty(source.Repository) || (!allowLegacyWhitespace && source.Repository.Any(char.IsWhiteSpace)) ||
             !Uri.TryCreate(source.Repository, UriKind.Absolute, out var url) || url.Scheme != "https" ||
             url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 ||
             !SourceRevision().IsMatch(source.Revision ?? ""))
             throw new InvalidOperationException("Use an HTTPS repository without credentials and a full Git commit.");
     }
 
-    internal static void ValidateRecipe(DistributionRecipe recipe)
+    internal static void ValidateRecipe(DistributionRecipe recipe, bool allowLegacyWhitespace = false)
     {
         if (recipe.SchemaVersion != Version || recipe.Targets is not { Count: > 0 })
             throw new InvalidOperationException("Use a version 1 recipe with named targets.");
-        if (recipe.Source is not null) ValidateSource(recipe.Source);
+        if (recipe.Source is not null) ValidateSource(recipe.Source, allowLegacyWhitespace);
         if (recipe.Application is { } app && (app.Id is not { Length: > 0 and <= 128 } ||
             !Regex.IsMatch(app.Id, @"\A[A-Za-z0-9][A-Za-z0-9._-]*\z") ||
             app.Version is { } version && (version.Length > 128 || version.Any(char.IsWhiteSpace) ||

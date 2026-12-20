@@ -145,10 +145,11 @@ internal sealed partial class Workspace
                 throw new ArgumentException($"Expected one application target for host {m.Host}.");
             var target = (string)matches[0]!["id"]!;
             var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == m.Host)!;
-            if (TargetOptions(target) is not null)
+            var options = TargetOptions(target);
+            if (m.AssemblyPackages.Length > 0 && (options is not null || App.PrimaryTarget is not null))
+                throw new ArgumentException($"Separate assembly assets are unavailable for {target}.");
+            if (options is not null)
             {
-                if (m.AssemblyPackages.Length > 0)
-                    throw new ArgumentException($"Separate assembly assets are unavailable for {target}.");
                 // Manually authored and imported mappings must meet the same manifest checks as Explore.
                 if (checkedTargets.Add(target)) Discovery(null, target);
             }

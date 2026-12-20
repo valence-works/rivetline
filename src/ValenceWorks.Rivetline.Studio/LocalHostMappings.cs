@@ -71,12 +71,13 @@ internal sealed partial class Workspace
         };
     }
 
-    private void BindMapping(LocalHostMapping item, JsonNode host, JsonNode mappings)
+    private void BindMapping(LocalHostMapping item, JsonNode inventory, JsonNode baseline, JsonNode mappings)
     {
         CheckMapping(item);
-        if (item.PilotSha256 != PilotPin() || item.Host != (string?)host["id"])
+        if (item.PilotSha256 != PilotPin() || item.Host != (string?)Primary(baseline)["host"])
             throw new ArgumentException("This mapping requires a different host or application profile revision.");
-        var available = host["features"]!.AsArray().Select(f => (string)f!["id"]!).ToHashSet();
+        var hosts = inventory["hosts"]!.AsArray().ToDictionary(h => (string)h!["id"]!,
+            h => h!["features"]!.AsArray().Select(f => (string)f!["id"]!).ToHashSet());
         var rules = new JsonArray();
         if (item.Rules.Length != mappings["rules"]!.AsArray().Count)
             throw new ArgumentException("Supply one rule for each reference contribution.");
@@ -88,6 +89,10 @@ internal sealed partial class Workspace
             var packages = reference["packages"]!.AsArray();
             if (rule.PackageId != (packages.Count == 1 ? (string?)packages[0]!["id"] : ""))
                 throw new ArgumentException($"Choose the pinned reference package for {contribution}.");
+            var hostId = (string)reference["host"]!;
+            if (!baseline["targets"]!.AsArray().Any(t => (string?)t!["id"] == (string?)reference["target"] &&
+                (string?)t["host"] == hostId) || !hosts.TryGetValue(hostId, out var available))
+                throw new ArgumentException($"Unknown target host for {contribution}.");
             if (rule.Features.Any(id => !available.Contains(id)))
                 throw new ArgumentException($"Unknown target feature for {contribution}.");
             // The combined plan alone cannot detect a feature moved to the wrong

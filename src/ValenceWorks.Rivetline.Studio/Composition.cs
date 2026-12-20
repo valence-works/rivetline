@@ -179,9 +179,9 @@ internal sealed partial class Workspace
             var baseline = await InvokePlannerAsync(folder.FullName, App.Baseline + ".json", token);
             var reference = await InvokePlannerAsync(folder.FullName, App.Reference + ".json", token);
             Task<string> Source(string name) => File.ReadAllTextAsync(Path.Combine(folder.FullName, name + ".json"), token);
-            var host = JsonNode.Parse(await Source("inventory"))!["hosts"]!.AsArray()
-                .Single(h => (string?)h!["id"] == (string?)Primary(baseline)["host"])!;
-            return new { baseline, reference, features = host["features"], packages = host["available"], preset = await Source("preset"),
+            var hosts = JsonNode.Parse(await Source("inventory"))!["hosts"]!.AsArray();
+            var host = hosts.Single(h => (string?)h!["id"] == (string?)Primary(baseline)["host"])!;
+            return new { baseline, reference, hosts, features = host["features"], packages = host["available"], preset = await Source("preset"),
                 catalog = await Source("catalog"), mappings = await Source("mappings") };
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -360,7 +360,7 @@ internal sealed partial class Workspace
         Profile("shells.json", shell);
         foreach (var asset in target["assets"]!.AsArray())
         {
-            if (options is not null) throw new ArgumentException("Only the primary host supports separate assembly assets.");
+            if (options is not null) throw new ArgumentException("This host cannot copy separate assembly assets. Include the package instead.");
             var package = packages.Single(p => p.Id == (string?)asset!["packageId"]);
             using var zip = ZipFile.OpenRead(staged
                 ? Path.Combine(Path.GetDirectoryName(context)!, feed, new PackageSelection(package.Id, package.Version).FileName)

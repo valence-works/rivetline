@@ -140,7 +140,7 @@ Use an empty [local worker with a trusted planner](#prepare-a-generic-local-work
 
 #### Design from scratch
 
-Open **Administration → Application → Design from scratch**. The designer writes the application profile, Keelchart declarations, host contexts and recipe for you. It works with images that read CShells configuration and a baked Nuplane directory. You need to know which paths and runtime kinds the images use.
+Open **Administration → Application → Design from scratch**. The designer writes the application profile, Keelchart declarations, host contexts and recipe for you. It works with images that read CShells configuration and a baked Nuplane directory. You need to know which paths and runtime kinds the images use. Generated hosts load whole packages through Nuplane. If a host needs a DLL copied separately, supply a profile with a primary host context that copies those assets.
 
 1. **Application** — Name the application, confirm its suggested ID and version, and select a Linux platform. You can complete the entire wizard without Git.
 2. **Hosts** — Add up to 16 hosts. Each host produces one image. Select a saved base or paste its pinned registry reference. Set the runtime kind to match the package metadata and choose the primary host. Under **Shell and package locations**, match the shell name, directories, baked feed name, package folder and desired file to the image. Paths start at the image root and omit the leading slash.

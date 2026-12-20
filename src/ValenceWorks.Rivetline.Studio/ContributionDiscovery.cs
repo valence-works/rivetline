@@ -40,7 +40,8 @@ internal sealed partial class Workspace
                 if (item.Mapping is not null) throw new ArgumentException("Package declarations must omit host mappings.");
             }
             PackageMetadata Result(DiscoveredFeature[] features, string? diagnostic = null) =>
-                new(package, features, options is null && PilotReady && archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
+                new(package, features, options is null && PilotReady && App.PrimaryTarget is null &&
+                    archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
             if (contract is null && !PilotReady) return Result([], "Mount an application profile to discover host features.");
             if (manifest is null) return Result([], "No host feature manifest.");
             if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported host manifest version.");

@@ -206,6 +206,26 @@ class TestDistribution(unittest.TestCase):
         self.assertEqual(self.build("replay", "--locked", "--revision", head).returncode, 0)
         self.assertNotEqual(self.build("drift", "--locked", "--revision", "f"*40).returncode, 0)
 
+    def test_legacy_git_whitespace_is_accepted_only_for_exact_replay(self):
+        self.write_recipe(self.target("web"))
+        first = self.build("fresh")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        path, lock = self.root / "recipe.json", self.root / "lock.json"
+        recipe, snapshot = json.loads(path.read_bytes()), json.loads(lock.read_bytes())
+        for i, suffix in enumerate(["team/app ", "team app"]):
+            recipe["source"]["repository"] = "https://example.invalid/" + suffix
+            path.write_text(json.dumps(recipe))
+            self.assertIn("InvalidInput", self.build("new", lock=None).stderr)
+            # Reproduce the 1.1 lock for these bytes. Only the repository string changed.
+            snapshot["recipeSha256"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+            before = json.dumps(snapshot).encode()
+            lock.write_bytes(before)
+            output = f"legacy-{i}"
+            replay = self.build(output, "--locked")
+            self.assertEqual(replay.returncode, 0, replay.stderr)
+            self.assertEqual(json.loads((self.root / output / self.receipt).read_bytes())["source"], recipe["source"])
+            self.assertEqual(lock.read_bytes(), before)
+
     def test_load_failure_never_commits_a_receipt(self):
         self.write_recipe(self.target("api"))
         skopeo = self.root / "bin/skopeo"

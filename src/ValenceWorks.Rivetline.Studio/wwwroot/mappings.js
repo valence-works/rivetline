@@ -1,4 +1,4 @@
-import { app, targetName, primary, matchesReference } from './application.js';
+import { reviewHosts, app, targetName, primary, matchesReference } from './application.js';
 import { contributionName } from './inspection.js';
 
 const home = '#/capabilities/mappings';
@@ -9,7 +9,7 @@ export async function hostMappings(ui, query) {
   const create = query.has('new'), copy = query.get('from') === app.reference;
   const page = node('div', { class: create ? 'detail-grid pilot capability-editor' : 'catalog' }, p('Loading host mappings…', 'hint'));
   view.replaceChildren(heading(create ? 'Create host mapping' : 'Host mappings',
-    create ? `Map the reference contributions to ${app.name} ${targetName(app.primary)}.` : `Manage the ${targetName(app.primary)} implementations of your contributions.`,
+    create ? `Map the reference contributions to ${app.name}.` : `Manage the host implementations of your contributions.`,
     create ? [] : [link('Create mapping', '#/contributions/new?bind', 'button'), primaryLink(`Recreate ${app.capability}`, home + '?new&from=' + app.reference)]), page);
   if (!create) {
     const [saved, entries] = await Promise.all([api('/host-mappings'), api('/contributions')]);
@@ -24,7 +24,7 @@ export async function hostMappings(ui, query) {
     }
     for (const item of saved) {
       page.append(node('article', { class: 'catalog-entry panel' },
-        node('h2', {}, item.name), p(key(item) + ` · ${app.name} ${targetName(app.primary)}`, 'hint'),
+        node('h2', {}, item.name), p(key(item) + ` · ${app.name}`, 'hint'),
         ...item.rules.map(r => node('details', {}, node('summary', {}, contributionName(r.contribution)),
           p(r.packageId), ...r.features.map(f => p(f, 'hint')),
           p([r.includeSettings && 'Include settings', r.includeAssets && 'Include files'].filter(Boolean).join(' · ')))),
@@ -43,11 +43,12 @@ export async function hostMappings(ui, query) {
     if (!customId) id.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   };
   id.oninput = () => { customId = !!id.value; };
-  const form = node('div', {}, panel(`${app.name} · ${targetName(app.primary)}`, p(baseline.host, 'hint'),
+  const form = node('div', {}, panel(app.name,
     label('Mapping name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version))));
   const readRules = JSON.parse(snapshot.mappings).rules.map(rule => {
+    const host = snapshot.hosts.find(h => h.id === rule.host);
     const archive = node('select', {}, node('option', { value: '' }, 'Choose a package'),
-      snapshot.packages.map(pkg => node('option', { value: pkg.id }, pkg.id + ' ' + pkg.version)));
+      host.available.map(pkg => node('option', { value: pkg.id }, pkg.id + ' ' + pkg.version)));
     if (copy && rule.packages.length === 1) archive.value = rule.packages[0].id;
     const checks = new Map();
     function feature(f) {
@@ -56,8 +57,8 @@ export async function hostMappings(ui, query) {
       return node('label', { class: 'mapping-feature' }, field,
         node('span', {}, node('code', {}, f.id), node('small', { class: 'hint' }, f.packageId)));
     }
-    const suggested = rule.features.map(id => feature(snapshot.features.find(f => f.id === id)));
-    const other = snapshot.features.filter(f => !checks.has(f.id)).map(feature);
+    const suggested = rule.features.map(id => feature(host.features.find(f => f.id === id)));
+    const other = host.features.filter(f => !checks.has(f.id)).map(feature);
     const search = node('input', { type: 'search', placeholder: 'Filter features by name or package' });
     search.oninput = e => {
       e.stopPropagation();
@@ -65,13 +66,13 @@ export async function hostMappings(ui, query) {
     };
     const settings = node('input', { type: 'checkbox', checked: copy && !!rule.settings.length });
     const assets = node('input', { type: 'checkbox', checked: copy && !!rule.assets.length });
-    const extras = node('summary', {}, `Other ${targetName(app.primary)} features`);
+    const extras = node('summary', {}, `Other ${targetName(rule.target)} features`);
     const more = node('details', {}, extras, search, node('div', { class: 'pilot-list' }, other));
     more.onchange = () => {
       const count = other.filter(row => row.firstChild.checked).length;
-      extras.textContent = `Other ${targetName(app.primary)} features` + (count ? ' · ' + count + ' selected' : '');
+      extras.textContent = `Other ${targetName(rule.target)} features` + (count ? ' · ' + count + ' selected' : '');
     };
-    form.append(panel(contributionName(rule.contribution), rule.packages.length === 1 ? label('Package', archive) : p(rule.packages.map(p => p.id).join(', ') || 'Provided by the host'),
+    form.append(panel(contributionName(rule.contribution), p(targetName(rule.target), 'hint'), rule.packages.length === 1 ? label('Package', archive) : p(rule.packages.map(p => p.id).join(', ') || 'Provided by the host'),
       node('h3', {}, 'Required features'), ...suggested, more,
       rule.settings.length ? node('label', { class: 'mapping-feature' }, settings,
         rule.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value).join(', ')) : null,
@@ -105,16 +106,9 @@ export async function hostMappings(ui, query) {
       try {
         const result = await api('/host-mappings/preview', draft);
         if (!page.isConnected || token !== turn) return;
-        const target = primary(result.plan);
-        const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
-        const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
         summary.replaceChildren(p(result.matchesReference ? matchesReference()
           : `This mapping differs from built-in ${app.capability}. Review the selected features.`, 'notice'),
-          definitions([['Packages', [...new Set(result.mappings.rules.flatMap(r => r.packages.map(p => p.id)))].join(', ') || 'Provided by the host'],
-            ['Added features', direct.length + ' direct · ' + required.length + ' dependencies'],
-            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ')],
-            ['Package files', target.assets.map(a => a.destination.split('/').pop()).join(', ')]]),
-          node('details', {}, node('summary', {}, 'Feature dependencies'), required.map(f => p(f.id, 'hint'))),
+          ...reviewHosts(ui, result.plan, snapshot.baseline),
           node('details', {}, node('summary', {}, 'Generated host mapping'), node('pre', {}, JSON.stringify(result.mappings, null, 2))));
         reviewed = result.definition;
         save.disabled = false;

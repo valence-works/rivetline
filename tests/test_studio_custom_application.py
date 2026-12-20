@@ -36,6 +36,7 @@ def verify(origin, build):
                  extensions=dict(cshellsFeatureName="Orders" + role.title()))])
         with zipfile.ZipFile(data, "a") as archive:
             archive.writestr("package.json", json.dumps(manifest))
+            archive.writestr("lib/net10.0/" + name + ".dll", b"fixture")
         api(origin, path, data.getvalue())
     api(origin, "/dependency-source-rules", [dict(sourceId=source["id"], pattern="Orders.*")])
 
@@ -57,6 +58,22 @@ def verify(origin, build):
             assert all(role in profile["targets"] for role in ["api", "web"])
             assert b"Orders.Shared" in archive.read("profile/mappings.json")
             assert source["id"].encode() not in archive.read("bundle.json")
+
+    # Generated hosts load full packages. They have no separate assembly COPY step.
+    discovered = api(origin, "/discovery?target=api")["packages"]
+    assert any(p["package"]["id"] == "Orders.api" for p in discovered)
+    assert not any(p["hasAssembly"] for p in discovered)
+    rules = json.loads(api(origin, "/composition-inspection")["mappings"])["rules"]
+    mapping = dict(id="team", name="Team", version="1.0.0", host="orders/api", rules=[
+        dict(contribution=r["contribution"], packageId=r["packages"][0]["id"] if len(r["packages"]) == 1 else "",
+             features=r["features"], includeSettings=False, includeAssets=False) for r in rules])
+    assert api(origin, "/host-mappings/preview", mapping)["matchesReference"]
+    next(r for r in mapping["rules"] if "OrdersWeb" in r["features"])["features"].append("OrdersApi")
+    try:
+        api(origin, "/host-mappings/preview", mapping)
+        raise AssertionError("A Web mapping must reject features only available on the API host")
+    except RuntimeError as error:
+        assert "Unknown target feature" in str(error), error
 
     presets = {item["definition"]["name"]: item["composition"] for item in api(origin, "/presets")}
     basic = dict(preset="orders-baseline", includeReference=False, features={})

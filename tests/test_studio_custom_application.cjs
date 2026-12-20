@@ -92,6 +92,11 @@ const assert = require('node:assert/strict');
     await page.reload();
     await page.getByText('Installed', { exact: true }).waitFor();
     await shot('10-installed');
+    await page.goto(url + '/#/capabilities/mappings?new&from=extended');
+    await page.getByText('Matches built-in Order processing on all targets.').waitFor();
+    assert.ok(await box('OrdersWeb').isChecked());
+    assert.equal(await box('OrdersWeb').count(), 1);
+    await shot('11-host-mapping');
     assert.deepEqual(errors, []);
   } catch (e) {
     await shot('designer-error');
