@@ -15,6 +15,13 @@ internal static partial class PackageInputs
     {
         Directory.CreateDirectory(destination);
         var roots = target.Packages ?? new Dictionary<string, string?>();
+        if (target.PackageSources is not null)
+        {
+            if (target.PackageInventory is not null || roots.Count != 0 || target.NuGetConfig is not null ||
+                target.PackageFeed is not null || target.PackageSources.Count == 0 || locked?.NuGetLock is not null)
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Use packageSources alone for a curated package set.");
+            return (await PrepareSourcesAsync(target, locked, recipeDirectory, workspace, destination, token), null);
+        }
         if (target.PackageInventory is not null)
         {
             if (target.PackageFeed is null || roots.Count != 0 || target.NuGetConfig is not null || locked?.NuGetLock is not null)
@@ -182,18 +189,26 @@ internal static partial class PackageInputs
 
     private static void CheckIdentity(string path, PackageArchive package, TargetRecipe target)
     {
+        var (id, version) = ReadIdentity(path);
+        if (!package.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || version is null ||
+            !VersionComparer.VersionRelease.Equals(ExactVersion(package.Version, target), ExactVersion(version, target)))
+            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Archive identity differs from '{package.Id} {package.Version}' in '{target.Name}'.");
+    }
+
+    private static (string Id, string Version) ReadIdentity(string path)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("A package cannot be a symbolic link.");
         using var archive = ZipFile.OpenRead(path);
         var entry = archive.Entries.SingleOrDefault(item =>
             !item.FullName.Contains('/') && item.Name.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase));
         if (entry is null || entry.Length > 2 * 1024 * 1024)
-            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Package '{package.Id} {package.Version}' requires a valid NuGet manifest.");
+            throw new BuildInputException(DistributionFailureCategory.Integrity, "Expected one valid NuGet manifest.");
         using var stream = entry.Open();
         var metadata = XDocument.Load(stream).Root?.Elements().SingleOrDefault(node => node.Name.LocalName == "metadata");
         var id = metadata?.Elements().SingleOrDefault(node => node.Name.LocalName == "id")?.Value;
         var version = metadata?.Elements().SingleOrDefault(node => node.Name.LocalName == "version")?.Value;
-        if (!package.Id.Equals(id, StringComparison.OrdinalIgnoreCase) || version is null ||
-            !VersionComparer.VersionRelease.Equals(ExactVersion(package.Version, target), ExactVersion(version, target)))
-            throw new BuildInputException(DistributionFailureCategory.Integrity, $"Archive identity differs from '{package.Id} {package.Version}' in '{target.Name}'.");
+        return (id ?? throw InvalidSource(), version ?? throw InvalidSource());
     }
 
     private static PackageArchive[] Normalize(IEnumerable<PackageArchive> packages, TargetRecipe target)

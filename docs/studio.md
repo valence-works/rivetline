@@ -599,7 +599,7 @@ For a single-platform build, open **Replay in CI → Set up a build pipeline** o
 
 1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. A recipe saved from Studio's Git editor still needs the other files from the bundle.
 2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
-3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.0.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
+3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.1.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
 
 Build-only pipelines do not publish. To promote the original Studio build, download its archives, receipt and lock into one directory and use [the publishing script](../examples/RecipePipeline/ci/publish.sh) with a signed-in Docker client on your own runner. A replay may have a different manifest digest.
 
@@ -607,10 +607,10 @@ Build-only pipelines do not publish. To promote the original Studio build, downl
 
 Use **Download CI bundle** on a verified build. **Copy replay command** copies the locked build command for runners that have `rivetline` on their path.
 
-Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) into a dedicated directory and run it from the extracted bundle.
+Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.1.0) into a dedicated directory and run it from the extracted bundle.
 
 ```bash
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.0.0 --tool-path ./tools
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.1.0 --tool-path ./tools
 ./tools/rivetline build --recipe recipe.json \
   --lock distribution.lock.json --locked \
   --output replay

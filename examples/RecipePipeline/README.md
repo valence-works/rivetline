@@ -40,7 +40,7 @@ Upload the exact `ValenceWorks.Rivetline.Cli` package pinned in `.config/dotnet-
 # Install only if the Azure Artifacts Credential Provider is missing.
 dotnet tool install --global Microsoft.Artifacts.CredentialProvider.NuGet.Tool --source https://api.nuget.org/v3/index.json
 
-dotnet nuget push /path/to/ValenceWorks.Rivetline.Cli.1.0.0.nupkg \
+dotnet nuget push /path/to/ValenceWorks.Rivetline.Cli.1.1.0.nupkg \
   --source "$RIVETLINE_TOOL_FEED" --api-key AzureArtifacts --interactive
 ```
 
