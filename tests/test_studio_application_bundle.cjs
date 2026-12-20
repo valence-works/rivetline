@@ -25,7 +25,11 @@ const assert = require('node:assert/strict');
     await page.goto(url + '/#/recipes/new');
     await page.getByText('Hello sample').waitFor();
     assert.doesNotMatch(await page.locator('#view').innerText(), /elsa/i);
-    await page.getByRole('link', { name: 'Application', exact: true }).click();
+    await page.goto(url + '/#/explore/features');
+    const importLink = page.getByRole('link', { name: 'Import application', exact: true });
+    await importLink.waitFor();
+    assert.doesNotMatch(await page.locator('#view').innerText(), /elsa/i);
+    await importLink.click();
     const picker = page.getByLabel('Application bundle', { exact: true });
     await picker.waitFor();
     await screenshot('import');
@@ -69,6 +73,10 @@ const assert = require('node:assert/strict');
       if (installed.additionalCapabilities?.includes('Timer only'))
         assert.ok(options.includedLibrary.includes('capability:acme.timer@1.0.0'));
     }
+    await page.goto(url + '/#/explore/features');
+    await page.getByLabel('Search features').waitFor();
+    assert.equal(await importLink.count(), 0);
+    await page.getByRole('link', { name: 'Application', exact: true }).click();
     await page.getByRole('link', { name: 'Create recipe' }).click();
     await page.getByText('Elsa Core + Scheduling', { exact: true }).click();
     await screenshot('templates');

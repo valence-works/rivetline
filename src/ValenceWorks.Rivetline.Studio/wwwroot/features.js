@@ -8,9 +8,15 @@ const searchable = value => value.toLowerCase().replace(/[\s._-]/g, '');
 
 export async function features(ui, page, params) {
   const { node, p, api, panel, link, button, definitions } = ui;
-  if (!app || ui.cloud) return page.replaceChildren(panel('Application profile required',
-    p('Use a local worker with a mounted application profile to discover features and review their host mappings.'),
-    link('Explore packages', '#/explore/packages', 'button')));
+  if (!app || ui.cloud) {
+    const canImport = !ui.cloud && ui.state.settings.applicationBundles;
+    return page.replaceChildren(panel('Application profile required',
+      p(canImport ? 'Import an application to discover its features and review how they map to each host.'
+        : 'Use a local worker with an application profile to discover features and review their host mappings.'),
+      node('div', { class: 'actions action-foot' },
+        canImport ? ui.primaryLink('Import application', '#/applications') : null,
+        link('Explore packages', '#/explore/packages', 'button'))));
+  }
   const [base, snapshot] = await Promise.all([api('/discovery'), api('/composition-inspection')]);
   const contributions = await contributionList(api, snapshot);
   if (!page.isConnected) return;
@@ -172,7 +178,7 @@ function packagePicker(ui, page, initial, back, accept) {
   const sources = state.sources.filter(s => !s.archived && !s.builtIn);
   const cancel = button('Back to features', back);
   if (!sources.length) return page.replaceChildren(ui.panel('Connect a package source',
-    p('Add a feed, folder or uploaded packages to explore beyond the mounted profile.'),
+    p('Add a feed, folder or uploaded packages to explore beyond the application profile.'),
     node('div', { class: 'actions action-foot' }, cancel, link('Package sources', '#/sources', 'button primary'))));
   const source = node('select', { 'aria-label': 'Package source' }, sources.map(s => new Option(s.name, s.id)));
   const picks = new Map();
