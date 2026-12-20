@@ -1694,6 +1694,7 @@ function backupsPage() {
         [imported.recipes, 'recipe'],
         [imported.sources, 'package source'],
         [imported.bases, 'base image'],
+        [imported.hostDefinitions, 'host definition'],
         [imported.archives, 'package archive']
       ].filter(([count]) => count).map(([count, label, plural]) => count + ' ' + (count === 1 ? label : plural ?? label + 's'));
       const messages = [node('h3', {}, 'Import complete'),
@@ -1705,6 +1706,7 @@ function backupsPage() {
         imported.presets ? link('Open presets', directions('presets')) : null,
         imported.capabilities ? link('Open capabilities', directions('capabilities')) : null,
         imported.contributions ? link('Open contributions', directions('contributions')) : null,
+        imported.hostDefinitions ? link('Open host definitions', directions('hosts')) : null,
         imported.hostMappings ? link('Open host mappings', directions('mappings')) : null,
         imported.recipes || !counts.length ? link('Open recipes', directions('recipes')) : null,
         imported.sources || !counts.length ? link('Open package sources', directions('sources')) : null,

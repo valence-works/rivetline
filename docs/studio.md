@@ -128,7 +128,7 @@ In an empty workspace, **Recipes** offers a guided [Hello sample](#start-with-th
 3. Choose **Review recipe**. Check each image or approve the resolved NuGet graph when prompted. **Back** keeps your changes while you stay in the guide. **Save recipe** opens the overview. Saving alone never builds or publishes an image.
 4. Choose **Review build** on the overview to check the plan before starting a build. Use **Edit recipe** to change it, then **Save changes** or **Cancel**. **More actions** lets you create a variant or move the recipe to Trash.
 
-On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
+On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host definitions, host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
 
 ## Application bundles
 
@@ -137,6 +137,25 @@ Use **Administration → Application** to add an application to a generic local 
 ### Create an application from base images and feeds
 
 Use an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). A workspace can have one installed application. You can check and download a design without installing it. If you already have an installed application or a prepared folder, use **Create bundle**.
+
+#### Save and reuse a Nuplane + CShells host
+
+A base image is the starting container. A **host definition** tells Studio how that container expects to receive packages and shell configuration. A single application can use several definitions, for example an API and a web front end. You can manage the library on a local worker with application bundles enabled, even before connecting the planner.
+
+1. Open **Library → Host setup → Host definitions → Create host definition**. Give the host a name. Studio suggests an ID and runtime kind. Change the runtime kind if your packages declare a different one.
+2. Select your Linux platform and a base image. You can use **Stock CShells Host**, choose a saved image or paste a repository pinned with `@sha256`. Use **Find an image in a registry** to look up a digest. The image must already run Nuplane and CShells.
+3. For the stock image, keep the defaults under **Shell and package locations**. For a custom host, match the shell name, location of `shells.json`, Nuplane profile directory, package folder, baked feed name and desired package file. Paths are relative to the image root.
+4. Select **Choose inputs**. Select a package source and exact versions, or leave package selection for later. For dependencies on other feeds, configure [trusted package sources](#review-a-private-package-and-its-public-dependencies) first. Use **Features built into the image** for features already in the base.
+5. Studio reads compatible CShells feature names from the package manifest. For a package without that file, expand **Packages without a feature manifest** and enter its exact CShells feature names. These are declarations you supply. Studio never loads the assembly to check them. Test the built image.
+6. Studio includes transitive dependencies by default. If your pinned image already supplies a library, expand **Dependencies supplied by the base image → Review dependencies**. Check only the exact versions the base provides. Studio omits that branch of the dependency graph and retains shared packages needed by other paths. A different resolved version requires another review. Changing the base, platform or package selection clears these choices.
+7. Optionally add an HTTP readiness check. Choose **Review definition**, give the library entry a name, then **Save host definition**.
+8. Select **Use in application** on a clean worker with a trusted planner. In **Hosts**, you can add another saved host with **Use definition**. Choose distinct IDs and names. The hosts share one platform and manifest filename, and the application can check one readiness endpoint. Continue through the [application designer](#design-from-scratch) to select capabilities, review presets and download the bundle. Git is optional.
+
+For example, the stock host can run the [Hello package](../examples/StudioHello). Choose `Nuplane.ImageBuilder.Examples.Hello` version `0.1.0-preview.2` from your source with prereleases shown. Enter `Hello` under **Packages without a feature manifest**. With the stock image used in this repository, mark `CShells.AspNetCore.Abstractions 0.0.31` as supplied by the base. Leave **Hello** unchecked on **Baseline**, then map it to a contribution in a **Greeting** capability. The extended preset serves `GET /hello` with the stock shell defaults. Confirm your own base contains compatible assemblies before reusing this selection.
+
+Open a saved entry to **Edit definition**, **Duplicate** or **Move to Trash**. You can also select multiple entries in the list and restore them from Trash. The designer takes a copy and resolves packages again. Changing a definition leaves installed applications, existing recipes and downloaded bundles unchanged. A workspace backup carries the editable definitions. An application bundle carries the assembled configuration for its recipient.
+
+For hosts that need custom build instructions or additional startup files, use a [known image](#start-with-a-known-image). Those operator-managed definitions remain read-only.
 
 #### Design from scratch
 
@@ -676,7 +695,7 @@ See [Studio Cloud Preview](studio-cloud.md) for the hosted workspace experience 
 
 ## Back up or move a workspace
 
-Open **Backups** and select **Download workspace backup**. The ZIP captures custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash. Backups made by a local operator or cloud owner also contain workspace template preferences. An owner import restores those preferences if the destination has no saved template settings. The destination host retains its own configuration.
+Open **Backups** and select **Download workspace backup**. The ZIP captures reusable host definitions, custom base image pins, package sources, recipes and their startup and shell settings, trusted dependency source rules, stored package archives, and the approved package graphs used by recipes. It preserves deleted catalog items, package versions, and recipes for restore in Trash. Backups made by a local operator or cloud owner also contain workspace template preferences. An owner import restores those preferences if the destination has no saved template settings. The destination host retains its own configuration.
 
 In the destination Studio, open **Backups**, choose the ZIP and select **Import backup**. Studio verifies the package archives before applying the import. Identical items are reused. Conflicting items get an **(imported)** copy with its references intact. The destination keeps an existing trusted source policy if it differs from the backup. A new workspace adopts the saved rules.
 

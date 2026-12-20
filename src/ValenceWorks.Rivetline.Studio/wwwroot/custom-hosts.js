@@ -240,10 +240,13 @@ export function customHosts(ui, controls, done, editor) {
     show(editor ? 1 : 2, editor ? 'What does this host provide?' : 'Find features for each host',
       editor ? 'Choose packages, list features included in the image, or leave these choices for the application designer.' :
         'Choose packages to inspect or list features supplied by a host. You’ll decide which ones to enable next.',
-      stack(panel('Package discovery', stack(field(custom, 'manifest', 'Feature manifest file', { maxlength: 100 }),
-        hint('The metadata file at the root of each NuGet package. Studio matches declarations to each runtime kind. Dependencies follow your trusted source rules.'),
-        actions(node('a', { href: '#/sources', target: '_blank', rel: 'noopener' }, 'Manage package sources ↗'), refresh), error)),
-        custom.hosts.map(packages), health, editor ? null : hint('Continuing saves new image pins and resolves the selected packages on this worker.')),
+      stack(custom.hosts.map(packages),
+        panel('Package discovery', stack(
+          hint('Connect feeds and set trusted sources for dependencies. After adding a feed, refresh this list.'),
+          actions(node('a', { href: '#/sources', target: '_blank', rel: 'noopener' }, 'Manage package sources ↗'), refresh), error,
+          more('Feature discovery settings', field(custom, 'manifest', 'Feature manifest file', { maxlength: 100 }),
+            hint('Studio looks for this file inside each package. Change the name only if your packages use a different file. You can enter CShells names for packages without a manifest.')))),
+        health, editor ? null : hint('Continuing saves new image pins and resolves the selected packages on this worker.')),
       editHosts, editor ? 'Review definition' : 'Discover features', async () => {
         if (custom.hosts.some(h => h.sourceId !== zero && !sources.some(s => s.id === h.sourceId)))
           throw Error('A package source is unavailable. Restore it and refresh sources, or choose another.');

@@ -32,7 +32,8 @@ export async function hostDefinitions(ui, current, id, query) {
   const hosts = all.filter(item => !item.archived);
   const root = '#/hosts';
   const create = primaryLink('Create host definition', root + '/new');
-  const use = (item, primary) => status.plannerRevision && !status.installed && !status.pending && !status.mounted
+  const canUse = status.plannerRevision && !status.installed && !status.pending && !status.mounted;
+  const use = (item, primary) => canUse
     ? link('Use in application', '#/applications/design?host=' + item.id, primary ? 'button primary' : 'button') : null;
   if (!id) {
     breadcrumbs('hosts');
@@ -63,8 +64,8 @@ export async function hostDefinitions(ui, current, id, query) {
     page.append(node('div', { class: 'stack' }, heading(saved.name, 'Applications take a copy of these settings. Editing this definition leaves existing bundles unchanged.',
       [link('Duplicate', root + '/new?copy=' + id, 'button'), link('Edit definition', root + '/' + id + '?edit', 'button'), use(saved, true)]),
       hostSummary(ui, saved),
-      !use(saved) ? panel('Using this host', p(status.installed || status.mounted
-        ? 'This worker already has an application. Restore a workspace backup into a clean worker to design another application with this host.'
+      !canUse ? panel('Using this host', p(status.installed || status.mounted
+        ? 'This workspace already has an application. You can edit and back up this definition here. To design another application, use a workspace without an installed application.'
         : 'Connect a planner and finish any pending installation review to use the application designer.')) : null,
       node('div', { class: 'actions' }, button('Move to Trash', () => archiveTask('hosts', id, saved.name, false), 'danger'))));
     return;

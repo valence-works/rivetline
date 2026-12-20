@@ -49,6 +49,7 @@ internal sealed partial class Workspace
             }
         }
 
+        var hostDefinitionCount = 0;
         var hostDefinitions = SavedHosts().ToDictionary(item => item.Id);
         foreach (var original in backup.HostDefinitions ?? [])
         {
@@ -58,6 +59,7 @@ internal sealed partial class Workspace
             if (imported.Added)
             {
                 PlanJson(SavedHostFile(imported.Entry.Id), imported.Entry);
+                hostDefinitionCount++;
                 copies += imported.Copied ? 1 : 0;
             }
         }
@@ -182,7 +184,7 @@ internal sealed partial class Workspace
 
         PublishImport(staging, writes);
         var credentialsRequired = sourceMap.Values.Count(id => sources[id].Authenticated && !secrets.Exists(id));
-        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount, contributionCount);
+        return new WorkspaceImportResult(baseCount, sourceCount, recipeCount, archiveCount, copies, credentialsRequired, keptRules, presetCount, capabilityCount, mappingCount, contributionCount, hostDefinitionCount);
 
         void PlanJson<T>(string destination, T value)
         {

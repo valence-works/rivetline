@@ -15,7 +15,7 @@ internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, Packa
     internal string EntryPath => $"{(Kind == BackupArchiveKind.Source ? "sources" : "reviews")}/{OwnerId:N}/{Package.FileName}";
 }
 internal sealed record WorkspaceImportResult(int Bases, int Sources, int Recipes, int Archives, int Copies, int CredentialsRequired,
-    bool KeptSourceRules, int Presets, int Capabilities, int HostMappings, int Contributions);
+    bool KeptSourceRules, int Presets, int Capabilities, int HostMappings, int Contributions, int HostDefinitions);
 
 internal sealed partial class Workspace
 {
