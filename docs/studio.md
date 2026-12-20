@@ -134,9 +134,27 @@ Use **Administration → Application** to add an application to a generic local 
 
 ### Create an application from base images and feeds
 
-Choose **Create application** when you have base images and package feeds. Choose **Create bundle** when you already have an installed application or a prepared folder. Both produce a portable ZIP that a second local Studio can review and install.
+Use an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). A workspace can have one installed application. You can check and download a design without installing it. If you already have an installed application or a prepared folder, use **Create bundle**.
 
-Start with an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). The worker looks up the exact image digest in an operator-supplied host definition. This supplies the compatible images, package pins and hashes, startup files, allowed assembly destinations and build instructions. Studio reads feature declarations directly from the verified packages. It never infers how to start an arbitrary image or executes a package to discover its features.
+#### Design from scratch
+
+Open **Administration → Application → Design from scratch**. The designer writes the application profile, Keelchart declarations, host contexts and recipe for you. It works with images that read CShells configuration and a baked Nuplane directory. You need to know which paths and runtime kinds the images use.
+
+1. **Application** — Name the application, confirm its suggested ID and version, and select a Linux platform. Paste a GitHub commit link or supply an HTTPS repository URL and full commit hash. The build receipt records that provenance. Studio does not clone the repository.
+2. **Hosts** — Add up to 16 hosts. Each host produces one image. Select a saved base or paste its pinned registry reference. Set the runtime kind to match the package metadata and choose the primary host. Under **Shell and package locations**, match the shell name, directories, baked feed name, package folder and desired file to the image. Paths start at the image root and omit the leading slash.
+3. **Inputs** — Set the manifest filename used by your packages. Choose a source per host, browse packages and select exact versions. Use **Manage package sources** in a separate tab and **Refresh sources** to add connections without leaving the designer. Configure trusted rules for transitive packages. You can also list features already present in an image by their exact CShells names. The optional readiness check targets one HTTP endpoint. **Discover features** registers new image pins and resolves packages for .NET 10. Connections and pins remain if you cancel.
+4. **Baseline** — Select features to enable in every preset. Leave at least one feature available for a capability. Review package versions and sources by host. A listed built-in feature is your declaration about the image. Verify its behavior at runtime.
+5. **Mappings** — Name a capability, such as **Order processing**. Add one contribution for **Accept orders** on the API host and another for **View orders** on the web host. Select the corresponding features on each host. Each mapping includes the reviewed transitive packages it needs. Use **Add capability** for independent choices such as **Auditing**.
+6. **Presets** — Name the baseline and the preset that adds the first capability. Both become recipe templates. If you defined more capabilities, use **Add preset** to offer combinations such as **Orders with auditing**.
+7. **Review** — Check the hosts, image digests, package changes and mappings. **Check and export** runs the planner and verifies the ZIP. **Download bundle** saves a portable copy. **Review installation** installs those same bytes after confirmation. Create a recipe from a template and approve its host changes before building.
+
+The wizard keeps your choices while you use **Back**. Download the bundle before reloading or leaving. The ZIP contains the selected package inventory, including optional packages. It excludes feed credentials. Share it only where you have permission to redistribute those packages. Keep registry access available to pull the digest-pinned bases.
+
+For a disposable local check, run `python3 tests/test_studio_custom_application.py http://127.0.0.1:5187` with Playwright available to Node. It creates a private test feed, installs an application and checks a shared dependency across two hosts. Add `--build` to build both Linux ARM64 image pairs. The test packages contain synthetic metadata for assembly checks.
+
+#### Start with a known image
+
+Choose **Create application** under **Start with a known image** when the application needs specialized startup files, assembly destinations or build instructions. The worker matches an image digest to an operator-supplied host definition. Studio reads feature declarations directly from verified packages. It never executes a package to discover its features.
 
 #### Walkthrough for Elsa 4
 
@@ -152,11 +170,11 @@ Start with an empty [local worker with a trusted planner](#prepare-a-generic-loc
 5. Choose **Define presets**. Use **Elsa 4**, `elsa-4` and `1.0.0`. Name the baseline preset and template **Elsa Core** and the extended ones **Elsa Core + Scheduling**. Review both hosts. Server starts with 156 packages and adds one for Scheduling. Studio has two. Both presets use the same Foundation pair.
 6. Select **Check and export**, then **Download bundle**. Studio verifies both plans and the ZIP through its import checks. **Review installation** lets you install those same bytes on the current worker. To test portability, open another generic Studio with the same planner revision and [import the ZIP](#import-and-try-a-bundle). The destination needs registry access for the pinned bases. It needs no package feeds or authoring definition to build the included presets.
 
-This first flow authors a baseline, one capability with one or more contributions, and a derived preset. To extend the library, install the result, add more capabilities and presets, then choose **Create bundle**. The ZIP includes the selected packages and host settings. Review redistribution rights and the readiness settings before sharing it. Feed credentials remain on the worker.
+This example creates a baseline and a derived preset. You can add further capabilities and preset combinations in the designer. After installation, choose **Create bundle** to include later library changes. The ZIP includes the selected packages and host settings. Review redistribution rights and the readiness settings before sharing it. Feed credentials remain on the worker.
 
 #### Host definitions for other applications
 
-The local worker image contains [the reference compatibility data](../examples/elsa-core/host-contracts/foundation). The UI remains generic until an exact digest matches. Operators can replace the built-in directory with a read-only mount at `/host-contracts` or set the worker's `RIVETLINE_HOST_CONTRACTS` to a different mounted directory. Use one subdirectory per definition. Treat the definition and its host files as trusted build inputs. If no definition matches, use a manual recipe or ask your operator to supply one. Changing the definition or planner during authoring requires a new lookup.
+The local worker image contains [the reference compatibility data](../examples/elsa-core/host-contracts/foundation). The UI remains generic until an exact digest matches. Operators can replace the built-in directory with a read-only mount at `/host-contracts` or set the worker's `RIVETLINE_HOST_CONTRACTS` to a different mounted directory. Use one subdirectory per definition. Treat the definition and its host files as trusted build inputs. If no definition matches, choose **Design from scratch** for a conventional host, use a manual recipe or ask your operator to supply a definition. Additional hosts can accept mappings when the definition supplies their runtime, shell, baked feed name and desired filename in the host’s `options`. Changing the definition or planner during authoring requires a new lookup.
 
 ### Create a bundle in Studio
 

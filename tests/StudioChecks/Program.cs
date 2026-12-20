@@ -273,6 +273,41 @@ async Task CheckApplicationBundlesAsync()
     Reject<ArgumentException>(() => workspace.DiscoverHostsAsync(selection, default).GetAwaiter().GetResult());
     Reject<ArgumentException>(() => workspace.ReviewExportAsync(Guid.NewGuid(), default).GetAwaiter().GetResult());
     Check(workspace.PackageSources().Count == 0, "Invalid or stale selection registered a source");
+    var conventions = new AdditionalTarget("reports.api", "default", "baked", "profile-desired.json");
+    var apiHost = new DesignedHost("api", "API", image, conventions, "app/profile", "app/profile",
+        ["Reports"], Guid.Empty, []);
+    var webHost = apiHost with { Id = "web", Label = "Web", Provided = ["ReportsUi"],
+        Options = conventions with { RuntimeKind = "reports.web", Shell = "Default", DesiredFile = "desired.json" } };
+    var custom = new CustomApplication(contract.Source, "module.json", "api", [apiHost, webHost]);
+    var blank = new HostSelection("", "linux/amd64", [], [], "", custom);
+    void RejectDesign(CustomApplication input) => Reject<ArgumentException>(() =>
+        workspace.DiscoverHostsAsync(blank with { Custom = input }, default).GetAwaiter().GetResult());
+    RejectDesign(custom with { Hosts = [apiHost, apiHost] });
+    RejectDesign(custom with { Primary = "missing" });
+    RejectDesign(custom with { Hosts = [apiHost with { Image = "registry.example.com/api:latest" }] });
+    RejectDesign(custom with { Hosts = [apiHost with { ProfileDirectory = "../other" }] });
+    RejectDesign(custom with { Hosts = [apiHost with { ShellDirectory = "app\nRUN echo" }] });
+    RejectDesign(custom with { Hosts = [apiHost with { PackageFolder = "../packages" }] });
+    RejectDesign(custom with { Probe = new("web", 90000, "/ready") });
+    RejectDesign(custom with { Source = contract.Source with { Repository = "https://example.com/team?private=1" } });
+    RejectDesign(custom with { Manifest = "../manifest.json" });
+    RejectDesign(custom with { Hosts = [apiHost with { Provided = ["Orders", "orders"] }] });
+    var discovered = JsonSerializer.SerializeToElement(await workspace.DiscoverHostsAsync(blank, default), JsonSerializerOptions.Web);
+    var chosen = discovered.GetProperty("selection").Deserialize<HostSelection>(JsonSerializerOptions.Web)!;
+    Check(chosen.Targets.Count == 2 && chosen.Targets["web"] == "Web" && chosen.Revision.Length == 64,
+        "An empty worker can discover custom hosts without an operator definition");
+    var draft = new ApplicationDesign(chosen, "reports", "Reports", "1.0.0", "Base", "Full", "Reporting", "",
+        [new("List", "api", ["Reports"], [], []), new("Show", "web", ["ReportsUi"], [], [])],
+        "Base", "Full", false, new() { ["api"] = [], ["web"] = [] });
+    void RejectDraft(ApplicationDesign input) => Reject<ArgumentException>(() =>
+        workspace.CreateApplicationAsync(input, default).GetAwaiter().GetResult());
+    RejectDraft(draft with { Selection = chosen with { Revision = "stale" } });
+    RejectDraft(draft with { Selection = chosen with { Custom = custom with { Manifest = "changed.json" } } });
+    RejectDraft(draft with { Contributions = [new("Wrong host", "web", ["Reports"], [], [])] });
+    RejectDraft(draft with { Enabled = new() { ["api"] = ["Undeclared"], ["web"] = [] } });
+    RejectDraft(draft with { OtherPresets = [new("Missing capability", [3])] });
+    Check(workspace.PackageSources().Count == 0 && !Directory.Exists(Path.Combine(folder, "application")),
+        "A rejected custom design installed data");
     var review = Path.Combine(folder, ".application-review");
     Directory.CreateDirectory(review);
     var exports = Path.Combine(folder, ".application-exports");

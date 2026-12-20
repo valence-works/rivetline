@@ -42,6 +42,8 @@ internal sealed partial class Workspace
         // Preserve the v1 pin exactly for profiles without additional writable targets.
         var conventions = App.AdditionalTargets is { Count: > 0 } targets
             ? JsonSerializer.SerializeToUtf8Bytes(targets.OrderBy(t => t.Key, StringComparer.Ordinal), Json) : Array.Empty<byte>();
+        if (App.PrimaryTarget is not null)
+            conventions = [.. JsonSerializer.SerializeToUtf8Bytes(App.PrimaryTarget, Json), .. conventions];
         return Fingerprint([.. conventions, .. File.ReadAllBytes(Path.Combine(pilot, App.Baseline + ".json")),
             .. File.ReadAllBytes(Path.Combine(pilot, App.Reference + ".json"))]);
     }

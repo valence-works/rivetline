@@ -1,0 +1,76 @@
+"""Opt-in browser and package proof for a new disposable local worker with a trusted planner."""
+
+import argparse
+import io
+import json
+import re
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+from test_studio import api, package_fixture, wait_for_build, wait_for_studio
+
+
+def verify(origin, build):
+    if not re.fullmatch(r"http://127\.0\.0\.1:\d+", origin):
+        raise ValueError("Use a disposable local Studio on the loopback interface.")
+    wait_for_studio(origin)
+    status = api(origin, "/application-bundles")
+    if (not status["plannerRevision"] or status["installed"] or status["mounted"] or status["pending"]
+            or api(origin, "/package-sources") or api(origin, "/dependency-source-rules") or api(origin, "/editions")):
+        raise ValueError("Run on a fresh worker with no application, feeds, rules or recipes.")
+
+    # Synthetic feature declarations in real NuGet archives. Exercise resolution and assembly only.
+    source = api(origin, "/package-sources", dict(name="Demo packages"))
+    path = "/package-sources/" + source["id"] + "/packages"
+    api(origin, path, package_fixture("Orders.Shared"))
+    for role in ["api", "web"]:
+        name = "Orders." + role
+        data = io.BytesIO(package_fixture(name, "Orders.Shared"))
+        manifest = dict(schemaVersion="1.0", package=dict(id=name, version="1.0.0"), features=[
+            dict(id=name + ".Feature", displayName="Process orders", compatibility=dict(runtimeKinds=[role]),
+                 extensions=dict(cshellsFeatureName="Orders" + role.title()))])
+        with zipfile.ZipFile(data, "a") as archive:
+            archive.writestr("package.json", json.dumps(manifest))
+        api(origin, path, data.getvalue())
+    api(origin, "/dependency-source-rules", [dict(sourceId=source["id"], pattern="Orders.*")])
+
+    with tempfile.TemporaryDirectory() as output:
+        bundle = Path(output) / "orders.zip"
+        subprocess.run(["node", str(Path(__file__).with_suffix(".cjs")), origin, str(bundle)], check=True)
+        with zipfile.ZipFile(bundle) as archive:
+            profile = json.loads(archive.read("profile/application.json"))
+            assert profile["primary"] == "api" and profile["additionalTargets"]["web"]["shell"] == "Portal"
+            assert profile["readiness"]["target"] == "web"
+            assert all(role in profile["targets"] for role in ["api", "web"])
+            assert b"Orders.Shared" in archive.read("profile/mappings.json")
+            assert source["id"].encode() not in archive.read("bundle.json")
+
+    presets = {item["definition"]["name"]: item["composition"] for item in api(origin, "/presets")}
+    basic = dict(preset="orders-baseline", includeReference=False, features={})
+    for key, composition in [("Baseline", basic), ("Orders with auditing", presets["Orders with auditing"])]:
+        review = api(origin, "/composition-reviews", composition)
+        assert set(review["changes"]) == {"api", "web"}
+        for role, change in review["changes"].items():
+            expected = [] if key == "Baseline" else ["Orders.Shared", "Orders." + role]
+            assert sorted(change["addedPackages"]) == sorted(expected)
+        if key != "Baseline":
+            assert set(review["changes"]["api"]["addedFeatures"]) == {"OrdersApi", "Audit"}
+            assert review["changes"]["web"]["addedFeatures"] == ["OrdersWeb"]
+        if build:
+            digest = review["digest"]
+            edition = api(origin, "/editions", dict(name=key, platform="linux/arm64", helloEnabled=False,
+                                                    composition=dict(composition, approval=digest)))
+            job = api(origin, "/editions/" + edition["id"] + "/builds?approval=" + digest, {})
+            result = wait_for_build(origin, job)
+            assert {target["name"] for target in result["receipt"]["targets"]} == {"api", "web"}
+    print("Custom host mapping, transitive packages, export, installation and preset review passed.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("origin")
+    parser.add_argument("--build", action="store_true", help="Build and verify two Linux ARM64 image pairs.")
+    args = parser.parse_args()
+    verify(args.origin, args.build)

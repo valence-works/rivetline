@@ -71,8 +71,8 @@ export async function applicationBundles(ui, current, creating) {
     page.querySelector('h1').focus({ preventScroll: true });
   }
 
-  if (creating === 'create' && info.plannerRevision && !info.pending && !info.mounted && !info.installed)
-    return applicationDesigner(ui, current, page, describe, review);
+  if (['create', 'design'].includes(creating) && info.plannerRevision && !info.pending && !info.mounted && !info.installed)
+    return applicationDesigner(ui, current, page, describe, review, creating === 'design');
   if (creating === 'new' && info.plannerRevision) return bundleCreator(ui, current, info, describe, page);
 
   if (info.installed || info.mounted) {
@@ -108,8 +108,10 @@ export async function applicationBundles(ui, current, creating) {
     error.textContent = tooBig ? 'Choose a ZIP smaller than 2 GiB.' : '';
     submit.disabled = !selected || tooBig;
   };
-  page.append(panel('Start with your base images', p('Connect package feeds, discover features and turn your choices into a reusable application.'),
-    actions(primaryLink('Create application', '#/applications/create'))),
+  page.append(panel('Application Designer', p('Define your own hosts, map features to capabilities and choose the presets your team can build.'),
+    actions(primaryLink('Design from scratch', '#/applications/design'))),
+    panel('Start with a known image', p('Use the worker’s compatibility data to find matching hosts and pinned packages.', 'hint'),
+      actions(link('Create application', '#/applications/create', 'button'))),
     panel('Import an application', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),
     node('div', { class: 'bundle-picker' }, file, p('ZIP file · Up to 2 GiB', 'hint')),
     error, actions(submit, progress)),

@@ -192,3 +192,17 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .author-steps li:not([aria-current]) { font-size: 0; }
   .author-steps li span { font-size: .78rem; }
 }
+
+.application-bundle .author-steps { max-width: 100%; }
+.author-steps li:not(:last-child) { flex: 1 1 auto; white-space: nowrap; }
+.design-capability { border-inline-start: .2rem solid var(--accent); padding-inline-start: 1rem; }
+.bundle-fields :is(.stack, .package-catalog, .bundle-columns > *, .design-capability) { min-width: 0; }
+.bundle-fields :is(code, .hint, .check) { overflow-wrap: anywhere; }
+.bundle-fields .package-catalog { max-width: 100%; }
+@media (max-width: 1060px) {
+  .author-steps li:not([aria-current]) { font-size: 0; }
+  .author-steps li span { font-size: .78rem; }
+}
+.design-complete { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-bottom: 1px solid var(--line); padding-block: .5rem; }
+.design-complete button { flex-shrink: 0; }
+.design-complete p { margin-block: .25rem; }

@@ -16,7 +16,9 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
     string DescriptionOfCapability, string Configuration, JsonObject Labels, string Manifest, string RuntimeKind,
     string AssetDirectory, string LocalCatalog, ReadinessProbe? Readiness,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Dictionary<string, AdditionalTarget>? AdditionalTargets = null)
+    Dictionary<string, AdditionalTarget>? AdditionalTargets = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AdditionalTarget? PrimaryTarget = null)
 {
     internal static ApplicationProfile? Load(string root)
     {
@@ -32,6 +34,10 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
                 !probe.Path.StartsWith('/') || probe.Path.Any(char.IsControl) ||
                 probe.Environment.Any(p => p.Key.Contains('=') || p.Key.Any(char.IsControl) || p.Value.Any(char.IsControl))))
             throw new InvalidDataException("Invalid application targets or readiness probe.");
+        if (app.PrimaryTarget is { } primary && (primary.RuntimeKind != app.RuntimeKind ||
+            string.IsNullOrWhiteSpace(primary.Shell) || string.IsNullOrWhiteSpace(primary.FeedName) ||
+            primary.DesiredFile is not ("desired.json" or "profile-desired.json")))
+            throw new InvalidDataException("Invalid primary application target.");
         foreach (var (key, target) in app.AdditionalTargets ?? [])
         {
             if (key == app.Primary || !app.Targets.ContainsKey(key) || target is null ||
@@ -79,7 +85,7 @@ internal sealed partial class Workspace
         var primary = PrimaryRecipe;
         var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
         var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
-        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.Baseline, App.Reference,
+        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.PrimaryTarget, App.Baseline, App.Reference,
             App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
             primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
             setting = ReferenceSetting()?["name"] };
@@ -88,6 +94,7 @@ internal sealed partial class Workspace
     private JsonNode? ReferenceSetting(string? compositionRoot = null)
     {
         var settings = PilotDocument("mappings", compositionRoot)["rules"]!.AsArray()
+            .Where(rule => (string?)rule!["target"] == App.Primary)
             .SelectMany(rule => rule!["settings"]!.AsArray()).ToArray();
         return settings.Length == 1 ? settings[0] : null;
     }

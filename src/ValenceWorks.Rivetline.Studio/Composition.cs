@@ -183,7 +183,8 @@ internal sealed partial class Workspace
         var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)stock["host"])!;
         // The legacy Advanced package switch follows the reference declaration.
         // Local mappings select their own add-ons independently.
-        var addOns = Document("mappings")["rules"]!.AsArray().SelectMany(r => r!["packages"]!.AsArray())
+        var addOns = Document("mappings")["rules"]!.AsArray().Where(r => (string?)r!["target"] == App.Primary)
+            .SelectMany(r => r!["packages"]!.AsArray())
             .Select(p => p!.Deserialize<PackageArchive>(Json)!).Distinct().ToArray();
         var addon = addOns.Length == 1 ? addOns[0] : null;
         var request = Document(intent.IncludeReference ? App.Reference : App.Baseline);
@@ -252,7 +253,9 @@ internal sealed partial class Workspace
                 throw new ArgumentException("The planned hosts differ from the preset.");
             if (id == App.Primary || JsonNode.DeepEquals(target, before)) continue;
             // Keep unselected targets byte-for-byte unchanged, even on profiles with multiple writable hosts.
-            if (!HasContribution(intent, target) || TargetOptions(id) is null)
+            if (TargetOptions(id) is null || !Document("mappings")["rules"]!.AsArray().Any(rule =>
+                (string?)rule!["target"] == id && (string?)rule["host"] == (string?)target["host"] &&
+                Names(plan["contributions"]!).Contains((string?)rule["contribution"])))
                 throw new ArgumentException($"No selected contribution maps to {id}.");
         }
 
@@ -264,9 +267,6 @@ internal sealed partial class Workspace
         }
         return (plan, baseline, available, addon);
     }
-
-    private static bool HasContribution(Composition intent, JsonNode target) =>
-        Entries(intent).Any(c => c.Mapping?.Host == (string?)target["host"]);
 
     private async Task<string> ProjectTargetAsync(JsonNode target, TargetRecipe spec, string input,
         string scratch, bool stage, bool project, Composition intent, string pair, CancellationToken token)
@@ -283,6 +283,7 @@ internal sealed partial class Workspace
         if (hash != "sha256:" + (string?)target["baselineContextSha256"])
             throw new ArgumentException($"The {key} context changed. Restore the pinned application inputs.");
         var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        if (stage) Directory.CreateDirectory(Path.Combine(input, feed));
         foreach (var package in packages)
         {
             token.ThrowIfCancellationRequested();
@@ -291,7 +292,7 @@ internal sealed partial class Workspace
             var path = key == App.Primary ? ArchivePath(package, Entries(intent), pair, feed) : Path.Combine(pair, feed, name);
             if (stage)
             {
-                var dest = Path.Combine(Directory.CreateDirectory(Path.Combine(input, feed)).FullName, name);
+                var dest = Path.Combine(input, feed, name);
                 await DistributionFiles.CopyAsync(path, dest, token);
                 path = dest;
             }
@@ -315,7 +316,7 @@ internal sealed partial class Workspace
         }
         if (project)
         {
-            ProjectProfile(context, pair, feed, stage, target, packages, intent, TargetOptions(key));
+            ProjectProfile(context, pair, feed, stage, target, packages, intent, key == App.Primary ? App.PrimaryTarget : TargetOptions(key));
             hash = await DistributionFiles.SnapshotAsync(context, Path.Combine(scratch, "checked-" + key), token);
         }
         return hash;

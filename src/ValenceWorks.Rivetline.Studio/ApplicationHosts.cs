@@ -8,8 +8,8 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record HostContract(string Product, SourceProvenance Source, string[] Platforms,
     Dictionary<string, string> Sources, HostDefinition[] Hosts, string Primary, string Manifest, string RuntimeKind,
     string AssetDirectory, ReadinessProbe? Readiness, Dictionary<string, string> Guidance);
-internal sealed record HostDefinition(string Id, string Label, string Image, string PackageSource, HostPin[] Pins, HostAsset[] Assets);
-internal sealed record HostPin(string Id, string Version, string Sha512, string Source, bool Optional = false)
+internal sealed record HostDefinition(string Id, string Label, string Image, string PackageSource, HostPin[] Pins, HostAsset[] Assets, AdditionalTarget? Options = null);
+internal sealed record HostPin(string Id, string Version, string Sha512, string Source, bool Optional = false, string[]? Dependencies = null)
 {
     internal PackageArchive Archive => new(Id, Version, Sha512);
     internal PackageSelection Selection => new(Id, Version);
@@ -17,9 +17,9 @@ internal sealed record HostPin(string Id, string Version, string Sha512, string 
 internal sealed record HostAsset(string PackageId, string Entry, string Destination, string Sha256, string? RequiredBy = null);
 internal sealed record HostLookup(string Reference);
 internal sealed record HostSelection(string Reference, string Platform, Dictionary<string, Guid> Sources,
-    Dictionary<string, string> Targets, string Revision);
+    Dictionary<string, string> Targets, string Revision, CustomApplication? Custom = null);
 internal sealed record HostScan(HostDefinition Host, string[] Enabled, string[] Disabled, DiscoveredFeature[] Features,
-    Dictionary<string, string> Archives);
+    Dictionary<string, string> Archives, string[]? Provided = null);
 
 internal sealed partial class Workspace
 {
@@ -86,6 +86,9 @@ internal sealed partial class Workspace
         await applicationGate.WaitAsync(token);
         try
         {
+            if (selection is null) throw new ArgumentException("Choose application hosts.");
+            if (selection.Custom is not null)
+                return await DiscoverCustomAsync(selection.Custom, selection.Platform, token);
             var (contract, folder) = ValidateSelection(selection);
             // Empty IDs mean the user explicitly chose the displayed public source. Reuse an
             // anonymous connection on retry, never silently send an existing credential.
@@ -108,7 +111,7 @@ internal sealed partial class Workspace
                 selection,
                 hosts = scans.Select(s => new
                 {
-                    s.Host.Id, s.Enabled, s.Disabled, s.Features, packages = s.Host.Pins,
+                    s.Host.Id, s.Enabled, s.Disabled, features = s.Host.Id == contract.Primary || s.Host.Options != null ? s.Features : [], packages = s.Host.Pins,
                     assets = s.Host.Assets.Where(a => s.Host.Pins.Any(p => p.Optional && p.Id == a.PackageId))
                 })
             };
@@ -146,7 +149,7 @@ internal sealed partial class Workspace
                         throw new ArgumentException($"The bytes for {pin.Id} {pin.Version} from {source.Name} do not match this host. Check the source.");
                     archives[pin.Id] = path;
                 });
-            var features = host.Pins.SelectMany(pin => InspectArchive(pin.Archive, archives[pin.Id], contract: contract).Features)
+            var features = host.Pins.SelectMany(pin => InspectArchive(pin.Archive, archives[pin.Id], options: host.Options, contract: contract).Features)
                 .OrderBy(f => f.Id, StringComparer.Ordinal).ToArray();
             if (features.DistinctBy(f => f.Id).Count() != features.Length)
                 throw new ArgumentException($"Multiple packages declare the same feature for {host.Label}.");
