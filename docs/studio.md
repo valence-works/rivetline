@@ -352,6 +352,14 @@ Studio reads the branch when you open or reload it. Your repository remains the 
 The Compose worker accepts HTTPS clone URLs on `github.com`, `gitlab.com`, `bitbucket.org` and `dev.azure.com` by default. Set `RIVETLINE_GIT_HOSTS` to a comma-separated list of trusted hosts or host-and-port endpoints for self-hosted Git. This milestone covers the local worker. To replace a token, unlink and reconnect the repository. Workspace backups omit Git connections and tokens. Reconnect them on the receiving worker. A future local-clone mode can use a folder explicitly mounted into Studio running on your own machine.
 
 
+### Edit a recipe visually
+
+Choose an **Image target** to edit its name, Linux platform, base image and context folder. Studio suggests compatible pinned workspace bases. **Add target** gives you another output in the same recipe. Paths are relative to the recipe in Git. Adding a target does not create its context folder.
+
+Expand **NuGet packages** to set a configuration file, add package IDs and pin versions. A blank version is stored as JSON `null` for fresh resolution. Enable **Include prereleases** for preview pins or to allow floating packages to select a preview. Existing offline inventories have separate inventory and feed fields. Edit curated sources, assembly steps and source provenance in **JSON**.
+
+**Visual** and **JSON** share one draft. Switching views alone keeps the original text. A visual edit can reformat the file and change the recipe hash. Check **Recipe contents** before committing. Unsupported documents stay in JSON, and verified build exports remain read-only. Changing the recipe does not update its lock.
+
 ## Elsa Core pilot
 
 In Azure Preview, use [Explore → Foundations](studio-cloud.md#build-elsa-backend-and-studio-together) for the hosted Linux AMD64 profile. The steps below describe local staging.

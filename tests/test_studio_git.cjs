@@ -27,7 +27,7 @@ async function verify(page, origin) {
     if (key === 'git-repositories/demo/recipe' && route.request().method() === 'POST') {
       posts.push(route.request().postDataJSON());
       if (posts.length !== 2) {
-        folder.revision = posts.length === 1 ? 'latest' : 'third';
+        folder.revision = posts.length === 1 ? 'latest' : 'remote-' + posts.length;
         remote.revision = folder.revision;
         if (posts.length === 3) remote.content = content.replace('amd64', 'arm64');
         return route.fulfill({ status: 409, json: { error: 'Branch changed.' } });
@@ -88,6 +88,81 @@ async function verify(page, origin) {
   await review.click();
   assert.match(await dialog.innerText(), /Changed fields · 2/);
   assert.equal(posts.length, 3);
+  // Switch between JSON and the visual editor without flattening advanced settings.
+  const source = { repository: 'https://example.org/team/demo', revision: '1'.repeat(40) };
+  const advanced = { environment: { Mode: 'demo: "hello"' }, entrypoint: ['dotnet', 'Server.dll'] };
+  const baseImage = 'docker.io/library/alpine@sha256:' + 'b'.repeat(64);
+  const model = { schemaVersion: 1, source, targets: [
+    { name: 'backend', platform: 'linux/amd64', context: 'server', baseImage, assembly: advanced,
+      nuGetConfig: 'NuGet.Config', packages: { 'Example.Core': '1.0.0' } },
+    { ...target, baseImage }
+  ] };
+  const original = JSON.stringify(model, null, 2).replaceAll('\n', '\r\n') + '\r\n';
+  remote.content = original;
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await button(file).click();
+  const picker = page.getByLabel('Image target');
+  await picker.waitFor();
+  assert(await review.isDisabled());
+  await button('JSON').click();
+  await button('Visual').click();
+  assert(await review.isDisabled());
+  await page.getByText('NuGet packages · 1', { exact: true }).click();
+  await page.getByLabel('Package ID', { exact: true }).fill('Example.Api');
+  await button('Add package').click();
+  await page.getByLabel('Example.Api', { exact: true }).fill('2.0.0');
+  await page.getByLabel('Package ID', { exact: true }).fill('example.api');
+  await button('Add package').click();
+  assert.equal(await page.getByLabel('Package ID', { exact: true }).evaluate(input => input.validity.valid), false);
+  await page.getByLabel('Package ID', { exact: true }).fill('');
+  await page.getByLabel('Example.Core', { exact: true }).fill('');
+  await page.getByLabel(/Include prereleases/).check();
+  await picker.selectOption('1');
+  await page.getByText('Baked package inventory', { exact: true }).click();
+  await page.getByLabel('Offline feed folder').fill('offline');
+  await page.getByLabel('Target name', { exact: true }).fill('backend');
+  await review.click();
+  await page.getByText(/unique lowercase target name/).waitFor();
+  assert.equal(await dialog.isVisible(), false);
+  await page.getByLabel('Target name', { exact: true }).fill('studio');
+  await button('JSON').click();
+  const expected = structuredClone(model);
+  Object.assign(expected.targets[0], { packages: { 'Example.Core': null, 'Example.Api': '2.0.0' }, allowPrerelease: true });
+  Object.assign(expected.targets[1], { name: 'studio', packageFeed: 'offline' });
+  assert.deepEqual(JSON.parse(await editor.inputValue()), expected);
+  await editor.fill('{');
+  await button('Visual').click();
+  assert.equal(await editor.inputValue(), '{');
+  await editor.fill('{"schemaVersion":1,"targets":[{"name":"a","name":"b"}]}');
+  await button('Visual').click();
+  assert(await editor.isVisible());
+  expected.targets[1].context = 'frontend';
+  await editor.fill(JSON.stringify(expected, null, 2) + '\n');
+  await button('Visual').click();
+  assert.equal(await page.getByLabel('Context folder').inputValue(), 'frontend');
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await review.click();
+  assert.match(await dialog.innerText(), /Example.Api/);
+  assert.equal(posts.length, 3);
+  await submit.click();
+  await apply.waitFor();
+  assert.deepEqual(JSON.parse(posts[3].content), expected);
+  assert(posts[3].content.endsWith('\r\n'));
+  assert.equal(await page.getByLabel('Context folder').inputValue(), 'frontend');
+  assert(await review.isDisabled());
+  await apply.click();
+  page.once('dialog', d => d.accept());
+  await button('New recipe file').click();
+  await page.getByLabel('Target name', { exact: true }).fill('backend');
+  await page.getByLabel('Base image').fill(baseImage);
+  await button('Add target').click();
+  await page.getByLabel('Target name', { exact: true }).fill('web');
+  await page.getByLabel('Base image').fill(baseImage);
+  await review.click();
+  await dialog.getByText('Recipe contents').click();
+  assert.deepEqual(JSON.parse(await dialog.locator('pre').innerText()).targets.map(t => t.name), ['backend', 'web']);
+  assert.equal(posts.length, 4);
   assert.deepEqual(failures, []);
 }
 
@@ -101,6 +176,6 @@ async function verify(page, origin) {
       await verify(page, origin);
       await page.close();
     }
-    console.log('Passed Git build export, path collision, commit preview and draft recovery after branch changes.');
+    console.log('Passed visual and JSON Git editing, build export, path collision, commit preview and draft recovery after branch changes.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
