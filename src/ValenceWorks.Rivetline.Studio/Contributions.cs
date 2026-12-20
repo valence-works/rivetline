@@ -79,13 +79,27 @@ internal sealed partial class Workspace
         return result.Count == 0 ? null : result.Values.OrderBy(c => c.Key, StringComparer.Ordinal).ToArray();
     }
 
-    internal async Task<object> ContributionAsync(LocalContribution input, bool save, CancellationToken token)
+    private void CheckNewMapping(HostBinding mapping)
+    {
+        // Old Designer bundles can replay their existing library, but cannot infer new package closures.
+        if (App.PrimaryTarget is null || App.PackageDependencies is not null) return;
+        var host = PilotDocument("inventory")["hosts"]!.AsArray().SingleOrDefault(h => (string?)h!["id"] == mapping.Host)
+            ?? throw new ArgumentException("Choose a host from this application.");
+        var optional = host["available"]!.AsArray().Select(p => (string)p!["id"]!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var owners = host["features"]!.AsArray().Where(f => mapping.Features.Contains((string)f!["id"]!))
+            .Select(f => (string?)f!["packageId"]).OfType<string>();
+        if (optional.Overlaps(mapping.Packages.Concat(mapping.AssemblyPackages).Concat(owners)))
+            throw new ArgumentException("This application predates saved package dependencies. Discover the packages again in the Designer and export a new bundle.");
+    }
+
+    internal async Task<object> ContributionAsync(LocalContribution input, bool save, CancellationToken token, bool installingBundle = false)
     {
         var item = input with { Title = Label(input.Title, "contribution"), Description = input.Description?.Trim() };
         CheckContribution(item);
         JsonNode? plan = null;
         if (item.Mapping is { } mapping)
         {
+            if (!installingBundle) CheckNewMapping(mapping);
             if (mapping.PilotSha256 is not null && mapping.PilotSha256 != PilotPin())
                 throw new ArgumentException("This mapping requires a different host revision.");
             item = item with { Mapping = mapping with { PilotSha256 = PilotPin() } };

@@ -1,6 +1,7 @@
 """Opt-in browser and package proof for a new disposable local worker with a trusted planner."""
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -10,7 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from test_studio import api, package_fixture, wait_for_build, wait_for_studio
+from test_studio import api, package_fixture, request, wait_for_build, wait_for_studio
 
 
 def verify(origin, build):
@@ -58,6 +59,8 @@ def verify(origin, build):
             profile = json.loads(archive.read("profile/application.json"))
             assert profile["primary"] == "api" and profile["additionalTargets"]["web"]["shell"] == "Portal"
             assert profile["readiness"]["target"] == "web"
+            for role in ["api", "web"]:
+                assert profile["packageDependencies"]["orders/" + role]["Orders." + role] == ["Orders.Shared"]
             assert all(role in profile["targets"] for role in ["api", "web"])
             assert b"Orders.Shared" in archive.read("profile/mappings.json")
             assert source["id"].encode() not in archive.read("bundle.json")
@@ -66,6 +69,8 @@ def verify(origin, build):
     discovered = api(origin, "/discovery?target=api")["packages"]
     assert any(p["package"]["id"] == "Orders.api" for p in discovered)
     assert not any(p["hasAssembly"] for p in discovered)
+    manual = next(f for f in api(origin, "/discovery?target=web")["features"] if f["id"] == "OrdersWeb")
+    assert manual["description"] == "Declared by the application author." and manual["packageId"] == "Orders.web"
     rules = json.loads(api(origin, "/composition-inspection")["mappings"])["rules"]
     mapping = dict(id="team", name="Team", version="1.0.0", host="orders/api", rules=[
         dict(contribution=r["contribution"], packageId=r["packages"][0]["id"] if len(r["packages"]) == 1 else "",
@@ -83,14 +88,33 @@ def verify(origin, build):
     assert all(item["host"]["options"]["shell"] == "default" for item in definitions)
     presets = {item["definition"]["name"]: item["composition"] for item in api(origin, "/presets")}
     basic = dict(preset="orders-baseline", includeReference=False, features={})
+    # Explore has no workspace dependency review after importing the bundle on another machine.
+    route = "/capabilities/from-features"
+    for role in ["api", "web"]:
+        draft = dict(id="show-" + role, target=role, title="Show orders", feature="Orders" + role.title())
+        selection = dict(id="new-" + role, version="1.0.0", title="Orders " + role, existing=[], drafts=[draft])
+        preview = api(origin, route + "/preview", selection)
+        manual = dict(id="manual-" + role, version="1.0.0", title="Manual " + role, requires=[],
+                      mapping=dict(host="orders/" + role, features=[draft["feature"]], packages=["Orders." + role],
+                                   settings=[], assemblyPackages=[]))
+        manual_plan = api(origin, "/contributions/preview", manual)["plan"]
+        for plan in [preview["plan"], manual_plan]:
+            assert {t["id"] for t in plan["targets"]} == {"api", "web"}
+            for target in plan["targets"]:
+                expected = ["Orders.Shared", "Orders." + role] if target["id"] == role else []
+                assert sorted(p["id"] for p in target["packages"]) == expected
+        if role == "web":
+            web = api(origin, route, dict(selection, digest=preview["digest"]))["definition"]
     hashes = set()
-    for key, composition in [("Baseline", basic), ("Orders with auditing", presets["Orders with auditing"])]:
+    for key, composition in [("Baseline", basic), ("Orders with auditing", presets["Orders with auditing"]),
+                             ("Explore Web", dict(basic, capabilities=[web]))]:
         review = api(origin, "/composition-reviews", composition)
         assert set(review["changes"]) == {"api", "web"}
         for role, change in review["changes"].items():
-            expected = [] if key == "Baseline" else ["Orders.Shared", "Orders." + role]
+            enabled = key == "Orders with auditing" or key == "Explore Web" and role == "web"
+            expected = ["Orders.Shared", "Orders." + role] if enabled else []
             assert sorted(change["addedPackages"]) == sorted(expected)
-        if key != "Baseline":
+        if key == "Orders with auditing":
             assert set(review["changes"]["api"]["addedFeatures"]) == {"OrdersApi", "Audit"}
             assert review["changes"]["web"]["addedFeatures"] == ["OrdersWeb"]
         if build:
@@ -106,14 +130,28 @@ def verify(origin, build):
             assert identity["id"] == "orders" and identity["version"] == "1.0.0"
             assert re.fullmatch(r"sha256:[0-9a-f]{64}", identity["contentSha256"])
             hashes.add(identity["contentSha256"])
+            with request(origin, "/api/builds/" + job["id"] + "/downloads/bundle") as response:
+                with zipfile.ZipFile(io.BytesIO(response.read())) as archive, tempfile.TemporaryDirectory() as folder:
+                    archive.extractall(folder)
+                    lock = archive.read("distribution.lock.json")
+                    assert "sha256:" + hashlib.sha256(lock).hexdigest() == receipt["lockSha256"]
+                    locked = {t["name"]: t["packages"] for t in json.loads(lock)["targets"]}
+                    for target in json.loads(archive.read("recipe.json"))["targets"]:
+                        feed = Path(folder) / target["packageFeed"]
+                        assert feed.is_dir(), feed
+                        assert (feed / ".gitkeep").exists() == (not locked[target["name"]])
+                        assert len(list(feed.glob("*.nupkg"))) == len(locked[target["name"]])
+                    if key == "Explore Web":
+                        assert not locked["api"]
+                        assert sorted(p["id"] for p in locked["web"]) == ["Orders.Shared", "Orders.web"]
     if build:
-        assert len(hashes) == 2, "Different host inputs must have different content hashes"
+        assert len(hashes) == 3, "Different host inputs must have different content hashes"
     print("Custom host mapping, transitive packages, export, installation and preset review passed.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("origin")
-    parser.add_argument("--build", action="store_true", help="Build and verify two Linux ARM64 image pairs.")
+    parser.add_argument("--build", action="store_true", help="Build and verify three Linux ARM64 image pairs.")
     args = parser.parse_args()
     verify(args.origin, args.build)

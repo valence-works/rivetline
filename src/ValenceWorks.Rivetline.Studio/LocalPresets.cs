@@ -44,6 +44,8 @@ internal sealed partial class Workspace
             ? JsonSerializer.SerializeToUtf8Bytes(targets.OrderBy(t => t.Key, StringComparer.Ordinal), Json) : Array.Empty<byte>();
         if (App.PrimaryTarget is not null)
             conventions = [.. JsonSerializer.SerializeToUtf8Bytes(App.PrimaryTarget, Json), .. conventions];
+        if (App.PackageDependencies is not null)
+            conventions = [.. conventions, .. JsonSerializer.SerializeToUtf8Bytes(App.PackageDependencies, Json)];
         return Fingerprint([.. conventions, .. File.ReadAllBytes(Path.Combine(pilot, App.Baseline + ".json")),
             .. File.ReadAllBytes(Path.Combine(pilot, App.Reference + ".json"))]);
     }

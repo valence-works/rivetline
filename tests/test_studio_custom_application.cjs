@@ -80,8 +80,10 @@ const assert = require('node:assert/strict');
     await click('Choose inputs');
     assert.equal(await page.getByLabel('Features built into the image').first().inputValue(), 'Logging\nAudit');
     assert.equal(await page.getByRole('textbox', { name: 'CShells features in Orders.web', exact: true }).inputValue(), 'OrdersWeb');
+    // The two package browsers load independently. Wait until both have rendered.
+    await input('Include Orders.web').nth(1).waitFor();
     assert.ok(await input('Include Orders.api').first().isChecked());
-    assert.ok(await input('Include Orders.web').last().isChecked());
+    assert.ok(await input('Include Orders.web').nth(1).isChecked());
     await box('Offer an HTTP check').check();
     await select('Host to check').selectOption('web');
     await shot('03-packages');
@@ -113,8 +115,25 @@ const assert = require('node:assert/strict');
     await page.getByText('Build record', { exact: true }).waitFor();
     const repository = select('Git repository (optional)');
     if (await repository.count()) assert.equal(await repository.inputValue(), '');
-    if (process.env.RIVETLINE_TEST_GIT_LINK)
-      await repository.selectOption(process.env.RIVETLINE_TEST_GIT_LINK);
+    if (process.env.RIVETLINE_TEST_GIT_LINK) {
+      const chosen = process.env.RIVETLINE_TEST_GIT_LINK;
+      await repository.selectOption(chosen);
+      for (const response of [{ json: [] }, { status: 503 }]) {
+        await click('Back');
+        await page.route('**/api/git-repositories', route => route.fulfill(response), { times: 1 });
+        await click('Review application');
+        await page.getByText(/Your selected repository is unavailable/).waitFor();
+        assert.equal(await repository.inputValue(), chosen);
+        await click('Check and export');
+        await page.getByText(/Choose a different source for the build record/).waitFor();
+        await shot('07-unavailable');
+      }
+      await repository.selectOption('');
+      assert.equal(await repository.inputValue(), '');
+      await click('Back');
+      await click('Review application');
+      await repository.selectOption(chosen);
+    }
     await shot('07-review');
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('08-mobile');

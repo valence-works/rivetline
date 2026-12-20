@@ -72,13 +72,7 @@ internal static class CloudBuildTask
         var result = await new DistributionBuilder().BuildAsync(new DistributionBuildRequest(
             Path.Combine(inputDirectory, "recipe.json"), outputDirectory, Progress: new PhaseReporter()), token);
         var bundle = Path.Combine(outputDirectory, "replay.zip");
-        using (var zip = ZipFile.Open(bundle, ZipArchiveMode.Create))
-        {
-            foreach (var file in Directory.EnumerateFiles(inputDirectory, "*", SearchOption.AllDirectories))
-                zip.CreateEntryFromFile(file, Path.GetRelativePath(inputDirectory, file).Replace(Path.DirectorySeparatorChar, '/'),
-                    CompressionLevel.NoCompression);
-            zip.CreateEntryFromFile(result.LockPath, "distribution.lock.json");
-        }
+        ReplayBundle.Create(bundle, inputDirectory, result.LockPath, CompressionLevel.NoCompression);
 
         var archive = Path.Combine(root, "output.zip");
         ZipFile.CreateFromDirectory(outputDirectory, archive, CompressionLevel.NoCompression, includeBaseDirectory: false);

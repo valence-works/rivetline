@@ -48,6 +48,7 @@ internal sealed partial class Workspace
             var item = new LocalContribution(draft.Id, selection.Version, Label(draft.Title, "contribution"),
                 draft.Description?.Trim(), [], binding);
             CheckContribution(item);
+            CheckNewMapping(binding);
             return item;
         }).ToArray();
 

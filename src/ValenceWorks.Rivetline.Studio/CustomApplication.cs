@@ -26,6 +26,8 @@ internal sealed partial class Workspace
         CheckHosts(app.Hosts, app.Primary, platform, app.Manifest, app.Probe);
     }
 
+    private static string DeclaredFeatureId(string target, string name) => $"cshells:{target}:{name}";
+
     private static void CheckHosts(DesignedHost[] hosts, string primary, string platform, string manifest, DesignedProbe? readiness)
     {
         if (!Platforms.Contains(platform) || hosts is not { Length: > 0 and <= 16 } ||
@@ -166,7 +168,7 @@ internal sealed partial class Workspace
                         if (!p.Direct || !metadata.MissingManifest)
                             throw new ArgumentException($"Remove the manual feature names for {p.Id}. Use its package manifest instead.");
                         foreach (var name in namesForPackage.Features)
-                            features.Add(new(name, $"cshells:{host.Id}:{name}", p.Id, [], [], name,
+                            features.Add(new(name, DeclaredFeatureId(host.Id, name), p.Id, [], [], name,
                                 "Declared by the application author.", [host.Options.RuntimeKind], []));
                     }
                 }
@@ -208,16 +210,23 @@ internal sealed partial class Workspace
     }
 
     // Follow NuGet's reviewed edges only. No package is selected by a name supplied in a mapping.
-    private static HashSet<string> RequiredPins(HostScan scan, string[] features)
+    private static Dictionary<string, string[]> PackageEdges(HostPin[] pins) =>
+        pins.OrderBy(p => p.Id, StringComparer.Ordinal).ToDictionary(p => p.Id,
+            p => (p.Dependencies ?? []).Order(StringComparer.Ordinal).ToArray(), StringComparer.OrdinalIgnoreCase);
+
+    private static HashSet<string> RequiredPins(HostScan scan, string[] features) =>
+        RequiredPins(PackageEdges(scan.Host.Pins), scan.Features.Where(f => features.Contains(f.Id)).Select(f => f.PackageId));
+
+    private static HashSet<string> RequiredPins(Dictionary<string, string[]> pins, IEnumerable<string> roots)
     {
-        var pins = scan.Host.Pins.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
         var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pending = new Stack<string>(scan.Features.Where(f => features.Contains(f.Id)).Select(f => f.PackageId));
+        var pending = new Stack<string>(roots);
         while (pending.TryPop(out var id))
         {
             if (!needed.Add(id)) continue;
-            if (!pins.TryGetValue(id, out var pin)) throw new ArgumentException($"Missing reviewed dependency {id}.");
-            foreach (var dependency in pin.Dependencies ?? []) pending.Push(dependency);
+            if (!pins.TryGetValue(id, out var dependencies) || dependencies is null || dependencies.Any(string.IsNullOrWhiteSpace))
+                throw new ArgumentException($"Missing reviewed dependency {id}.");
+            foreach (var dependency in dependencies) pending.Push(dependency);
         }
         return needed;
     }

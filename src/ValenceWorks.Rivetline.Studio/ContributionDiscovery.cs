@@ -143,6 +143,16 @@ internal sealed partial class Workspace
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
             }
+            // The Designer also accepts explicit CShells names for packages without a manifest.
+            // Never substitute these for a present but incompatible manifest or a live feed review.
+            else if (App.PrimaryTarget is not null && f["id"] is JsonValue name &&
+                manifest == DeclaredFeatureId(targetId, name.GetValue<string>()) &&
+                f["requires"] is JsonArray { Count: 0 } && f["publicBooleanSettings"] is JsonArray { Count: 0 } &&
+                packages.Any(p => p.MissingManifest && staged.Contains(p.Package) && p.Package.Id == (string?)f["packageId"]))
+            {
+                f["description"] = "Declared by the application author.";
+                f["displayName"] = name.GetValue<string>();
+            }
             else if (options is not null)
                 throw new ArgumentException($"Feature {manifest} does not match the pinned package and runtime for {targetId}.");
         }
@@ -198,6 +208,22 @@ internal sealed partial class Workspace
         var staged = PilotDocument("inventory")["hosts"]!.AsArray().Single(h => (string?)h!["id"] == mapping.Host)!;
         if (selected.Except(staged["available"]!.AsArray().Select(p => (string)p!["id"]!)).Any())
             throw new ArgumentException("Choose external packages through a dependency review.");
+        // An installed Designer bundle has no live review. Follow only the original host's pinned edges.
+        if (App.PackageDependencies is { } graphs)
+        {
+            if (!graphs.TryGetValue(mapping.Host, out var edges) || edges is null)
+                throw new ArgumentException("The selected host has no reviewed package graph.");
+            var stock = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["host"] == mapping.Host)!;
+            var baked = stock["packages"]!.AsArray().Select(p => (string)p!["id"]!);
+            var optional = staged["available"]!.AsArray().Select(p => (string)p!["id"]!).ToArray();
+            var graph = new Dictionary<string, string[]>(edges, StringComparer.OrdinalIgnoreCase);
+            if (!graph.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(baked.Concat(optional)))
+                throw new ArgumentException("The reviewed package graph does not match the host inventory.");
+            var owners = staged["features"]!.AsArray().Where(f => mapping.Features.Contains((string)f!["id"]!))
+                .Select(f => (string?)f!["packageId"]).OfType<string>();
+            var required = RequiredPins(graph, selected.Concat(owners));
+            selected.UnionWith(optional.Where(required.Contains));
+        }
         if (mapping.ReviewId.HasValue)
             foreach (var package in BoundReview(mapping).Packages)
                 if (available.ContainsKey(package.Id)) selected.Add(package.Id);
