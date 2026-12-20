@@ -181,3 +181,14 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
 .bundle-fields .check input[type=radio] { margin: .2rem 0 0; min-height: 0; padding: 0; height: 1rem; width: 1rem; accent-color: var(--accent); }
 .bundle-fields textarea { min-height: 3.7rem; font-family: inherit; }
 .bundle-fields .stack { grid-template-columns: minmax(0, 1fr); }
+
+.author-results { overflow: auto; max-height: 17rem; border-block: 1px solid var(--line); padding-block: .75rem; }
+.author-results .check { align-items: flex-start; }
+.author-results .hint { margin-top: .2rem; }
+.author-picked, .author-tip { padding: .65rem .85rem; border-radius: .45rem; background: var(--accent-soft); color: var(--accent-text); }
+.author-tip { font-size: .9rem; }
+.application-bundle code { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 720px) {
+  .author-steps li:not([aria-current]) { font-size: 0; }
+  .author-steps li span { font-size: .78rem; }
+}

@@ -1,0 +1,1536 @@
+{
+  "product": "Elsa 4",
+  "source": {
+    "repository": "https://github.com/elsa-workflows/elsa-foundation",
+    "revision": "964c4c4e15a36ffce7c1f2c72e51cd0f6f906ed6"
+  },
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "sources": {
+    "elsa-4-preview": "https://f.feedz.io/elsa-workflows/elsa-4/nuget/index.json",
+    "nuget.org": "https://api.nuget.org/v3/index.json"
+  },
+  "hosts": [
+    {
+      "id": "server",
+      "label": "Server",
+      "image": "docker.io/elsaworkflows/elsa-foundation-host@sha256:ee76cc5d39274a05951f27869e5a05efef380b20e667e2bb604e822e99e575af",
+      "packageSource": "app/profile-packages",
+      "pins": [
+        {
+          "id": "Acornima",
+          "version": "1.6.1",
+          "sha512": "dn94AYj2Tkc/56rJYsbAyNm5pVVuYTXbPX14yMbIs19AlPMa4CB1enutdIlNebKV3uhN3bl9yhhFCzPbZqjVcg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Cronos",
+          "version": "0.13.0",
+          "sha512": "ZhTUnOxMf0SvlVgAPtzYDzh0ETH0zbrVu5HeXdDZPk02Bw6KBvwswVPVHJ4yHDPwdHYFdGmofZaPpe/WhprsTQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "DistributedLock.Core",
+          "version": "1.0.8",
+          "sha512": "QHGUidcDxddS1856I0+k1DNVdVy7PJSEaws7aQDogDO3mC0AFjhowemmi9qiYs9JQc2/pxXzEv5m+fxQ7Bccjw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "DistributedLock.FileSystem",
+          "version": "1.0.3",
+          "sha512": "xkuwUQ7h5U+wQH1fEsIwhagWZD4wWbbsaTxHhU9bYoaxEmz6DvXabzan5ZyNFjZCSkGJ1faAzxzV4ETO/AQOlA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Elsa.Activities.Contracts",
+          "version": "4.0.4-preview",
+          "sha512": "EPNC9CWKPmegyr5u1SkgVNkJ2ZMBn8nhc5eH32hUQ1wpDSsgcRGx9DzARR1G62jLzfR3bAXj9xPC+mz0yyltEg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.ControlFlow",
+          "version": "4.0.35-preview",
+          "sha512": "FuTl7XlX1BX8tT6VlDyMnlk+jtoJC7eKj7l0gYxLGg0jugIc4x7xxmyuAQHt2qnlIBiT1pe2yHmEt7xEpPfzSA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Api",
+          "version": "4.0.53-preview",
+          "sha512": "WdXRwAb3zxbgpnz6EbIo/dqqBSsLEHCL7cFnU21zmt0qDQQgPvwTHDy6RoslYrdN9RV1PNwnuw45uJ/P2q8ROA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Core",
+          "version": "4.0.38-preview",
+          "sha512": "ZajB5+yHIc54KVmcN525UonOiH4PbpLlF4sQHDMZH0zVSNFGzCFoEK4f4SOqA+VFdOnzU2aMsYE7WKdRLrY00g==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Persistence.Core",
+          "version": "4.0.35-preview",
+          "sha512": "CpCrtx/pKsEePVet5h+Z0mVSfOWehNtG3GV7Lq82KHFI8w9eaSA2CaPNAovX/Cic32KIqS7qhI+sooLC0VKK+A==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Persistence.EntityFrameworkCore",
+          "version": "4.0.44-preview",
+          "sha512": "g4u62ZTIePhu+t7S62m6X9ooeMnz+kmvb1wRqbDEQkBQcql0FojEmDyEhhhSmC44Pr2HtTfRuhsKMQrsUpnEMg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Reconciliation",
+          "version": "4.0.31-preview",
+          "sha512": "YPJxaJVN5aSac2E3MKlx8p715ZV0YoypoesKlhjsn+RI475LZOm76nu6sgbcqenB9dtTw7ArhpMlBV3pA37ieA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Design.Reconciliation.Clr",
+          "version": "4.0.36-preview",
+          "sha512": "4bx0J+RO9sEvQVa5lRMh1WZKtg1uQ3GPMfRdNGCWrFdRu40lTDmWg2szoJ0yAjNpPMXI/FrdP/qgt5RwDtIlAQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Flowchart",
+          "version": "4.0.33-preview",
+          "sha512": "t87wqQLE9uLLXv5jAxAWnmIYb0UerTlCI0Bidmxiox22Ss6UvhMrj4tx5cJGoWDPfu9Rpn/Z2aLefrdnPKKNcA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Graph.Design",
+          "version": "4.0.38-preview",
+          "sha512": "7FJXGF4XYn/pFKacQmtkzXjbc5Cl56pCvElp5SHFr6pgSvh1DC/BbHDJ77IFrGUqb0gT3naaa+UWyvoHEP4C8w==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Graph.Runtime",
+          "version": "4.0.33-preview",
+          "sha512": "jyn2qfLgGp+z63ruVKuDCzIoIP54BgwvUtEKRmAtLvZrHVHSHt6oRyULpJEYUTrogIlEeEAuJeXdbGIJMvEHQg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Primitives",
+          "version": "4.0.44-preview",
+          "sha512": "86mB4ig7QOzi/+MpVbgmpaZmhiij1sA+aGaUaZKBGoaB5OjuOzgMoRCpS9YARtt2hyyJXXyetAqCYfxV1OB+5w==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Runtime.Core",
+          "version": "4.0.45-preview",
+          "sha512": "UE9zpejeBqkPSzPRngAqIweikCWdpfZeWNGz1vRDcUrFLTvMWW2fW7jbDEkRciEY2aD2goVWOwhxibci7m1kGQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Runtime.Hosting",
+          "version": "4.0.6-preview",
+          "sha512": "Rhvc3u67iqd+vDWewqej9fZgaNWE+jo2C29OQeHJVQfhkbudmo5cn9V4be5Edd06vshvq3HkasbkD/9dCja8MA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Scheduling",
+          "version": "4.0.33-preview",
+          "sha512": "H5z5KFqtXSUgzydNBrIyfvKDK19zLrU+9IlVISZgZtY26XTJNR8KbKuTaZWvbXSu+dqekq32Sg3QVhiMO7mLcw==",
+          "source": "elsa-4-preview",
+          "optional": true
+        },
+        {
+          "id": "Elsa.Activities.Scripting",
+          "version": "4.0.24-preview",
+          "sha512": "pRtmd78ZzXebaf0IqOM33IqSO45uYB3P6SbstZukY9RfLQ7NEDvC83HMMlKGe667P54HmkKr2XSsd8LLbGtC2A==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Activities.Sequence",
+          "version": "4.0.30-preview",
+          "sha512": "uqIU+kz2ftzlT33BSeDPB/PohMGvJTeWE70VQ82S8yi+zul4tUcqb41bHSvcEWwki4+/wPXfiU/V9HNq9zu0Tw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.Durable",
+          "version": "4.0.57-preview",
+          "sha512": "ufakzXA9fldYCWiC4BMPvpEibKA9Ix3fTSMmiISHp3IjiTHHDFyigKo77mjiWNqyv+D61wlfqQ32lSk9kbxRBw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.Hosting",
+          "version": "4.0.13-preview",
+          "sha512": "oBNiopeOB9MeLzTfPR41WUHhrAnHE3wXymJ6dwQTzDvgmpaA1qbKNwETaVLdX5J+OKhsncVIuU8wBfOhxthEQQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.PostgreSql",
+          "version": "4.0.40-preview",
+          "sha512": "APhUukRJ03akOjn1JviRMM4Rr8bjm/kgQJsoN9flC9s8DDvDA7fSvRlwenqkBqYHt8xn3zfpXSNVlqVw7MxiUQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.Runtime",
+          "version": "4.0.8-preview",
+          "sha512": "vqfsBaCyPP6ZDuCJCI84KU+x2CaO+0ur53an2Ses8uGYnAXJtHNX7Ca7r6+Q7BCmNlBfDjdaQTW8ZseHIqO3dg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.Sqlite",
+          "version": "4.0.30-preview",
+          "sha512": "J8elbvSxKqWTMt8IlOkwdw50zf1T+ZmMejOi8HaA8ufdyDyLVIH7jlkIkX8qDmkc1549PL0blCso2+bqtvq8jg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.BuiltIn.Store.EntityFrameworkCore",
+          "version": "4.0.160-preview",
+          "sha512": "3krszBVWQWPEY8JYJ/DzPs8hz4pc+biFh5MeaMMNZGBz/0Beo8Lcroc5iJIzDGgL5JlFv2yID3Yui95a7blXoA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.Contracts",
+          "version": "4.0.12-preview",
+          "sha512": "vMe7k55dUGiAUNPlm7XwyoA0StFVGzgl7lIPuiEqhqoZyEHVnVe866wl2XgyesMu+TxYu4IfPeRyKEThVfFBFg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.Hosting",
+          "version": "4.0.5-preview",
+          "sha512": "p3uEibN3bCKAMw+Tvh7/X1BR9RNgVFhZdXURtrId/KJ22c+aP0dkImsUPI+ZiG2qoEb/F4gIoJOxwyRLHajaMg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.ActorFoundation.Model.Contracts",
+          "version": "4.0.11-preview",
+          "sha512": "Jb/a9A9+mMFe/iyUmTMX8l9KA46sXWvWF90Gnmi1cx3JKAFU2PHyEiu52dze2Nq9hEk8V2vrQL5gfhStFMvjTg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Api.AspNetCore",
+          "version": "4.0.22-preview",
+          "sha512": "QnSRbKUrcX8s5OSDJN19TPp/Se+sO02APVrHrnlb6AG5wCr8PZy/b+0AlVwbyPa3ysK0JmnH2DeiSKkD6TqVTg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Api.Capabilities",
+          "version": "4.0.27-preview",
+          "sha512": "J92sLD8gV/BVtkAHtzspP/uo8Gb9jGLMaSl+sQ9xQbZ4CsykyTcGCbICln41iHLYKaBBAasdD19nCfWE+WDfEA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Api.Capabilities.Core",
+          "version": "4.0.9-preview",
+          "sha512": "YeDnvNbYcV2HAxzSc/X6DfCtzNVhvEl+2GMmtlvJF9q9nZTsUA1q7RUP/kgExzfnsrQN/XBXfBhVVoZovLDUPQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Caching.Memory",
+          "version": "4.0.20-preview",
+          "sha512": "BQDQjIt7huNjySndgBOhlLQs2bIyzI64Ic2+f92zf+KR5s5+a3whCUYwc/v8SEC1up2+iujJrQnPgh7sQEwBjA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Events",
+          "version": "4.0.24-preview",
+          "sha512": "BCi6lev67bhkZzde31iVc/XooNHbLwAjqec4UPkuGmNje8gyB8mQbRMrLMDnC4ssUnLxv+jutaV/wo5g7yImqQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Events.Strategies",
+          "version": "4.0.19-preview",
+          "sha512": "7G2g19LOtqZWbw7gDOSGQgkpDmMBmrBMOuj2pksW8FLIoAZn0gkjfzrE2eE8T7Lx0Sfp5+yYTBysAzqvamRTHQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions",
+          "version": "4.0.27-preview",
+          "sha512": "M8fRgL1gzvcUPVPuZ9RfTV49g7Z56+lxEonWRBTIqVJNeb2vRYdwo/re52MTVm484iOQX4Haz+1XyG2cl2pSaw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions.Api",
+          "version": "4.0.25-preview",
+          "sha512": "mSeetsqkl5G2PTUakk+4Xy44wMlnmQRB8c4CKg+FX6/ZbBR6p2bLW0N+YFza3GSjG5QSHkRqWgd8zFBkQKboSQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions.JavaScript",
+          "version": "4.0.27-preview",
+          "sha512": "1GDgy6X7gZJOy0iJE4tJcIkeGIcANxJeQEa5TNrcevZgOp93BDeC/9jEx/IXBa8rtBR+kxOhVWw/6oEj1nX6lw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions.JavaScript.Core",
+          "version": "4.0.20-preview",
+          "sha512": "Tb99UfdUqHcNht32XQ8q+3rpLzoMtN3GOKtkKrg1If8JRevVnmc5TzmOXymbWf3x9F9EFUUroK69jbzhdq8cnw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions.JavaScript.Jint",
+          "version": "4.0.28-preview",
+          "sha512": "iPiAxz8SMTyTY/gSvzfBa9f1GQtzmx11E0khr/iEa7rNNFjsTjgYkll+zoMFRJ6uMGuIeWWOlsUucaJQJfqknA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Expressions.JavaScript.Rendering.Core",
+          "version": "4.0.19-preview",
+          "sha512": "m+niMsn/8HNeXrrG0M39SE5EGlfjvGAre8sjEQh7bSOIqgCm2jKuwKaRIQh5MuVz/BQRV8S320Ei/Wcuj+8Tnw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity",
+          "version": "4.0.30-preview",
+          "sha512": "iyIbf88Uo9kqyErXqZ04MXkhDlhJ/XXbdGS5pmiZPAj+8kGnoDs5Dvj8Vl20jus3q+LTxv1syIO9u93DmMlRRQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.Api",
+          "version": "4.0.27-preview",
+          "sha512": "4B2bxCXgAbviTuBNCuj/8osyQwTF42vke1ZEJT+48A4kdfSqrA4AErkTjgsqxXNg6Y5inxiM3WYA5MqvOFTlsg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.AspNetCoreIdentity",
+          "version": "4.0.42-preview",
+          "sha512": "z5lIbwxS2lramMZJG3jLIBH876Y5IdtO5wxbQPFI610lLTtHLdjHehz7SS97FGLdrb9A3/Pz7027odtnKgkV+w==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.AspNetCoreIdentity.EntityFrameworkCore",
+          "version": "4.0.33-preview",
+          "sha512": "1phOYZXExiYJznETCKtdEEUGqnnIMJcQDPYAtlvWJKu9brtq4xbeVRoQMaSSz1eRpYaNrMNRS718pAZ1k5t+QA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.OpenIddict",
+          "version": "4.0.23-preview",
+          "sha512": "N0JoWpqb/JgQQhMMhwYM6vTAC0NOgJP+9w7u+BW4O9Hn5tYc9tIXA2T8N9lquwDRpwFzmuiDMOGoSawryf8+Eg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.OpenIddict.Behavior",
+          "version": "4.0.30-preview",
+          "sha512": "ELsRH0CZYuJieOfn6yHgGReSROZYded4VcfvCmECN/HzGNOHT7/AMZx2lKF9GHQstcTf6XUk0jhkboW1Fa5nuA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Foundation.Identity.Persistence.EntityFrameworkCore",
+          "version": "4.0.34-preview",
+          "sha512": "H5sdWayZNrERhGc3FZv/DURYY61yj7v3YIPPQE0XmFrYOBAechnUWurJTFS644aPQbiPKUpYJLmtdXZwvCgKaA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Locking.FileSystem",
+          "version": "4.0.20-preview",
+          "sha512": "fNLXSr0EhPqHlPBXOTcOwlv8s7+g7vO5MX7n0AFKdTT1PqTdHdJpCot7C5tR2JU4QDS8Owwv2sPLcaMlFulHxw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Mediator",
+          "version": "4.0.21-preview",
+          "sha512": "jb+1vhtad0wUhuCg6rPDiUobT7m1FpoaIJNGKGdR+ryabrZmUKTp6rr/vWGrt+iQtrBWKzUTO2Ah1eh6vY2jDQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Primitives.Hosting",
+          "version": "4.0.20-preview",
+          "sha512": "zuR7DKgFRsd/a0QvTiM3cUTDtsbUuY8kxKPWG7ogmn+tk0KzCAeRw6cA2i44zKRjhtKy6ksFvBLR/wTAikSD/A==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Serialization.SystemText",
+          "version": "4.0.23-preview",
+          "sha512": "RXB4KhyWJoTP/OgfYsfy9S0jdF3r1QAksI0BCcfiPPNlFtEQOK9QxvgBj+q9wxpY6UWihODJIx3uLs1fLrqnYg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Tasks",
+          "version": "4.0.24-preview",
+          "sha512": "ePmAscQg4bFXqIf2lSPV1tlvvyZoza4+RSd0MndZIglCA7PcqxJpa+lGeNwfV8DUH0oe82ReTRT0onIVWyOPWQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Tasks.Schedules",
+          "version": "4.0.21-preview",
+          "sha512": "uBSJTdXbHLDCoRvTj3r0TtAU9ZhZQF2SutQoGMsi1A8j5EX807yoOcVsJiQNzvT4u8/nxC6hWfN8JRnsQcMiEw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Api",
+          "version": "4.0.51-preview",
+          "sha512": "dskvZruGViMNbpwKfIs94c4Zh2fON41AU6Y4/BAMOKwc4V6DD0lCBlUIqo5HkdEadRiLI5FxeW1fZN/mGldDdw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Core",
+          "version": "4.0.37-preview",
+          "sha512": "s2e1hWEzjdIAG9hQBGWLCdGW+JzPQwZhexyup8PABysdCCMtvfmdDQ4K7+y1IG7ml3luTptU5u7YHIx0ZE7uUw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.JavaScript",
+          "version": "4.0.22-preview",
+          "sha512": "tzV89Mv+pNTTJRQnO7TIqUwb3lUWAvhpOvQ7t0i9ZOIrwDwENyMnp0M84Io56Mv7K1dTIHZDBZVFzFkMMXX1iQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Persistence.Core",
+          "version": "4.0.34-preview",
+          "sha512": "SZxIXi4k5cq7wJuooOb6uboFeLsTAc8jIgBaqSVCOD3zXKCuEIP0igulxojfN9++LFAGssNSG5un93Ag4ATNWA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Persistence.EntityFrameworkCore",
+          "version": "4.0.49-preview",
+          "sha512": "dYXNAQxYbFRnHbFQUIVRAvyymU39R4RzbD3uj6cr6QfhljiPr7G8DK9NnSIJCepDTBMvVHpA7iGxlvrT0rWvNw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Validations",
+          "version": "4.0.39-preview",
+          "sha512": "hyrNYNCQJKELFu7UEw2wjGcaw4qnd8QDzkDJ5CXBKah9Pnouy/H1RkFlH9+0arW1u4+L06Ttn4W1HEFAmYNAZQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Design.Validations.Core",
+          "version": "4.0.30-preview",
+          "sha512": "B/zCGyx6svJ/sjpqjlI31qJJrumubwTKBWB1sS2PPU4JG198jFQuPbAVm9f+mgRVGGtDdPIrNO3Z9NYd4bDonw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing",
+          "version": "4.0.85-preview",
+          "sha512": "KTDPKiVfyYTJPgkBzly8AMavjxZkZdfAaWzxLaCKmWQ84UDt9JdbSJed7uyIHybXdaIWxRf54D+xs14xzI/+wQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Api",
+          "version": "4.0.56-preview",
+          "sha512": "vn6woolqi3v6Ymq2pvdugj5hJYlX/DWd2TVLMwNsqrNBJRPTMOWmaGRdiSvBTG+oQUw5h+m+nE4wQKviyPBCXg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Core",
+          "version": "4.0.43-preview",
+          "sha512": "YLQIJlnhhVYERuyLH9SxmElu//0BcEklxBCH9+iV6WDYkehL5e9496/QKb4p66Ti57bvbF1POc3OLI0WAighMA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Persistence.EntityFrameworkCore",
+          "version": "4.0.43-preview",
+          "sha512": "WPUus2pUuoF4NCHTc031zGV3FRFzQasDBm962KNNWZr0Jh4bwrJUIrA59Liuk7MPlCrsiyjuJvfvaAhebFXzzg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Releases.Capture.Core",
+          "version": "4.0.5-preview",
+          "sha512": "6aY7TkIElPyZKCAo755vqHToV2/hVK50nfE4PM6O3jloJ77W3fRdY5bRE0S7fc4axek73FYiYDy64XMM1PZPsg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Releases.Core",
+          "version": "4.0.5-preview",
+          "sha512": "wGI2VnXBeBNLH4F0c982rKdPuD7ezqSuZXmwefwgnuvbkn6tlQdwhwT5fx1Y4Bn8gNp4sCIBRSx91re/eGRgLw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Publishing.Releases.Runtime.Core",
+          "version": "4.0.7-preview",
+          "sha512": "/DiIeH8EMHqvKJK/J12Dr5AZ19d1xZgDNhUAk3EQfNSb9jcpCpXppRBTEspa4RxmHDZkkwiW8JPmAY0gjDkwXw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Api.Http",
+          "version": "4.0.10-preview",
+          "sha512": "HbxRANR1b1xJzOiMCmfBjyj7zF33pastfzpwghgIYSeTfhpGVv7twIhBVKIuZOJboKnVY+3CFZnpuhBxC0ReRA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Api.StandaloneTriggers",
+          "version": "4.0.4-preview",
+          "sha512": "Q+h8NCipGKSMvkqZHD4TfQZL/yW0tNN/S3mLOXxp7YXoq5YdwgvCmeBG9F4GbniYFqwVqssCuoR7SWOzOodSiA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Core",
+          "version": "4.0.131-preview",
+          "sha512": "Vl1+KBQtDVaTzlctc2XBAg322nzvqWtton63Yl9f87QlOBAr1spPgnoJE+WUkIgkYKBZitihHAPhVCfQ6N19Hw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Graph",
+          "version": "4.0.5-preview",
+          "sha512": "daaMdXuHQ8wzQJmnxOQdqrQn017h74/cryjcrldhAQZ6Rwvk9F8NYZqUbm9clV5rwnQEB3hov5fI4iw5sSWDxQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Inspection.Core",
+          "version": "4.0.8-preview",
+          "sha512": "oPU4zOtbFXHieNgHIvGR7MEwE6EK+FnMqAeLswphgq+kaubTkAW+vpwYh5ytcPshvHwpFjAa0HxdIPtazYtEYA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.JavaScript",
+          "version": "4.0.24-preview",
+          "sha512": "FK1Y050XtOabQwn5flzZ2CFuap9ZaZVvnU9VvTi4UHaj16yfZ+ercPXkfJMB56m2iN7Da95AXy0J1krpz8g6LQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.KernelApi",
+          "version": "4.0.31-preview",
+          "sha512": "N/+TmtT9Vwm3HuxQfA/4Ri0QxC0wYZilSRslD52V8Q0ES/6aNJCCBn6JTRo6R0y7aDGyuOGXg0EyZ+Op5fdS5Q==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.KernelHost",
+          "version": "4.0.37-preview",
+          "sha512": "KPWdt/Ob0GzcQpqlDTnGZn+2B7bK8rYxJNoGrDXeHlOmHDFo9sx6gZ9ladiCF6lBfb9vED9T6QYl+3GypLeCUA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.KernelHosting",
+          "version": "4.0.42-preview",
+          "sha512": "owegSIphCuxbYQ5XPxL3OOwHxk1TJK2Y+hUOHpke89WNaFldOY1vWCFZ8PDFqbMLVddiGv/D2hHQtYRy5hI8EA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.KernelInProcessHosting",
+          "version": "4.0.10-preview",
+          "sha512": "GAoO4Zr+9SgEwQ8AMvioytQH7KBxfyB8qL1Tl4Iqc2fd6GHJ1dU9iHvZH4/NLdoN9Dw2F5kwiXpiuqDUQOmxVQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Native.Activities",
+          "version": "4.0.24-preview",
+          "sha512": "8eJzR1nuEJMTHs/0vE3ydawXX7MFA8/6CIygQy24o9ROHZ+mOKTQHenl1V5GwrKm/IxHGClyyuk7i0PtGQ1DTQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Native.Model",
+          "version": "4.0.39-preview",
+          "sha512": "CIJjsd05IJWmp5mr34GCEJ4H+McbCUF77Cv4d9TR8rrpFlkpHVrHWleP/uvCFNhGOqfijAA60ZZYHMfdm5VTzA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Persistence",
+          "version": "4.0.5-preview",
+          "sha512": "7y14+YZKNe49w8cbAx2gIA1tu8KgwtStGj6p7PJQXVYQt7qF+W4VCKEDYrhzpM9ReBuP6W3+MHYqy7NzjG7MVA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Persistence.Artifacts.EntityFrameworkCore",
+          "version": "4.0.12-preview",
+          "sha512": "wls8++Y5JR5XZzpk/oulLEd1ZaTNfW/+man54lA/+jH5YKGhieiTW02j09ghyxhvbqcDCxYx9cXUIzpe3bk8Xw==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Persistence.Schema.EntityFrameworkCore",
+          "version": "4.0.4-preview",
+          "sha512": "OJqk8YMlYXahn1S0npq34i5021G6nHzc6gQGmZNjlEi4kSUWbX7E3FImKeawJ2TFwCqYo6gj380pvTtpIfN74Q==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Persistence.Standalone.EntityFrameworkCore",
+          "version": "4.0.4-preview",
+          "sha512": "u2vs7rRZH/v7ywtZXBGXz0qbBW8VRJSUai/dHmdBQn1pQOxW2RaJgqDZy0xhx8fci3mIKa2JLyuVnQNqT7KDWQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.PreparedSchedules",
+          "version": "4.0.3-preview",
+          "sha512": "mq6XQoRy+hrGNwVeotriH6ymRSPGuzZEJNmORVfTRpAmFNDaOEGVYYScxucfJbuxX9nocXkNdCP2ggTucWfbPg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.Publications",
+          "version": "4.0.10-preview",
+          "sha512": "bQ8S3leRviizKuB7Pwm3L8nmpunSdbdkcbaW2HMqqvEFZKQUqENzMMmfRikSTat5xUTytGXbDEoZvjoKxqxodQ==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Workflows.Runtime.WorkflowActor",
+          "version": "4.0.24-preview",
+          "sha512": "pmnO4lvaUhvHvye5pVm98rlqPjKRn0XLfDr0Cx8xF8RxjrVRQ4aOx3+PafP+kvy8H4SVE938SLBTvpFMxVJzGA==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Jint",
+          "version": "4.9.1",
+          "sha512": "BmntMVWi1RZiSntoaj0bsFm4ILV2AT4ojt3ZbeXRBdf5Sxy2t30LH8Dv7x3hkCbvJQ/V6EjmVKjhhzU5u/rV3Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.AspNetCore.Cryptography.Internal",
+          "version": "10.0.7",
+          "sha512": "ZOV9dzxmNQ09QaIRFVKLYEVjA1fYlw3AN7+t1qSa+57NvBIdVNoortHumXO0dcnbhRfNheo8vfHxS7/awXUDqA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.AspNetCore.DataProtection",
+          "version": "10.0.7",
+          "sha512": "mx4QLVS33sBvGgbrXFFnBWGfSPoLIweMxlj8ZU7ohG87Lxlp1+efc+41nKhi0X6fTokbLppqXn7BHrlMpJ7gYw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.AspNetCore.DataProtection.Abstractions",
+          "version": "10.0.7",
+          "sha512": "v533QcZzFTCZYApbUqvHmA0f/Jv4+Y4mozakP0ZiaIvCJYD7Ap+PqXWOiEcM/RSCmWIF+m8xNoagaXrGMs7Byw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.AspNetCore.OpenApi",
+          "version": "10.0.10",
+          "sha512": "L1r6ygVsP1iKZGMbq7mynIrJtVPUz1QVD0eKpdJGiKNC7i2tTRKV+zMNgKevbCkfQkWW2KyZhNI5TXjfzVpccQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.EntityFrameworkCore.Analyzers",
+          "version": "10.0.10",
+          "sha512": "SPFP9GeCGoIHt/y1cko6LUuAkpqcwEZ43WGrHnLh7bKJ5+TLFtLC8cIVpk/RkLdrO8CDteG4Qc+SYK8PaXzaPw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.EntityFrameworkCore.Sqlite",
+          "version": "10.0.10",
+          "sha512": "BMjHWxjbQJlhKqVXuBOOby2MzBgzIA+Bz76v5WuzXF2m4FPOPg9vi/TLhUpaivogcozqtSuQhZKrCqHNMUAVAQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.EntityFrameworkCore.SqlServer",
+          "version": "10.0.10",
+          "sha512": "g/6Dwzt67IaS0ML2ZrKKYhke1Cl31uDBdHmzmmoGGZczSNX0Wq7LJGrheVvvXbW51PfLFsKO4iAIErDRWwdJgg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.AmbientMetadata.Application",
+          "version": "10.3.0",
+          "sha512": "rC2Dbl8/hle+mZvhbIeDzfkN7Sj4269VPgkaGIIUYjWZgd/mInXHao1ePBnbmZJzfJZi0e+5kWdaAm/A2gAVRQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Caching.Abstractions",
+          "version": "10.0.12",
+          "sha512": "tpbESsKJgXYHIAmM6KWhw8utAY0isZKBjPlAbsaZ1ccV1MhGBE+gX1ZKiwyFAAkLW3Qr50Y8OprmAoRsP3PvbQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Caching.Memory",
+          "version": "10.0.10",
+          "sha512": "3bvsDZpsST9b6uEKFEbiRmShf5qOW2lMbP0xXujD8ZSQrFH1q7tiS9Uf0UzaOB1RW8/38aTTqu8G9Ynqj6ft9A==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration",
+          "version": "10.0.10",
+          "sha512": "lDwJ1rdZlj3UAb2PPD1/l0RDauEVfvk4EKjKyCPj7QlqUYFzJ6+t3FdB5UGRLUk9BT1WbNiY5vhig5jHJkmBsw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration.Abstractions",
+          "version": "10.0.10",
+          "sha512": "e/TNbyXX4DDjZsyctZO3mokPNH31mAYsDSAwzbYtI/Rl9pzN/H6D0+cJ/L4S7cS9SvaCKcLYiSFqqE69Q6axYg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration.Binder",
+          "version": "10.0.7",
+          "sha512": "WBotbF+j5cFivEdpimL14fp+/0IqvwlSXkx9eOAKHZq07e2h3C3MSfpR5bzlB2kWyWM2e6bvRDQYcEASiVhzGw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration.EnvironmentVariables",
+          "version": "10.0.10",
+          "sha512": "paBm0K/ucDx+aXQsSUrYLnW/C3pLC8ypsHuOqdIIuntrH+ipk35YpylxH6+HGqEkBcsEt8lA0L/ibkCIDvc6wQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration.FileExtensions",
+          "version": "10.0.10",
+          "sha512": "Dqf7VxyBnhzTcf0h8FMjMwyDUAUKeLOQUDT9fFNQTujEN9AuEJtkSQ5YykBnJ6Xah0mJjpaUYHVVWMwKTgTz9A==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Configuration.Json",
+          "version": "10.0.10",
+          "sha512": "FSIyn156zoJw07adGXPF2aMv3+3m+AULME40mhbf2PCwjfweYUMTn8WaPOTgtysvRUzD1hwCyT5TtAEsnaZ4eQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.DependencyInjection",
+          "version": "10.0.10",
+          "sha512": "hijuwcJvJ6eVbuzz0EaP3YZQOYJncPJn+aTuvo15SeN9HCmLhbinOoc9mgT99eUOWTDgKJ88SCQTewVD/g57DQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
+          "version": "10.0.12",
+          "sha512": "kTf3x6w7DOuNj6kS0kL8oEGSSXJnqiPm3G+ddUfVB743EaO5Np8CX3r9pQp0ovBY7/J+KY0JLbwuhC02nFQO1g==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.DependencyInjection.AutoActivation",
+          "version": "10.3.0",
+          "sha512": "fc5GRciDa4K1F0MT4LTOrlNyfHDU+Gf7LuyzRKrOOBMqE7WktCPSt7nqvS9lSRi8wWp+MtEWg1CPnllZJ4N30w==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Diagnostics",
+          "version": "10.0.7",
+          "sha512": "jO2qRweM7Q3cZSnZSNTQcYlpD/tnQPVnS5VRAykFeDfRbCdOwhkyjz9Tc3/SVMJ+QCfH7OYbspa7K3iZZdf4Ag==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Diagnostics.Abstractions",
+          "version": "10.0.10",
+          "sha512": "sWPhHd1eEM601Akc++NaJKYcpwop1I2Yjpykj16aeZtA4cd1JwH39406WGsXh1B1gTV+SigTqPVhvpy4Cju0rw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.FileProviders.Abstractions",
+          "version": "10.0.10",
+          "sha512": "bzg2PR7uwwNMG8/5BYspXxnE8m6c7arsZxrz+iLSEuZx24yrBojdsBYJyFCgbQwsWxAxdvhi9/fcq6FkgdUcUQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.FileProviders.Physical",
+          "version": "10.0.10",
+          "sha512": "9i0tZxylK+5r+OJShT2EqdV1+4fYoE6d2Y6luyXoa6HG+RLRBCynoESrZLh5cF1FimLxdtscpCJPrAbNUhAqvQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.FileSystemGlobbing",
+          "version": "10.0.10",
+          "sha512": "GUnnwojYhLX/bStKVNRo/6QvAoX6sHhqXVj6R6fw9dqqOkkarQkvMdB9GQyifMJfYy26DI0l0tRL3zIFjt0E1Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Hosting.Abstractions",
+          "version": "10.0.10",
+          "sha512": "Aps7givpQKaZSzpzMwRuZMdeRxx/MiXGkMDLPOxsGdIFlKrate/ChgLC+jfuO810XtJmMrf3pFgM0ClNO5ZtyQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Http",
+          "version": "10.0.7",
+          "sha512": "T0mkNkTQsM/CBjdhUquKeOGABBc8DnZXZLECMw9IpxGA6z2vborRIMccRh6oYmmuEEZh2ScdRV+nV/Ycc6vLPw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Http.Diagnostics",
+          "version": "10.3.0",
+          "sha512": "ktpnzYsLMPqKVl7SECU1aVta7QZNpInjvNLF2Fooep1PmeAPV6CQ5xvLJVA7FQ7wxvQrfU8GeQaYsEiAvICg1A==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Http.Polly",
+          "version": "10.0.7",
+          "sha512": "+e+xwQN1iDt7UWngvGRjvKktXDs5RyYUG6bhep/oEDsbMlx+c/rcT+rxKpuaL341mTGMcSOzzknUkZr4KGoLlg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Http.Resilience",
+          "version": "10.3.0",
+          "sha512": "C5X8z3fJJOq325rlu8JySPWn1I5CCJ0f6wL+P2S3rRQuIgnHNfKNaHR4r/UM2+68jwDvNQfHlzeejjQWjtFJUQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Logging",
+          "version": "10.0.10",
+          "sha512": "UmHJqv9rg7s6gG79kc+ze+1/6Ptf2ZD+QfC7a3cr8prIMgxoNxtQ+4rn2OwzlEKOq0ci3B7G1yAVuhZjUZVnEA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Logging.Abstractions",
+          "version": "10.0.12",
+          "sha512": "6U8g6MRgR1JhFCr4XnlPJIjgKh9Fhh30wwUnuFvnaeJqpgx6c1J4BA5RnPNaMm7vE1zN/QOR+nTSTNswgInX2w==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Logging.Configuration",
+          "version": "10.0.3",
+          "sha512": "upJhvKmJHpFvgAhqd4AaQ4g7rl9/0C7WdXcVBH9JTZOCBoyEIoW3YAzxD1dxjsm3zi+q4vQ+NFjqYyBaDYSamg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.ObjectPool",
+          "version": "10.0.3",
+          "sha512": "eUYigr6stVSoX+MgxEAAni5bI9Gq9pWipDhfFRJu/m8vG9oG/WxddAMxcEMG64XY80yRqu3Rkct0cKeiTTdl2g==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Options",
+          "version": "10.0.10",
+          "sha512": "U4Mion/ZuwBMTD/CH8WE7Ajt6IdAtU3JXLwkG1UzOWM1lNFnoO8NAuQtZILNpkKyGEFP9t7FvQakgHnMCUjZKQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Options.ConfigurationExtensions",
+          "version": "10.0.7",
+          "sha512": "lL0naBPTXmJQw5uYasmAHEoHPBWJ/AocolsoX6hEi+TSfo1Veb3yrOa/RD4a7j0HQ2IH1hw9e11jvKL1HAOlxw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Primitives",
+          "version": "10.0.12",
+          "sha512": "G4hMZ9wJv75ufnnBkHAHbqiywfMGfeyfz/aiBZoLeg5vVgEqZPPAT/nLFb/Pk+/mGCAIRi3i0WfGHTcVDN9lCg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Extensions.Telemetry",
+          "version": "10.3.0",
+          "sha512": "cVVxdphRlvB78wKc/RESqu98kOufChO/7G84tkB/T1afN2TJYc8+6p4bg3J/lpky2XDOW/Te7DSm9VpMZ680Ww==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.Net.Http.Headers",
+          "version": "10.0.7",
+          "sha512": "ICjEBM4Jz9Vt1qLiiWEeZ6xcR+E7S2CRwnfki5cDE8n/NH5RoJV+GnWZjBCzdTU47j89JsYWD37S18w2y4N60Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Microsoft.OpenApi",
+          "version": "2.7.5",
+          "sha512": "Es/SJ6CGHqGR9QoqpEDjv5YHkm4Nv6JniZj1tnfaUbV7wmCQmYMD+hoprj8v9enM11EUBse0rFJ0yT34ZWGMfA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "MySql.EntityFrameworkCore",
+          "version": "10.0.9",
+          "sha512": "CUdbNvOB0go6wlKNvEwOoq6d9LeGWfYP8q5dohB5+SFqIwJW8K3SnVF3pHTz7i6A4sT+oA1Pnn7L82xkn6PV8Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Npgsql.EntityFrameworkCore.PostgreSQL",
+          "version": "10.0.0",
+          "sha512": "WeE6TjmlsfDreXVFLGGWQE5j0bVaZ372sh9/F/AaK1qejcHD7jCz3K9NcrZRJHwCxIm1Hz0zVL0GTnXFCf44OA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict",
+          "version": "7.5.0",
+          "sha512": "mOlxeCnETAg16JLyagkAssspJtHmmwYsBqhDDz3wAxP+E72UFaodLFWGRCwVWYhOju15j6cyHWJ2TmWRYn8JyA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.AspNetCore",
+          "version": "7.5.0",
+          "sha512": "p7Do4BuSsV54f4KNBjIK0W07JF0Xff82FFvWc3uUCLz7n5EN9hxbmgr/VgbdNFm+kKdD6Rvw3PGudlZtrtFRRg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client",
+          "version": "7.5.0",
+          "sha512": "tZswQ5IUEy338lucpLcoGjNokt9ger0lIDzUbYA79t6jQKVrK2rcs5x/XJvR1eVxYRAbyrHD73IzleuuU3Ps1Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client.AspNetCore",
+          "version": "7.5.0",
+          "sha512": "iNbFAmllGMeCi2b+K440Xi3gMD0chQDyNhenCF3EtFTJ2m7n4alyp79nwZayU82rvC7DGcWhaRC8ODSRrw4UMQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client.DataProtection",
+          "version": "7.5.0",
+          "sha512": "lOxoB3lm7wiS9FMertE+ud8NEWlCS6oDIPvNuDEugnDRGdWxfUDE9PgTA/gm1GPATNIlxJdZKSflbYbeihd0QA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client.SystemIntegration",
+          "version": "7.5.0",
+          "sha512": "YQyOZPrLhYDhSe7wQaa+Iew49HPFcN5zKGHRrhX+Cn0Qq1eE6xcBVW4mW46XssJVuYP3d2GH5aOHUQ1NwRiR+g==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client.SystemNetHttp",
+          "version": "7.5.0",
+          "sha512": "Y7k/jGCWXbUw6SUcGr0aKfJ5wZgEjhfhs/mfSZBiW3TWXGZscvxhB/eKI5kVXgCtTD12MxE5kS07+/be+6d2Qw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Client.WebIntegration",
+          "version": "7.5.0",
+          "sha512": "0GdqzcyCP0BBEGPmNlAs0peQSDA1nzYa/VTWksWzFJgzvEucoE/KpCW21jIgsM4Vymgsyp2035w9629tcsUHkg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Server",
+          "version": "7.5.0",
+          "sha512": "k7zbIK1gCOhP2ugyeokSBAYmGsHKzYFzdZktAYdehg82G3BxO7o5uhrMkTwII49FYfr1mWe5fKma246i0Gzvcg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Server.AspNetCore",
+          "version": "7.5.0",
+          "sha512": "8BIa8M31Zr0JJI/9M1cZUlFCmnnksh1p7Y6n9kifNuRS0+4R2jkxe/+Zz5RlIOOj821rYaQIPhKYTx14LAcaKA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Server.DataProtection",
+          "version": "7.5.0",
+          "sha512": "s0KbzCmNhlaqi0DXXMVyvnZpNJREt5/Yltxj9ofxr+dYT/na/i8opx/J3wFQUIbpzTUhhu/WUD8yxW7qv2xZ7A==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Validation",
+          "version": "7.5.0",
+          "sha512": "WTV7jILG0UlftrAjXsxbj/rzmuZh3GPOqKad30iXh10OuCaYYLdUHGOFvvUggjNy+bfOXt2MG1ZXtABAiGyCsw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Validation.AspNetCore",
+          "version": "7.5.0",
+          "sha512": "1tSX6CcRql6rxvH0C8PSLhCgMDBbpneu7bEQwC6xsjGijmc+rhFhorriHsMkBxabEadhiUsrnjdvSMf2qXoCJQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Validation.DataProtection",
+          "version": "7.5.0",
+          "sha512": "0JsKio4eXBV3lHZQNc/E6g4OMV7fsbL1Q8+qcYQzjjM+2ZeyqZ/clFIONATA5LBefpSp5QSU6hmlkyA7DsHGAg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Validation.ServerIntegration",
+          "version": "7.5.0",
+          "sha512": "eWVjEbw1jsqy/jzmfQ4oJFZowja/Pe9GjAROkyp7JSaAxkI0HCEfAZMIFlY89zVjKNfvBxJqXgaQgoOV9XyCfA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "OpenIddict.Validation.SystemNetHttp",
+          "version": "7.5.0",
+          "sha512": "VgCUyCXO5Tn/H/GfLf9Y2rBLmrTv/LGbiYuQb4RoCmXzI6Rs1EIPhwojgFIzaTvsLEL1J+VlsMpbNq8jjqy8aw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Polly",
+          "version": "7.2.4",
+          "sha512": "dHT+CnskCR3X3T7sUzjiEFSe/UE+qAKjVuzb8b4P8mFfnX6g8UOxpsMDJuZEbFTq6DiDSwcgWOuPsxbS5iBc2Q==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Polly.Core",
+          "version": "8.4.2",
+          "sha512": "1iLyP8P4WHnv5Ajz1XR8WT8qjlkiN2JmmE31heAAVBG2jsW1teWHkFZVTXO2srZz5wuI/1lJU8cqpfPd3OSVAA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Polly.Extensions",
+          "version": "8.4.2",
+          "sha512": "BG6kei2BTU0veYirm84tRCI8FEq24Zo9JexWdzU+oFyYKUQPkXyKCfyygwgTOz4KXzxeHTPe1HvOGhuQQmOaQQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "Polly.Extensions.Http",
+          "version": "3.0.0",
+          "sha512": "k4Pr+fTneV0F4t7HQPjPKNlwtchFbrI6ay3fBd1oF2H0Y7oVgVWAs8xPnokv8BHAQgOasTxEZdoGotYjh8USIQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Diagnostics.EventLog",
+          "version": "10.0.8",
+          "sha512": "ik2gdaGlYD5S+5wk4WLP43va4G9IW7g5QxW/C1/+DSEH2KNEGWuskgaVhURZxCkstF20I1iwgfMCB9k/5uUBFw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.IO.Pipelines",
+          "version": "6.0.3",
+          "sha512": "pyJGy+JsWn7AmPaXmAYwdnMVKaOy5VWj1BaS71SWIiMo05iM+9jiOlTkdPVCnfPkeFN/heDbwUXSzzwmPb5ybg==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Reflection.MetadataLoadContext",
+          "version": "10.0.8",
+          "sha512": "YcFpYWsCdnD5vjpskco7E87TD9g6v6nxow1Qu3/XrBlUEulEZOUfTSV5EP7mSSKMYgT3+fJK7zrijCeg+z3w9g==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Security.Cryptography.Pkcs",
+          "version": "10.0.16",
+          "sha512": "t/quaotj5zesb3bJGm1RkDCGiEkQ8sWYa5EX96znqh3PTMMlwuHJcmxl6fWvoTSQxzMY4xCL6C6GBCWxFlrgeQ==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Security.Cryptography.Xml",
+          "version": "10.0.16",
+          "sha512": "SL+OIVc+2a4sMXKWE7XKPQhST/ZFrO17VhdFaFdAss0HuYMHzHetayno3sHQsjrWGV5VJfqRnVuFSCw9JA2PQA==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Text.Json",
+          "version": "8.0.5",
+          "sha512": "E1iQIa4+gfVMh3q/YTzpMcwkyle/EnrxBjzMHrTcV6bMIjph5kUiB/XQ3ORTtmJ0MOMeQUPHjnHptd1kf2gKvw==",
+          "source": "nuget.org"
+        },
+        {
+          "id": "System.Threading.RateLimiting",
+          "version": "8.0.0",
+          "sha512": "ixhwz8JQm1n+6qf8WzbMMfhBAT51Kq0U/71YGhR2bGyDnDERdGbmQF6A8HDwpkp+ntVie832Yiz9xmPs63OPKA==",
+          "source": "nuget.org"
+        }
+      ],
+      "assets": [
+        {
+          "packageId": "Elsa.Activities.Contracts",
+          "entry": "lib/net10.0/Elsa.Activities.Contracts.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Contracts.dll",
+          "sha256": "8fa3cd819a75e9bd303a2f04addb1efe4b9e9425f77c087725c72a746c8ee014"
+        },
+        {
+          "packageId": "Elsa.Activities.ControlFlow",
+          "entry": "lib/net10.0/Elsa.Activities.ControlFlow.dll",
+          "destination": "app/profile-activities/Elsa.Activities.ControlFlow.dll",
+          "sha256": "29d22eb42fcd36919d87de8d7c1866718b7c03a8f216b3bbf884c5013e158598"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Api",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Api.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Api.dll",
+          "sha256": "3f0c26fff4a22cd9a87f961a2b620577bf952ac869651110fa4ce2a0a1c5bef1"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Core",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Core.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Core.dll",
+          "sha256": "663d1c31ff2310007fe517c91edcc2a2907729599cc0bc714081d7fc10496939"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Persistence.Core",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Persistence.Core.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Persistence.Core.dll",
+          "sha256": "2c18b4cfa2e1cfa08f6d69a1df0e481703b328aabd807a6add1266c8ea6009d4"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Persistence.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Persistence.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Persistence.EntityFrameworkCore.dll",
+          "sha256": "c65d8bb85f0bb33bc4acb4421bb77325615c2cb7fd583100c2524076a2c2de57"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Reconciliation",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Reconciliation.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Reconciliation.dll",
+          "sha256": "41e984a0ec26b5585ac4fc5398192fb706a2dfabb1a8026e03584c97bc836607"
+        },
+        {
+          "packageId": "Elsa.Activities.Design.Reconciliation.Clr",
+          "entry": "lib/net10.0/Elsa.Activities.Design.Reconciliation.Clr.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Design.Reconciliation.Clr.dll",
+          "sha256": "320dc8791ed45b756f3ae899a7640ac0b18ba4c94d0d7ae035d7782b130203f2"
+        },
+        {
+          "packageId": "Elsa.Activities.Flowchart",
+          "entry": "lib/net10.0/Elsa.Activities.Flowchart.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Flowchart.dll",
+          "sha256": "22015dd39081f3ab3d7603c90cb90b3dfd642c11f274cf48d282ad1422a2c999"
+        },
+        {
+          "packageId": "Elsa.Activities.Graph.Design",
+          "entry": "lib/net10.0/Elsa.Activities.Graph.Design.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Graph.Design.dll",
+          "sha256": "1e64546bd6411a7114686ce0c2c2926f13c0c51170ac40242f69f1c5f980963b"
+        },
+        {
+          "packageId": "Elsa.Activities.Graph.Runtime",
+          "entry": "lib/net10.0/Elsa.Activities.Graph.Runtime.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Graph.Runtime.dll",
+          "sha256": "c1c3852d7b198dab068333b4ed6c0679c916cda8001ed980c41eeab0ac31c61f"
+        },
+        {
+          "packageId": "Elsa.Activities.Primitives",
+          "entry": "lib/net10.0/Elsa.Activities.Primitives.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Primitives.dll",
+          "sha256": "a04314b6cc495ed21d8a6b4f7a95b9f8bb6815b536813a80e223394635ac2d51"
+        },
+        {
+          "packageId": "Elsa.Activities.Runtime.Core",
+          "entry": "lib/net10.0/Elsa.Activities.Runtime.Core.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Runtime.Core.dll",
+          "sha256": "a1aaa47786ce4ecfb067049c234b0ffcd50c964e750106ca803463a4af6830f7"
+        },
+        {
+          "packageId": "Elsa.Activities.Runtime.Hosting",
+          "entry": "lib/net10.0/Elsa.Activities.Runtime.Hosting.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Runtime.Hosting.dll",
+          "sha256": "8c1ca0435db8d57d42c79dfbb84e694a2dde54b0fdc7c07e49539a5cafdead7e"
+        },
+        {
+          "packageId": "Elsa.Activities.Scheduling",
+          "entry": "lib/net10.0/Elsa.Activities.Scheduling.dll",
+          "requiredBy": "KernelActivitiesScheduling",
+          "destination": "app/profile-activities/Elsa.Activities.Scheduling.dll",
+          "sha256": "91911acf3ff5f10dd950a01b5cde1fa1ff3d2332c6e669021560456f7b00a410"
+        },
+        {
+          "packageId": "Elsa.Activities.Scripting",
+          "entry": "lib/net10.0/Elsa.Activities.Scripting.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Scripting.dll",
+          "sha256": "e30b89ac2ca0be0fb51f3b4fba3e0fb1ae02981673c730abb218a5e33c7d7c10"
+        },
+        {
+          "packageId": "Elsa.Activities.Sequence",
+          "entry": "lib/net10.0/Elsa.Activities.Sequence.dll",
+          "destination": "app/profile-activities/Elsa.Activities.Sequence.dll",
+          "sha256": "9aef6da9f0aaeea3ca195796f041a2fe16ad554eea5ad3c5a75c3614b1b24dcc"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.Durable",
+          "entry": "lib/net10.0/Kernel.Durable.dll",
+          "destination": "app/profile-activities/Kernel.Durable.dll",
+          "sha256": "4d815989445dbe6d448e74a3f6bece7e896f5a71a44236340128b62b2ec1a9dc"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.Hosting",
+          "entry": "lib/net10.0/Kernel.Runtime.Hosting.dll",
+          "destination": "app/profile-activities/Kernel.Runtime.Hosting.dll",
+          "sha256": "8b1ab247ebe600cfecffa585296830265c5d454dfa08741ac536e3d17da431cc"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.PostgreSql",
+          "entry": "lib/net10.0/Kernel.Foundation.Postgres.dll",
+          "destination": "app/profile-activities/Kernel.Foundation.Postgres.dll",
+          "sha256": "8329fd85c1a409d0ec4a39c02dfb6bc2eef15bccacca5b6e0f68e2f9f334ebb2"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.Runtime",
+          "entry": "lib/net10.0/Kernel.Runtime.dll",
+          "destination": "app/profile-activities/Kernel.Runtime.dll",
+          "sha256": "f98d5cabf96dedc2e94bd680cb4ec5e7f1d4743b7d005638d6460463585727a9"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.Sqlite",
+          "entry": "lib/net10.0/Kernel.Foundation.Sqlite.dll",
+          "destination": "app/profile-activities/Kernel.Foundation.Sqlite.dll",
+          "sha256": "1f0376853a4fca225e015487ae62f63edbb3adaaa6a1bd6a8819bb74acabf85e"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.BuiltIn.Store.EntityFrameworkCore",
+          "entry": "lib/net10.0/Kernel.EntityFramework.dll",
+          "destination": "app/profile-activities/Kernel.EntityFramework.dll",
+          "sha256": "bab360d710b34896ba2db756b3aa941fee3d65df05cc1f9fac6fd221c809da0c"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.Contracts",
+          "entry": "lib/net10.0/Elsa.ActorFoundation.Contracts.dll",
+          "destination": "app/profile-activities/Elsa.ActorFoundation.Contracts.dll",
+          "sha256": "f1fcf26acf37bf9c523ff219803a21b54da6630c429cd105761a2a7243e5559b"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.Hosting",
+          "entry": "lib/net10.0/Elsa.ActorFoundation.Hosting.dll",
+          "destination": "app/profile-activities/Elsa.ActorFoundation.Hosting.dll",
+          "sha256": "9615790f84fb5bfcdbc57edba69d181ca6651d982142671af9000b17c749c258"
+        },
+        {
+          "packageId": "Elsa.ActorFoundation.Model.Contracts",
+          "entry": "lib/net10.0/Elsa.ActorFoundation.Model.Contracts.dll",
+          "destination": "app/profile-activities/Elsa.ActorFoundation.Model.Contracts.dll",
+          "sha256": "0149c27626c504e09b37166662ad6ec35bf6f704f9c4ec697797f0d3c61d90a5"
+        },
+        {
+          "packageId": "Elsa.Api.AspNetCore",
+          "entry": "lib/net10.0/Elsa.Api.AspNetCore.dll",
+          "destination": "app/profile-activities/Elsa.Api.AspNetCore.dll",
+          "sha256": "4fb22c95b0305b95dd227986987ba20ce2e0ea2d7c83bd764af3becde8901ba4"
+        },
+        {
+          "packageId": "Elsa.Api.Capabilities",
+          "entry": "lib/net10.0/Elsa.Api.Capabilities.dll",
+          "destination": "app/profile-activities/Elsa.Api.Capabilities.dll",
+          "sha256": "fd5c47fa37240f52785e6f5e319014fadd0fff5a0865b8cb9c69983043cf91ff"
+        },
+        {
+          "packageId": "Elsa.Api.Capabilities.Core",
+          "entry": "lib/net10.0/Elsa.Api.Capabilities.Core.dll",
+          "destination": "app/profile-activities/Elsa.Api.Capabilities.Core.dll",
+          "sha256": "28cbcdfb0d8aaa341f94a0077409aea89f08f4da3e0a0b0e5edaf2d0ddfd8788"
+        },
+        {
+          "packageId": "Elsa.Caching.Memory",
+          "entry": "lib/net10.0/Elsa.Caching.Memory.dll",
+          "destination": "app/profile-activities/Elsa.Caching.Memory.dll",
+          "sha256": "ceef34da3f4b688919807cf9987cb713d43e7def700cc63306ec07e79b2c0a4d"
+        },
+        {
+          "packageId": "Elsa.Events",
+          "entry": "lib/net10.0/Elsa.Events.dll",
+          "destination": "app/profile-activities/Elsa.Events.dll",
+          "sha256": "618d0553af1e19b797e7dedac38bc3aa5af9949f8bf9c798b827dc51bbae4c5e"
+        },
+        {
+          "packageId": "Elsa.Events.Strategies",
+          "entry": "lib/net10.0/Elsa.Events.Strategies.dll",
+          "destination": "app/profile-activities/Elsa.Events.Strategies.dll",
+          "sha256": "49140d588ef06464de76a228f3789485a060696c24f2afe9430e045b9ea92542"
+        },
+        {
+          "packageId": "Elsa.Expressions",
+          "entry": "lib/net10.0/Elsa.Expressions.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.dll",
+          "sha256": "da450d7a1cdd170f26b659f29ba71354a55c9ecfd4db35cd05543ac0d4bc6386"
+        },
+        {
+          "packageId": "Elsa.Expressions.Api",
+          "entry": "lib/net10.0/Elsa.Expressions.Api.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.Api.dll",
+          "sha256": "3f0ea531d6377f417bce60a74e61d27245ad93e8d43531b3e078daa836bfd5a9"
+        },
+        {
+          "packageId": "Elsa.Expressions.JavaScript",
+          "entry": "lib/net10.0/Elsa.Expressions.JavaScript.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.JavaScript.dll",
+          "sha256": "43a5ebb0a4d4d0922132df1643f14ab00de31baf4ac09c73fd322ebd9a7c6e03"
+        },
+        {
+          "packageId": "Elsa.Expressions.JavaScript.Core",
+          "entry": "lib/net10.0/Elsa.Expressions.JavaScript.Core.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.JavaScript.Core.dll",
+          "sha256": "90756ce8900ae733fe9f4babe0cad6cb6d952ed615fe5393e3df7b5c02d44ff4"
+        },
+        {
+          "packageId": "Elsa.Expressions.JavaScript.Jint",
+          "entry": "lib/net10.0/Elsa.Expressions.JavaScript.Jint.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.JavaScript.Jint.dll",
+          "sha256": "18163f70f259f9d6a3da256c073d43c29dbd0dd6b7a51b0eef21b0a5a27e9010"
+        },
+        {
+          "packageId": "Elsa.Expressions.JavaScript.Rendering.Core",
+          "entry": "lib/net10.0/Elsa.Expressions.JavaScript.Rendering.Core.dll",
+          "destination": "app/profile-activities/Elsa.Expressions.JavaScript.Rendering.Core.dll",
+          "sha256": "f946fc377a9368e8cc54ef9178b763339292385535dd7585b5dc91380e4821fe"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.dll",
+          "sha256": "44bc42a4047dee0ff972e3b47cd9fde775d7041c29039f263d65a2b11ed09340"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.Api",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.Api.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.Api.dll",
+          "sha256": "0706e3f0717e09b9571d635d66846d83a224caec408eced555535738b0f6d9fe"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.AspNetCoreIdentity",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.AspNetCoreIdentity.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.AspNetCoreIdentity.dll",
+          "sha256": "153587c5bdb35471e5efd339850aebfb36a8a04c39777406b625210ce82fd0fa"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.AspNetCoreIdentity.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.AspNetCoreIdentity.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.AspNetCoreIdentity.EntityFrameworkCore.dll",
+          "sha256": "c2eaf91e8f2db23314b21a42bc368b0546b1417f0ba0d9ddc6aa80c0650b1fa4"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.OpenIddict",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.OpenIddict.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.OpenIddict.dll",
+          "sha256": "cbe98ab3903a57b0b1118bb3a82eadba36dbae2434842cff238484d7591bc4d7"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.OpenIddict.Behavior",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.OpenIddict.Behavior.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.OpenIddict.Behavior.dll",
+          "sha256": "0bf07fa61cb6c33e3a75c87a9ad04ef27d39dd2dee35c65861b1c5cc21e42f27"
+        },
+        {
+          "packageId": "Elsa.Foundation.Identity.Persistence.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Foundation.Identity.Persistence.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Foundation.Identity.Persistence.EntityFrameworkCore.dll",
+          "sha256": "534405a3cb5c76b521a269cfcc702cf9b25f7247e0f67de184751a06e7920212"
+        },
+        {
+          "packageId": "Elsa.Locking.FileSystem",
+          "entry": "lib/net10.0/Elsa.Locking.FileSystem.dll",
+          "destination": "app/profile-activities/Elsa.Locking.FileSystem.dll",
+          "sha256": "347935a244653a248e3aff29f915b051b32d6a1c9f83f241bf0288797205ab9f"
+        },
+        {
+          "packageId": "Elsa.Mediator",
+          "entry": "lib/net10.0/Elsa.Mediator.dll",
+          "destination": "app/profile-activities/Elsa.Mediator.dll",
+          "sha256": "27a16056ded428a3bf07d06591706e88489554239d40a634d1f9a80005a29b68"
+        },
+        {
+          "packageId": "Elsa.Primitives.Hosting",
+          "entry": "lib/net10.0/Elsa.Primitives.Hosting.dll",
+          "destination": "app/profile-activities/Elsa.Primitives.Hosting.dll",
+          "sha256": "f0d7d5d98c10dec4f91ee94345182a47990d72a9af11b32b97b35ca978a69e4b"
+        },
+        {
+          "packageId": "Elsa.Serialization.SystemText",
+          "entry": "lib/net10.0/Elsa.Serialization.SystemText.dll",
+          "destination": "app/profile-activities/Elsa.Serialization.SystemText.dll",
+          "sha256": "e6c8c7c01a61cd7add5230c33539a6e93f0e3d2482f4f2c7e24562989bf259f2"
+        },
+        {
+          "packageId": "Elsa.Tasks",
+          "entry": "lib/net10.0/Elsa.Tasks.dll",
+          "destination": "app/profile-activities/Elsa.Tasks.dll",
+          "sha256": "86fdf3d489720249371f53291af9eba2cbe77572fac3e57e2aaea4ff6ab03c91"
+        },
+        {
+          "packageId": "Elsa.Tasks.Schedules",
+          "entry": "lib/net10.0/Elsa.Tasks.Schedules.dll",
+          "destination": "app/profile-activities/Elsa.Tasks.Schedules.dll",
+          "sha256": "4c90ed372932bc1896a63080fee3063be4cbd61d5afd0ca20631666e6fef9b09"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Api",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Api.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Api.dll",
+          "sha256": "9f2c8a961598c0081dfb578bf5968b3b37a673fc46f4d6e938a2c2ad364dcaba"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Core.dll",
+          "sha256": "607474d59bfdd9d2e69dd7834433e5fbcb2ad1df2028e177f45a6c789bdedb36"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.JavaScript",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.JavaScript.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.JavaScript.dll",
+          "sha256": "22a4e4521c0af2ae3dca4dcc9c8e8755212dff1ffebe4defd78ce1e67232308c"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Persistence.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Persistence.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Persistence.Core.dll",
+          "sha256": "8cf3b8f815d0b5637a0dd85f0738c94d729a1b7ea3aba6b441803c42aa99be5e"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Persistence.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Persistence.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Persistence.EntityFrameworkCore.dll",
+          "sha256": "760571e691b2314c20525916eec37743d86a1d03f3db9fe76c9e386fe091d6e9"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Validations",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Validations.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Validations.dll",
+          "sha256": "34b1ef15723e6000d95041c6ca57ffad27a07a70d18e74d75b958906eee1deeb"
+        },
+        {
+          "packageId": "Elsa.Workflows.Design.Validations.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Design.Validations.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Design.Validations.Core.dll",
+          "sha256": "a4abd7ed1ec16d38a53a9f51ed56bf8e840ce34854b9559480a25af4e68a52cf"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.dll",
+          "sha256": "a07a6945870feae53543b79bbaf7b08d13abad789446b43cc742002b0e2f10e0"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Api",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Api.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Api.dll",
+          "sha256": "bd5d4233604bb4d5d4787e3f4098bf3b3bc6902007d477fcb8c4fa08be823b9c"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Core.dll",
+          "sha256": "c0f8b96f0ce0d896512c0f564901e570f393d2b43d580bf3e393a684e19503ab"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Persistence.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Persistence.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Persistence.EntityFrameworkCore.dll",
+          "sha256": "fc94819774eb203dcdd3592991331f9bee636c3759fcaaf2491ca11336b55b40"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Releases.Capture.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Releases.Capture.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Releases.Capture.Core.dll",
+          "sha256": "ff793f3cd768a4a48f2d94b53c6662d50b90d0dc258ba30c0c6e5bedd10071e9"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Releases.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Releases.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Releases.Core.dll",
+          "sha256": "b891354b100550cb8b12c300cf8ba557f8255ba3d765f4622d2079529c53a62e"
+        },
+        {
+          "packageId": "Elsa.Workflows.Publishing.Releases.Runtime.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Publishing.Releases.Runtime.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Publishing.Releases.Runtime.Core.dll",
+          "sha256": "3bc33c68d49886ccd538b954569ad487956ca9f063869350d0c6c8082651eb9d"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Api.Http",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Api.Http.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Api.Http.dll",
+          "sha256": "1a7e7eeacfb6b420914f884a6c4f114fc0348f8af98753af6fd3ee8ec93826e8"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Api.StandaloneTriggers",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Api.StandaloneTriggers.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Api.StandaloneTriggers.dll",
+          "sha256": "0c4f8789d1fb70dd7a1d57c1ec3d6d7ac86ea29acaf9f4f1f99a4afe42d7d2c1"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Core.dll",
+          "sha256": "e16869867fb1d0f7904ad30c00a01389cfba60027e7d785ec9a54198160a1534"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Graph",
+          "entry": "lib/net10.0/Kernel.Graph.dll",
+          "destination": "app/profile-activities/Kernel.Graph.dll",
+          "sha256": "8053127166043834c76acddb6cb1262ce791c568f4274fffea4b953a8af540a3"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Inspection.Core",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Inspection.Core.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Inspection.Core.dll",
+          "sha256": "129ae4b5ba32567efd1fecbb2b9c69792809e12195adeff6d884eb9f23c37202"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.JavaScript",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.JavaScript.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.JavaScript.dll",
+          "sha256": "d16f2fd72efc0f8b3957f4a8e2f4b686e4e3d4c445f3f040c538b2cfb230a4dc"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.KernelApi",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.KernelApi.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.KernelApi.dll",
+          "sha256": "ca1438c87488cedc412e7d324e9732af9702abc4c1861214b67aa64b51a4408d"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.KernelHost",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.KernelHost.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.KernelHost.dll",
+          "sha256": "ea784a0ac532b903a91cbd91ecd70f31abd39fc31572f5de8c833fc08e04d525"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.KernelHosting",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.KernelHosting.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.KernelHosting.dll",
+          "sha256": "8ea5c9fc3bf353407f626f930d89904c35825a0cfe39fa8022d5a084e5167b90"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.KernelInProcessHosting",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.KernelInProcessHosting.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.KernelInProcessHosting.dll",
+          "sha256": "07d75821a1675e1fb39ac3c909294630a8d1cb1275d979a8247cc1fc5b26b073"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Native.Activities",
+          "entry": "lib/net10.0/Kernel.Native.Activities.dll",
+          "destination": "app/profile-activities/Kernel.Native.Activities.dll",
+          "sha256": "a9f7c9e049ae102ab28181d0754fc6bc2f0e9d5bd770bc35b0d94d09c67e01cb"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Native.Model",
+          "entry": "lib/net10.0/Kernel.Native.dll",
+          "destination": "app/profile-activities/Kernel.Native.dll",
+          "sha256": "fa5d055eff55b8aa410686e8954d412d57f87bceebe10467fda1dcc2973e11f2"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Persistence",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Persistence.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Persistence.dll",
+          "sha256": "b8d9688541725e02562d9195640b6a4997f5ba1dd9ac80c7b224a8e40cd8141b"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Persistence.Artifacts.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Persistence.Artifacts.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Persistence.Artifacts.EntityFrameworkCore.dll",
+          "sha256": "7985212e9d8166ad8587a1498fd6974a7af6da2fcaaea4717fbf50d075cb3114"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Persistence.Schema.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Persistence.Schema.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Persistence.Schema.EntityFrameworkCore.dll",
+          "sha256": "1713a5522dcc887f5a2c32964307005a1ceac52b1ada3e7dcff436c13347c2e0"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Persistence.Standalone.EntityFrameworkCore",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Persistence.Standalone.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Persistence.Standalone.EntityFrameworkCore.dll",
+          "sha256": "e041141b628770291f0416391f6e9759decab197e8fee0c59bde26893f40d020"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.PreparedSchedules",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.PreparedSchedules.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.PreparedSchedules.dll",
+          "sha256": "fbebbae9ae2e008f55a2541eda41a49f8cb359b95062de9a89c780e926db9959"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.Publications",
+          "entry": "lib/net10.0/Elsa.Workflows.Runtime.Publications.dll",
+          "destination": "app/profile-activities/Elsa.Workflows.Runtime.Publications.dll",
+          "sha256": "6ae9fd15b6661b8a1ccaf655353220b334b3c1c0ea73138d2729301572cb885c"
+        },
+        {
+          "packageId": "Elsa.Workflows.Runtime.WorkflowActor",
+          "entry": "lib/net10.0/Kernel.WorkflowActor.dll",
+          "destination": "app/profile-activities/Kernel.WorkflowActor.dll",
+          "sha256": "c61fec90f116a82577ce53e491b43d6fe4f3a5c7183480de33d7632c700ddc81"
+        },
+        {
+          "packageId": "Microsoft.EntityFrameworkCore.SqlServer",
+          "entry": "lib/net10.0/Microsoft.EntityFrameworkCore.SqlServer.dll",
+          "destination": "app/profile-activities/Microsoft.EntityFrameworkCore.SqlServer.dll",
+          "sha256": "08720d3096322c50b2e79cc34a701223317bf1b249cf36444ec2ed995c5f77f1"
+        },
+        {
+          "packageId": "MySql.EntityFrameworkCore",
+          "entry": "lib/net10.0/MySql.EntityFrameworkCore.dll",
+          "destination": "app/profile-activities/MySql.EntityFrameworkCore.dll",
+          "sha256": "045ad7df78d77c3090c02e0702921ec7bcb1dd083ed1a32e4c78b8dcbdf857e2"
+        },
+        {
+          "packageId": "Npgsql.EntityFrameworkCore.PostgreSQL",
+          "entry": "lib/net10.0/Npgsql.EntityFrameworkCore.PostgreSQL.dll",
+          "destination": "app/profile-activities/Npgsql.EntityFrameworkCore.PostgreSQL.dll",
+          "sha256": "0b8ca4484e12f1cd119fc6b4711015ba6ce2364f9890504f6f4f13036c2075bf"
+        }
+      ]
+    },
+    {
+      "id": "studio",
+      "label": "Elsa Studio",
+      "image": "docker.io/elsaworkflows/elsa-studio-foundation@sha256:15ae3dd1d2029883b9be0a5c4b276a6de2736266f888ee34e64ac545756b6565",
+      "packageSource": "profile/packages",
+      "pins": [
+        {
+          "id": "Elsa.Studio.ExpressionEditors.JavaScript",
+          "version": "4.0.0-preview.861",
+          "sha512": "eHVqO4TrbPsHMTi1e+ApBXDN5yk/Y24HiKCnWFmm89auwVVAXctfQCx6bdVHYdXPgMoCJ/jrupM+McGW/kOAlg==",
+          "source": "elsa-4-preview"
+        },
+        {
+          "id": "Elsa.Studio.Workflows",
+          "version": "4.0.0-preview.861",
+          "sha512": "O/rqIVEAxlUw4uJTNpNxeMoQrKlPBjRXXDfyj9YlNbeTDZgTi+xkIx4lYZgBBzkU34Pz9UeKhgf0QltAKnx6og==",
+          "source": "elsa-4-preview"
+        }
+      ],
+      "assets": []
+    }
+  ],
+  "primary": "server",
+  "manifest": "elsa-package.json",
+  "runtimeKind": "elsa.server",
+  "assetDirectory": "app/profile-activities",
+  "readiness": {
+    "target": "server",
+    "port": 8080,
+    "path": "/health/ready",
+    "failureMarker": "activation-failed",
+    "environment": {
+      "ASPNETCORE_ENVIRONMENT": "Development",
+      "CShells__Shells__default__Features__FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__IsDevelopmentOrDemo": "true",
+      "CShells__Shells__default__Features__FoundationIdentityAspNetCoreIdentityEntityFrameworkCore__SeedAdminPassword": "Check1!{random}",
+      "CShells__Shells__default__Features__WorkflowsRuntimeArtifactsEntityFrameworkCorePersistence__RecoveryContinuationSigningKey": "{random}",
+      "CShells__Shells__default__Features__FoundationIdentityOpenIddict__SigningKey": "{rsa}",
+      "CShells__Shells__default__Features__FoundationIdentityOpenIddict__EncryptionKey": "{random}"
+    }
+  },
+  "guidance": {
+    "PreparedStandaloneScheduleTriggers": "For recurring starts, also select StandaloneTriggersApi and StandaloneScheduleTriggerAuthoring. Enable PreparedStandaloneStarts on WorkflowsRuntimeKernelOptionalHttpHosting.",
+    "KernelActivitiesScheduling": "For a Timer activity, include the scheduling assembly in the activity directory."
+  }
+}

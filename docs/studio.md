@@ -132,6 +132,32 @@ On smaller screens, open **Menu** to navigate. **Library → Host setup** groups
 
 Use **Administration → Application** to add an application to a generic local Studio. An application ZIP carries its own templates, presets, capabilities, contributions, host mappings, package archives and build contexts. A base can travel inside the ZIP as an OCI layout or be referenced by an immutable registry digest. Installing leaves your manual recipes, connections and build history in place.
 
+### Create an application from base images and feeds
+
+Choose **Create application** when you have base images and package feeds. Choose **Create bundle** when you already have an installed application or a prepared folder. Both produce a portable ZIP that a second local Studio can review and install.
+
+Start with an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). The worker looks up the exact image digest in an operator-supplied host definition. This supplies the compatible images, package pins and hashes, startup files, allowed assembly destinations and build instructions. Studio reads feature declarations directly from the verified packages. It never infers how to start an arbitrary image or executes a package to discover its features.
+
+#### Walkthrough for Elsa 4
+
+1. Open **Administration → Application → Create application**. Under **Pinned base image**, paste the published Foundation image below or select it from your saved images. Choose **Find compatible hosts**.
+
+   ```text
+   docker.io/elsaworkflows/elsa-foundation-host@sha256:ee76cc5d39274a05951f27869e5a05efef380b20e667e2bb604e822e99e575af
+   ```
+
+2. Check the Server and Elsa Studio targets. The companion image is `docker.io/elsaworkflows/elsa-studio-foundation@sha256:15ae3dd1d2029883b9be0a5c4b276a6de2736266f888ee34e64ac545756b6565`. Choose one Linux platform for both. Keep **Connect public feed** for [Elsa 4 Preview](https://f.feedz.io/elsa-workflows/elsa-4/nuget/index.json) and [NuGet.org](https://api.nuget.org/v3/index.json), or select trusted mirrors with the same package bytes. **Connect and discover** saves the connections and images. These remain available if you cancel. The first download takes longer than subsequent checks.
+3. Review what each host already includes. Enter **Scheduling** as the capability. Name the first Server contribution **Recurring workflow starts**. Select `StandaloneTriggersApi`, `StandaloneScheduleTriggerAuthoring` and `PreparedStandaloneScheduleTriggers`. Under **Enable public settings**, select `PreparedStandaloneStarts` for `WorkflowsRuntimeKernelOptionalHttpHosting`.
+4. Choose **Add contribution**. Name it **Timer activity** on Server. Search for `KernelActivitiesScheduling`, select it and include `lib/net10.0/Elsa.Activities.Scheduling.dll`. The two contributions use one extra package. Studio stays unchanged.
+5. Choose **Define presets**. Use **Elsa 4**, `elsa-4` and `1.0.0`. Name the baseline preset and template **Elsa Core** and the extended ones **Elsa Core + Scheduling**. Review both hosts. Server starts with 156 packages and adds one for Scheduling. Studio has two. Both presets use the same Foundation pair.
+6. Select **Check and export**, then **Download bundle**. Studio verifies both plans and the ZIP through its import checks. **Review installation** lets you install those same bytes on the current worker. To test portability, open another generic Studio with the same planner revision and [import the ZIP](#import-and-try-a-bundle). The destination needs registry access for the pinned bases. It needs no package feeds or authoring definition to build the included presets.
+
+This first flow authors a baseline, one capability with one or more contributions, and a derived preset. To extend the library, install the result, add more capabilities and presets, then choose **Create bundle**. The ZIP includes the selected packages and host settings. Review redistribution rights and the readiness settings before sharing it. Feed credentials remain on the worker.
+
+#### Host definitions for other applications
+
+The local worker image contains [the reference compatibility data](../examples/elsa-core/host-contracts/foundation). The UI remains generic until an exact digest matches. Operators can replace the built-in directory with a read-only mount at `/host-contracts` or set the worker's `RIVETLINE_HOST_CONTRACTS` to a different mounted directory. Use one subdirectory per definition. Treat the definition and its host files as trusted build inputs. If no definition matches, use a manual recipe or ask your operator to supply one. Changing the definition or planner during authoring requires a new lookup.
+
 ### Create a bundle in Studio
 
 Open **Administration → Application → Create bundle** on a local worker with a [trusted planner](#prepare-a-generic-local-worker). You can use an installed or mounted application, or start with a publisher’s prepared input folder. You can do the entire packaging step in the browser.
