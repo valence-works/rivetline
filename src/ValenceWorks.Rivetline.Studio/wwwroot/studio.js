@@ -7,7 +7,7 @@ import { templatesPage, previewTemplates } from './templates.js';
 import { firstRecipe, startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { chooseFolder } from './mounted-folders.js';
 import { explorePage } from './explore.js';
-import { app, targetName, useApplication } from './application.js';
+import { app, targetName, useApplication, foundationFor } from './application.js';
 import { registryPage, buildControl, choosePush, pushPanel, publishing } from './registries.js';
 import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
@@ -1363,9 +1363,12 @@ function basesPage(id) {
   if (id && !base) throw new Error('This base image could not be found.');
   if (base) {
     const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
-    view.replaceChildren(heading(base.name, 'Review the pin and start a recipe from this base.',
+    const foundation = cloudWorkspace && foundationFor(base.reference);
+    view.replaceChildren(heading(base.name, foundation ? 'This image belongs to ' + app.name + '. Start a recipe with all its hosts.'
+      : 'Review the pin and start a recipe from this base.',
       [
-        base.archived || !state.settings.templates.manual ? null : primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id),
+        base.archived ? null : foundation ? primaryLink('Use foundation', foundation)
+          : state.settings.templates.manual ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id) : null,
         button(base.archived ? 'Restore base image' : 'Delete base image',
           () => archiveTask('bases', base.id, base.name, base.archived))
       ]),
@@ -1573,7 +1576,7 @@ function buildPage(id, token, compareWith) {
     ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
       apiRoot + '/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  if (state.settings.registryPublishing && image && !build.archived && !activeBuild(build)) {
+  if (state.settings.registryPublishing && image && (!cloudWorkspace || targets.length === 1) && !build.archived && !activeBuild(build)) {
     actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
       choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
         await api('/builds/' + id + '/push', input);
@@ -1762,6 +1765,8 @@ async function route() {
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
         settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));
+    if (cloudWorkspace && requested === 'inspect' && id !== app?.baseline && id !== app?.reference)
+      return navigate('#/explore');
     if (section === 'catalogs') {
       breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
       return sharedCatalogs({ node, state, view, heading, api, panel, button, link, p, label, definitions, navigate }, id, locationUrl.searchParams);

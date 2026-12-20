@@ -18,6 +18,22 @@ internal static class HostedArtifacts
         return files;
     }
 
+    internal static async Task VerifyReplayAsync(string path, DistributionBuildReceipt receipt, CancellationToken token)
+    {
+        using var replay = ZipFile.OpenRead(path);
+        await VerifyAsync("recipe.json", receipt.RecipeSha256);
+        await VerifyAsync("distribution.lock.json", receipt.LockSha256);
+
+        async Task VerifyAsync(string name, string hash)
+        {
+            if (replay.Entries.Count(e => e.FullName == name) != 1)
+                throw new InvalidDataException("A CI replay input is missing or duplicated.");
+            await using var stream = replay.GetEntry(name)!.Open();
+            if ("sha256:" + Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, token)) != hash)
+                throw new InvalidDataException("The CI replay inputs do not match the receipt.");
+        }
+    }
+
     internal static async Task<DistributionBuildReceipt> ValidateAsync(ZipArchive zip, StudioBuild build, CancellationToken token)
     {
         var entries = zip.Entries.ToLookup(e => e.FullName, StringComparer.Ordinal);

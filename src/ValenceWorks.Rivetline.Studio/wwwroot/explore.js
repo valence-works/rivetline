@@ -1,5 +1,5 @@
 import { illustration } from './journey.js';
-import { app, targetName } from './application.js';
+import { app, targetName, foundationFor } from './application.js';
 import { pilotEntries } from './catalog.js';
 import { capabilityKey, provides } from './capabilities.js';
 import { contributionList } from './contributions.js';
@@ -11,8 +11,8 @@ const sections = { images: 'Images', packages: 'Packages', features: 'Features',
 
 export async function explorePage(ui, tab, params) {
   const { node, view, heading, link, p, button } = ui;
-  const tabs = app ? { foundations: 'Foundations', ...sections } : sections;
-  if (!Object.hasOwn(tabs, tab)) tab = app && ui.cloud ? 'foundations' : 'images';
+  const tabs = app?.images ? { foundations: 'Foundations', ...sections } : sections;
+  if (!Object.hasOwn(tabs, tab)) tab = app?.images && ui.cloud ? 'foundations' : 'images';
   const page = node('div', { class: 'explore stack' });
   view.replaceChildren(heading('Explore', tab === 'foundations'
     ? 'Choose an application to start with its pinned images and packages.'
@@ -99,7 +99,8 @@ async function images(ui, page, params) {
     ...bases.map(b => node('div', { class: 'explore-row' },
       node('div', {}, link(b.name, '#/bases/' + b.id), p(b.reference.split('@')[0], 'hint')),
       node('div', { class: 'pills' }, b.platforms.map(t => node('span', { class: 'status' }, t))),
-      state.settings.templates.manual ? link('Create recipe', '#/recipes/new?base=' + b.id, 'button') : null)),
+      ui.cloud && foundationFor(b.reference) ? link('Use foundation', foundationFor(b.reference), 'button')
+        : state.settings.templates.manual ? link('Create recipe', '#/recipes/new?base=' + b.id, 'button') : null)),
     !bases.length ? p('No saved images. Register a digest to start a recipe.', 'hint') : null);
   if (!state.settings.registryPublishing) return page.replaceChildren(saved);
   page.replaceChildren(registry, saved);

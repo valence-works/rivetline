@@ -220,6 +220,8 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
                     using (var output = File.Create(path))
                     await using (var contents = file.Open())
                         await contents.CopyToAsync(output, token);
+                    if (destination == "bundle")
+                        await HostedArtifacts.VerifyReplayAsync(path, receipt, token);
                     var target = receipt.Targets.FirstOrDefault(t => t.Archive == source);
                     if (target is not null && await DistributionFiles.HashAsync(path, token) != target.ArchiveSha256)
                         throw new InvalidDataException("A hosted image does not match the receipt.");

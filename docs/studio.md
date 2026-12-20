@@ -287,6 +287,8 @@ The Compose worker accepts HTTPS clone URLs on `github.com`, `gitlab.com`, `bitb
 
 ## Elsa Core pilot
 
+In Azure Preview, use [Explore → Foundations](studio-cloud.md#build-elsa-backend-and-studio-together) for the hosted Linux AMD64 profile. The steps below describe local staging.
+
 If the pilot is already staged, copy `examples/elsa-core/application.json` into the existing staged directory and recreate the worker. Keep the existing planner, declarations and recipe intact.
 
 The optional pilot targets Linux ARM64. It needs a trusted checkout of Application Capability Specification (ACS) containing the revision pinned in [the staging script](../examples/elsa-core/stage.py), the matching Core conformance evidence directory with extracted `bundles/stock` and `bundles/scheduled`, Python 3, Git and the .NET 10 SDK. Without these inputs, Studio offers Hello and manual authoring.

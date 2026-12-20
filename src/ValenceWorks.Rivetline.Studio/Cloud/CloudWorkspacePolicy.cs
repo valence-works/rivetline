@@ -51,7 +51,7 @@ internal sealed partial class Workspace
 
     private void CheckHostedProfile(DistributionRecipe recipe)
     {
-        if (recipe.Targets.Count == 0 || recipe.Targets.Count != App.Targets.Count ||
+        if (recipe.ApplicationProfile is not null || recipe.Targets.Count == 0 || recipe.Targets.Count != App.Targets.Count ||
             !App.Targets.Keys.ToHashSet().SetEquals(recipe.Targets.Select(t => t.Name)))
             throw new ArgumentException("The hosted profile and recipe must describe the same images.");
         foreach (var target in recipe.Targets)

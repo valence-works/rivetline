@@ -44,6 +44,11 @@ internal static class HostedFoundationCheck
             var output = await CloudBuildTask.BuildArchiveAsync(input, root.FullName, default);
             using var zip = ZipFile.OpenRead(output);
             var receipt = await HostedArtifacts.ValidateAsync(zip, build, default);
+            var replay = Path.Combine(root.FullName, "replay.zip");
+            zip.GetEntry("replay.zip")!.ExtractToFile(replay);
+            await HostedArtifacts.VerifyReplayAsync(replay, receipt, default);
+            await RejectAsync<InvalidDataException>(() => HostedArtifacts.VerifyReplayAsync(replay,
+                receipt with { LockSha256 = "stale" }, default));
             foreach (var t in receipt.Targets)
             {
                 await using var stream = zip.GetEntry(t.Archive)!.Open();
