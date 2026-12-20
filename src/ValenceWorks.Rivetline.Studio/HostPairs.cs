@@ -44,7 +44,7 @@ internal sealed partial class Workspace
         }
     }
 
-    internal HostPair[] HostPairs() => !PilotReady || !Directory.Exists(HostPairMount) ? [] :
+    internal HostPair[] HostPairs() => hostedWorkspace || !PilotReady || !Directory.Exists(HostPairMount) ? [] :
         Directory.EnumerateDirectories(HostPairMount).Select(Path.GetFileName)
             .Where(id => id is { Length: > 0 and <= 64 } && Regex.IsMatch(id, @"\A[a-z0-9]+(-[a-z0-9]+)*\z"))
             .Select(id => ReadHostPair(id!)).OrderBy(pair => pair.Name, StringComparer.OrdinalIgnoreCase).ToArray();

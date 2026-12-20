@@ -32,7 +32,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['inspect', 'repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -900,6 +900,9 @@ async function recipePage(id, query, token, presetAction = null) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
       return view.replaceChildren(heading('Preset unavailable', 'Install the matching application profile to edit this recipe.'));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
+    if (cloudWorkspace && (key && key !== app.preset || query.has('pair') || recipe?.composition?.hostPair))
+      return view.replaceChildren(heading('Foundation unavailable', 'Choose a foundation available in this workspace.',
+        [link('Explore foundations', '#/explore/foundations', 'button')]));
     const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
     if (pageChange !== token) return;
     if (local === undefined) {
@@ -909,7 +912,7 @@ async function recipePage(id, query, token, presetAction = null) {
     }
     const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
     const [capabilities, mappings, pairs] = await Promise.all([
-      pairId ? [] : api('/capabilities'), pairId ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
+      pairId || cloudWorkspace ? [] : api('/capabilities'), pairId || cloudWorkspace ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
     ]);
     if (pageChange !== token) return;
     const pair = pairs.find(p => p.id === pairId && p.registered);
@@ -923,7 +926,7 @@ async function recipePage(id, query, token, presetAction = null) {
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
-    return compositionEditor({ chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+    return compositionEditor({ hosted: !!cloudWorkspace, chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
@@ -1326,11 +1329,25 @@ async function recipePage(id, query, token, presetAction = null) {
 function registerBase(pin) {
   const name = node('input', { required: true, maxlength: 60, value: pin?.name, placeholder: 'For example, Company CShells Host' });
   const reference = node('input', { required: true, maxlength: 512, value: pin?.reference, readonly: !!pin?.reference, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
-  const platforms = (pin?.platforms ?? state.settings.platforms).map(platform => ({
+  const choices = cloudWorkspace && !pin && state.settings.approvedImages?.length
+    ? node('select', { required: true }, new Option('Select an approved image', ''),
+      state.settings.approvedImages.map(ref => new Option(ref.split('@')[0] + ' · ' + ref.split(':').at(-1).slice(0, 12), ref))) : null;
+  if (choices) {
+    reference.readOnly = true;
+    choices.onchange = () => {
+      reference.value = choices.value;
+      if (!name.value || name.value === name.dataset.suggestion) {
+        name.value = name.dataset.suggestion = shortReference(choices.value).split('/').at(-1);
+      }
+    };
+  }
+  const platforms = (pin?.platforms ?? (cloudWorkspace ? ['linux/amd64'] : state.settings.platforms)).map(platform => ({
     platform, input: node('input', { type: 'checkbox', checked: !!pin?.platforms || platform === state.settings.defaultPlatform })
   }));
   task('Register a pinned base image', [
-    p('Choose a registry image that follows the CShells host layout. Studio will verify the digest and target platform during the build.', 'hint'),
+    p(choices ? 'Choose an approved image for a single host. For a complete application, start with a foundation in Explore.'
+      : 'Choose a registry image that follows the CShells host layout. Studio will verify the digest and target platform during the build.', 'hint'),
+    ...(choices ? [label('Approved image', choices)] : []),
     label('Base image name', name), label('Pinned OCI reference', reference),
     node('div', { class: 'stack' }, node('h3', {}, 'Supported platforms'),
       platforms.map(({ platform, input }) => node('label', { class: 'check' }, input, platform)))
@@ -1423,7 +1440,10 @@ function credentialFields() {
 
 function connectFeed() {
   const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, NuGet.org' });
-  const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
+  const url = cloudWorkspace && state.settings.approvedFeeds?.length
+    ? node('select', { required: true }, new Option('Select an approved feed', ''),
+      state.settings.approvedFeeds.map(endpoint => new Option(endpoint, endpoint)))
+    : node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
   const protocol = node('select', {}, new Option('NuGet v3', '3'), new Option('NuGet v2 (legacy)', '2'));
   const requiresAuth = node('input', { type: 'checkbox' });
   const credentials = credentialFields();
@@ -1733,7 +1753,8 @@ async function route() {
       return preview ? await previewTemplates(ui, current) : await templatesPage(ui, locationUrl.searchParams, current);
     }
     if (section === 'explore') {
-      breadcrumbs(section, ({ packages: 'Packages', features: 'Features', capabilities: 'Capabilities' })[id] ?? 'Images');
+      breadcrumbs(section, ({ foundations: 'Foundations', images: 'Images', packages: 'Packages', features: 'Features',
+        capabilities: 'Capabilities' })[id] ?? (app && cloudWorkspace ? 'Foundations' : 'Images'));
       return await explorePage({ ...registryUi, link, primaryLink, definitions, state, browsePackages, registerBase,
         connectFeed, connectFolder, cloud: !!cloudWorkspace, zero, sourceType }, id, locationUrl.searchParams);
     }
@@ -1782,7 +1803,7 @@ async function route() {
       return await recipePage('new', id === 'new' ? start : query, token, id);
     }
     if (requested === 'inspect' && (id === app?.baseline || id === app?.reference)) {
-      breadcrumbs(id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);
+      breadcrumbs(cloudWorkspace ? 'explore' : id === app.baseline ? 'presets' : 'capabilities', id === app.baseline ? app.name : app.title);
       return inspectComposition({ node, p, button, definitions, view, api }, id, { params: locationUrl.searchParams });
     }
     const detail = id === 'new' ? 'Create recipe' : id && (

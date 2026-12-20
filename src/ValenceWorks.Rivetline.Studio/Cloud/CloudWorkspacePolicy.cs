@@ -24,12 +24,15 @@ internal sealed partial class Workspace
     internal Edition HostedBuildEdition(Guid id)
     {
         var edition = GetEdition(id);
-        if (edition.Composition is not null)
-            throw new ArgumentException("Application profiles require a local worker.");
         if (edition.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         if (edition.Platform != "linux/amd64")
             throw new ArgumentException("Studio Cloud Preview builds Linux AMD64 images.");
+        if (edition.Composition is { } intent)
+        {
+            ValidateComposition(intent);
+            return edition;
+        }
         CheckHostedBase(GetBase(edition.BaseId).Reference);
         var source = GetSource(edition.SourceId);
         if (source.Kind == FeedKind.Folder && edition.DependencyReviewId is null)
@@ -38,4 +41,58 @@ internal sealed partial class Workspace
             CheckHostedFeed(source.Location!);
         return edition;
     }
+
+    internal void RequireHostedProfile()
+    {
+        if (!PilotReady)
+            throw new InvalidOperationException("The configured Cloud application profile or planner is missing.");
+        CheckHostedProfile(FoundationRecipe);
+    }
+
+    private void CheckHostedProfile(DistributionRecipe recipe)
+    {
+        if (recipe.Targets.Count == 0 || recipe.Targets.Count != App.Targets.Count ||
+            !App.Targets.Keys.ToHashSet().SetEquals(recipe.Targets.Select(t => t.Name)))
+            throw new ArgumentException("The hosted profile and recipe must describe the same images.");
+        foreach (var target in recipe.Targets)
+        {
+            CheckHostedBase(target.BaseImage);
+            if (target.Platform != "linux/amd64" || target.BaseLayout is not null || target.PackageFeed is null ||
+                target.PackageInventory is null || target.Packages is not null || target.NuGetConfig is not null ||
+                target.PackageSources is not null || target.Assembly is not null)
+                throw new ArgumentException("Hosted profiles require pinned Linux AMD64 bases and baked package inventories.");
+        }
+    }
+
+    internal async Task<HostedInput> StageHostedInputAsync(StudioBuild build, string? approval, string archive, CancellationToken token)
+    {
+        try
+        {
+            Dictionary<string, string>? contexts = null;
+            if (build.Edition.Composition is not null)
+                contexts = (await StageApprovedCompositionAsync(build, approval, token)).Contexts;
+            else if (approval is not null)
+                throw new ArgumentException("This recipe does not use a composition review.");
+
+            var path = await PrepareAsync(build, new Progress<DistributionBuildProgress>(), token);
+            var (recipe, hash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(path, token));
+            if (contexts is not null) CheckHostedProfile(recipe);
+            var expected = recipe.Targets.ToDictionary(t => t.Name, t => new HostedTarget(t.BaseImage, t.Platform, contexts?[t.Name]));
+            System.IO.Compression.ZipFile.CreateFromDirectory(Input(build.Id), archive, System.IO.Compression.CompressionLevel.NoCompression, false);
+            return new(hash, expected);
+        }
+        finally
+        {
+            DistributionFiles.TryCleanup(() => Directory.Delete(BuildDirectory(build.Id), recursive: true));
+        }
+    }
+}
+
+internal sealed record HostedTarget(string BaseImage, string Platform, string? ContextSha256);
+internal sealed record HostedInput(string RecipeSha256, Dictionary<string, HostedTarget> Targets);
+
+internal sealed partial record StudioBuild
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public HostedInput? HostedInput { get; init; }
 }

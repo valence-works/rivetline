@@ -1,3 +1,4 @@
+import { illustration } from './journey.js';
 import { app, targetName } from './application.js';
 import { pilotEntries } from './catalog.js';
 import { capabilityKey, provides } from './capabilities.js';
@@ -6,13 +7,16 @@ import { features } from './features.js';
 import { providers, register } from './registries.js';
 
 const root = '#/explore/';
-const tabs = { images: 'Images', packages: 'Packages', features: 'Features', capabilities: 'Capabilities' };
+const sections = { images: 'Images', packages: 'Packages', features: 'Features', capabilities: 'Capabilities' };
 
 export async function explorePage(ui, tab, params) {
   const { node, view, heading, link, p, button } = ui;
-  if (!Object.hasOwn(tabs, tab)) tab = 'images';
+  const tabs = app ? { foundations: 'Foundations', ...sections } : sections;
+  if (!Object.hasOwn(tabs, tab)) tab = app && ui.cloud ? 'foundations' : 'images';
   const page = node('div', { class: 'explore stack' });
-  view.replaceChildren(heading('Explore', tab === 'features' ? 'Combine features from several packages into a reusable capability.'
+  view.replaceChildren(heading('Explore', tab === 'foundations'
+    ? 'Choose an application to start with its pinned images and packages.'
+    : tab === 'features' && !ui.cloud ? 'Combine features from several packages into a reusable capability.'
     : 'Find a starting point for your recipe.'),
     node('nav', { class: 'explore-tabs', 'aria-label': 'Explore' },
       Object.entries(tabs).map(([id, title]) => node('a', { href: root + id,
@@ -20,12 +24,69 @@ export async function explorePage(ui, tab, params) {
   async function load() {
     page.replaceChildren(p('Loading ' + tabs[tab].toLowerCase() + '…', 'hint'));
     try {
-      await ({ images, packages, features, capabilities })[tab](ui, page, params);
+      if (app && ui.cloud && ['features', 'capabilities'].includes(tab))
+        return await hostedCatalog(ui, page, tab);
+      await ({ foundations, images, packages, features, capabilities })[tab](ui, page, params);
     } catch (e) {
       page.replaceChildren(p(e.message, 'form-error'), button('Try again', load), link('Recipes', '#/recipes'));
     }
   }
   await load();
+}
+
+function foundations(ui, page) {
+  const { node, p, link, primaryLink, state, zero } = ui;
+  const stock = state.bases.find(b => b.id === zero && !b.archived);
+  function card(name, description, outputs, actions) {
+    const art = node('div', { class: 'art' });
+    art.innerHTML = illustration(outputs.length > 1);
+    return node('article', { class: 'explore-surface foundation' }, art,
+      node('div', {}, node('h2', {}, name), p(description, 'hint'),
+        node('div', { class: 'pills' }, outputs.map(([label]) => node('span', { class: 'status' }, label))),
+        node('details', {}, node('summary', {}, 'Pinned images'),
+          outputs.map(([label, ref]) => node('div', {}, label, node('code', {}, ref))))),
+      node('div', { class: 'actions' }, actions));
+  }
+  const query = '#/recipes/new?preset=' + encodeURIComponent(app.preset);
+  const outputs = Object.entries(app.images).map(([id, ref]) => [targetName(id) + ' · ' + app.platform, ref]);
+  page.replaceChildren(card(app.name, app.description, outputs, [
+    primaryLink('Create recipe', query), link('Inspect preset', '#/inspect/' + app.baseline, 'button')]));
+  if (stock && state.settings.templates.manual)
+    page.append(card(stock.name, 'Choose packages and startup settings for a single application.',
+      [['One image', stock.reference]], link('Choose packages', '#/recipes/new?base=' + zero, 'button')));
+}
+
+// Hosted users can inspect both plans and start a recipe without access to local authoring endpoints.
+async function hostedCatalog(ui, page, tab) {
+  const { node, p, link, primaryLink, api } = ui;
+  const snapshot = await api('/composition-inspection');
+  const query = '#/recipes/new?preset=' + encodeURIComponent(app.preset);
+  if (tab === 'capabilities') {
+    const capability = pilotEntries(snapshot).capabilities;
+    return page.replaceChildren(node('article', { class: 'explore-surface stack' },
+      node('h2', {}, capability.name), p(capability.description), p(app.name + ' · ' + capability.facts[0][1], 'hint'),
+      node('div', { class: 'actions' }, primaryLink('Create recipe', query + '&add=' + app.reference),
+        link('Inspect capability', '#/inspect/' + app.reference, 'button'))));
+  }
+  const filter = node('input', { type: 'search', placeholder: 'Find a feature or host', 'aria-label': 'Search features' });
+  const targets = snapshot.baseline.targets;
+  const results = node('div', { class: 'explore-surface' });
+  function render() {
+    const term = filter.value.trim().toLowerCase();
+    const matches = targets.flatMap(t => {
+      const base = new Set(t.closure.map(f => f.id));
+      const all = new Set([...base, ...snapshot.reference.targets.find(r => r.id === t.id).closure.map(f => f.id)]);
+      return [...all].sort().filter(id => (id + ' ' + targetName(t.id)).toLowerCase().includes(term)).map(id => {
+        const extra = !base.has(id);
+        return node('div', { class: 'explore-row' }, node('div', {}, node('code', {}, id), p(targetName(t.id), 'hint')),
+          link(extra ? app.title : app.name, '#/inspect/' + (extra ? app.reference : app.baseline)));
+      });
+    });
+    results.replaceChildren(...(matches.length ? matches : [p('No matching features. Try a host name.', 'hint')]));
+  }
+  filter.oninput = render;
+  render();
+  page.replaceChildren(node('div', { class: 'explore-bar' }, filter, primaryLink('Create recipe', query)), results);
 }
 
 async function images(ui, page, params) {
