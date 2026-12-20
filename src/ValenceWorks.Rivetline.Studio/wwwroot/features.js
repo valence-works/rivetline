@@ -1,6 +1,7 @@
 import { app, primary, targetName } from './application.js';
 import { contributionList } from './contributions.js';
 import { featureReview } from './feature-review.js';
+import { feedFeatures } from './feed-features.js';
 
 const display = feature => feature.displayName || feature.id;
 const quantity = (n, term) => n + ' ' + term + (n === 1 ? '' : 's');
@@ -49,10 +50,12 @@ export async function features(ui, page, params) {
   }, 'primary');
   const note = node('div');
   const add = button('Add packages', () => browse());
+  const catalog = button('Browse feed', () => feedFeatures(ui, page, show, browse, params));
   const controls = node('div', { class: 'feature-tools' }, search, filter);
   const list = node('section', { class: 'explore-surface feature-browser' },
     node('div', { class: 'explore-bar' }, node('div', {}, node('h2', {}, hostTitle),
-      p('Choose features from one or more packages.', 'hint')), add), note, controls, count, results, footer);
+      p('Choose features from one or more packages.', 'hint')), node('div', { class: 'actions' },
+        app.runtimeKind ? catalog : null, add)), note, controls, count, results, footer);
   const sidebar = node('aside', { class: 'explore-surface feature-basket' }, selectionTitle,
     p('Review the contributions and host mappings before saving a capability.', 'hint'),
     chosen, node('div', { class: 'actions' }, review, clear));
@@ -159,6 +162,7 @@ export async function features(ui, page, params) {
     });
   }
   const id = params.get('package'), version = params.get('version');
+  if (app.runtimeKind && params.get('scope') === 'feed') return feedFeatures(ui, page, show, browse, params);
   if (id && version && params.get('source')) {
     if (base.packages.some(p => p.package.id === id && p.package.version === version && p.package.sha512 === params.get('sha512')))
       search.value = id;

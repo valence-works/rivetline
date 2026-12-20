@@ -54,6 +54,19 @@ Open **Explore → Features** on a local worker with an [application profile](st
 5. Check the combined host plan, including dependencies, packages, settings and files. **Back to features** lets you adjust the selection. Resolve identifier conflicts or planner errors before saving. For custom requirements between contributions, use the contribution editor first.
 6. Choose **Create capability**. Studio validates the same plan again and saves the capability and new contributions together. Select **Create recipe** or **Create preset** to use it immediately. Existing recipes stay unchanged. Review and test application behavior before release.
 
+### Browse features across a feed
+
+Choose **Browse feed** in **Explore → Features** to see declarations for other runtimes alongside the current host.
+Select a source, optionally filter by package name and turn on **Include prereleases** for preview feeds.
+Choose **Scan packages** to inspect and cache the latest listed version of each package in up to 25 pages
+(500 packages). Stop at any time. A partial result lists inspection issues or asks you to narrow the package filter.
+Search the results by feature, category or package and filter by runtime. Expand a row to compare its full manifest ID,
+host feature name, requirements, package version and hash. Different packages can reuse a host feature name.
+
+**Review package** takes a matching runtime to dependency review and checks the inspected package hash.
+Runtime support alone does not establish compatibility with the pinned host. Browsing leaves the host’s inventory
+and your existing selection intact. **Back to host** returns to the current selection.
+
 ### Include a package from a connected source
 
 Choose **Add packages**. Select exact versions from one source and choose **Resolve packages**. Dependencies can come from other trusted sources according to the workspace rules. Check each version, source and SHA-512 before choosing **Use reviewed packages**. You can combine these features with the mounted inventory. A new mapping from an external package includes the entire reviewed package graph, even if you select only one feature. Keep the root selection small.

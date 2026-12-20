@@ -82,6 +82,45 @@ async function verify(page, origin, fixture) {
 
   // Pass the source name printed by test_studio_features.py to exercise the uploaded packages as well.
   if (fixture) {
+    await button('Browse feed').click();
+    await page.getByLabel('Package source').selectOption({ label: fixture });
+    const scan = button('Scan packages');
+    const status = page.locator('.feed-scan [role=status]');
+    const inspect = '**/api/discovery/inspect';
+    await page.route(inspect, route => route.fulfill({ status: 400, json: { error: 'Invalid manifest.' } }), { times: 1 });
+    await scan.click();
+    await page.getByText('2 of 2 features').waitFor();
+    assert.match(await status.innerText(), /Partial results/);
+    assert.match(await page.locator('.feed-scan details').textContent(), /Invalid manifest/);
+    await page.getByLabel('Package filter').fill('Acme.*');
+    assert.equal(await page.locator('.feed-results').isVisible(), false);
+    let pending;
+    await page.route(inspect, route => { pending = route; }, { times: 1 });
+    const intercepted = page.waitForRequest(inspect);
+    await scan.click();
+    await intercepted;
+    await button('Stop').click();
+    await pending.abort();
+    await scan.waitFor();
+    assert.match(await status.innerText(), /Stopped/);
+    await scan.click();
+    await page.getByText('4 of 4 features').waitFor();
+    await page.getByLabel('Runtime', { exact: true }).selectOption('elsa.studio');
+    const declarations = page.locator('.feed-feature');
+    assert.equal(await declarations.count(), 2);
+    assert.equal(await declarations.locator('button').count(), 0);
+    assert.equal(new Set(await declarations.locator('dd:first-of-type').allTextContents()).size, 2);
+    await page.getByLabel('Search feed features').fill('Reminders designer');
+    await declarations.locator('summary').click();
+    await capture('feed-feature-mobile');
+    await page.getByLabel('Search feed features').fill('Tasks');
+    await page.getByLabel('Runtime', { exact: true }).selectOption('elsa.server');
+    assert.equal(await declarations.count(), 2);
+    await declarations.first().locator('summary').click();
+    await declarations.first().getByRole('button', { name: 'Review package' }).click();
+    assert.ok(await page.getByLabel(/^Include Acme.Orders/).isChecked());
+    await button('Back to features').click();
+    assert.equal(await page.locator('.feature-row input:checked').count(), 1);
     await page.setViewportSize({ width: 1360, height: 940 });
     await button('Clear selection').click();
     await button('Add packages').click();

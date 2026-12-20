@@ -55,14 +55,26 @@ def verify(origin):
         package_id = "Acme." + suffix + "." + prefix
         data = io.BytesIO(package_fixture(package_id))
         manifest = dict(schemaVersion="1.0", package=dict(id=package_id, version=version),
-                        features=[dict(id=package_id + ".Feature", displayName=suffix,
-                                       extensions=dict(cshellsFeatureName="Feature" + suffix))])
+                        features=[dict(id=package_id + ".Feature", displayName=suffix, categories=["Tasks"],
+                                       compatibility=dict(runtimeKinds=["elsa.server"]),
+                                       extensions=dict(cshellsFeatureName="Feature" + suffix)),
+                                  dict(id=package_id + ".Designer", displayName=suffix + " designer",
+                                       category="Authoring", compatibility=dict(runtimeKinds=["elsa.studio"]),
+                                       extensions=dict(cshellsFeatureName="SharedDesigner"))])
         with zipfile.ZipFile(data, "a") as archive:
             archive.writestr("elsa-package.json", json.dumps(manifest))
         packages.append(api(origin, "/package-sources/" + source["id"] + "/packages", data.getvalue()))
+        inspection = dict(sourceId=source["id"], package=packages[-1])
+        filtered = api(origin, "/discovery/inspect", inspection)
+        assert [f["displayName"] for f in filtered["features"]] == [suffix]
+        catalog = api(origin, "/discovery/inspect", dict(inspection, allRuntimes=True))
+        assert catalog["package"] == filtered["package"]
+        assert [(f["categories"], f["runtimeKinds"]) for f in catalog["features"]] == [
+            (["Tasks"], ["elsa.server"]), (["Authoring"], ["elsa.studio"])]
         drafts.append(dict(feature="Feature" + suffix, title=suffix, id=prefix + "." + suffix.lower()))
     graph = api(origin, "/dependency-reviews", dict(sourceId=source["id"], platform="linux/arm64", packages=packages))
     inventory = api(origin, "/discovery?reviewId=" + graph["id"])
+    assert not any(f["id"] == "SharedDesigner" for f in inventory["features"])
     external = dict(id=prefix + ".external", title="Send order reminders", version=version,
                     drafts=drafts, existing=[], reviewId=graph["id"], graphSha256=inventory["graphSha256"])
     expect_error(origin, preview, dict(external, graphSha256="changed"), "graph changed")
