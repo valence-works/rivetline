@@ -39,7 +39,7 @@ export function pipelineFor(provider, receipt) {
     'docker buildx create --name "$BUILDX_BUILDER" --driver docker-container --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c',
     'trap \'docker buildx rm "$BUILDX_BUILDER" >/dev/null || true; rm -rf "$scratch"\' EXIT',
     'echo \'<configuration><packageSources><clear/><add key="nuget" value="https://api.nuget.org/v3/index.json"/></packageSources></configuration>\' > "$scratch/NuGet.Config"',
-    'dotnet tool install ValenceWorks.Rivetline.Cli --version 1.1.0 --tool-path "$scratch" --configfile "$scratch/NuGet.Config"',
+    'dotnet tool install ValenceWorks.Rivetline.Cli --version 1.2.0 --tool-path "$scratch" --configfile "$scratch/NuGet.Config"',
     '"$scratch"/' + replay,
     'test -s replay/build-receipt.json',
     'cp distribution.lock.json replay/',

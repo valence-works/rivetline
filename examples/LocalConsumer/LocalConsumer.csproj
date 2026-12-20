@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
-    <RivetlineVersion Condition="'$(RivetlineVersion)' == ''">1.1.0</RivetlineVersion>
+    <RivetlineVersion Condition="'$(RivetlineVersion)' == ''">1.2.0</RivetlineVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ValenceWorks.Rivetline" Version="$(RivetlineVersion)" />
