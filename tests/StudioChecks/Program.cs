@@ -41,6 +41,8 @@ try
     CheckApplicationTargets();
     Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
 
+    await CheckHostDefinitionsAsync();
+    Console.WriteLine("Passed host library, backup, dependency boundaries, stale edits and Trash.");
     await CheckApplicationBundlesAsync();
     Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
 
@@ -66,6 +68,8 @@ try
         var workspace = app.Services.GetRequiredService<Workspace>();
         var settings = JsonSerializer.SerializeToElement(workspace.Settings);
         Check(settings.GetProperty("applicationBundles").GetBoolean() == bundles &&
+              HasRoute(app, "/api/host-definitions") == bundles &&
+              HasRoute(app, "/api/host-definitions/{id:guid}") == bundles &&
               HasRoute(app, "/api/application-bundles") == bundles &&
               HasRoute(app, "/api/application-bundles/authoring") == bundles &&
               HasRoute(app, "/api/application-bundles/hosts") == bundles &&
@@ -250,6 +254,68 @@ void CheckApplicationTargets()
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { DesiredFile = "../desired.json" } }));
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { Shell = "" } }));
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { RuntimeKind = "" } }));
+}
+
+async Task CheckHostDefinitionsAsync()
+{
+    WebApplication Local(string name)
+    {
+        var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, name);
+        builder.Configuration["RIVETLINE_APPLICATION_BUNDLES"] = "true";
+        return StudioHosting.Build(builder);
+    }
+    await using var worker = Local("library");
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    var feed = await workspace.CreateSourceAsync(new("Services"), default);
+    var host = new DesignedHost("api", "API", Workspace.BaseImage,
+        new("demo.api", "default", "baked", "profile-desired.json"), "app/profile", "app/profile",
+        ["Audit"], feed.Id, [new("Orders", "1.0.0")], PackageFeatures: [new("Orders", ["Submit"])],
+        BaseDependencies: [new("Platform", "2.0.0")]);
+    var input = new SaveHost("Orders API", "linux/arm64", host, "package.json", new("api", 8080, "/ready"));
+    void Invalid(DesignedHost invalid) => Reject<ArgumentException>(() => workspace.SaveDefinition(null, input with { Host = invalid }));
+    Invalid(host with { Image = "registry.example.com/image:latest" });
+    Invalid(host with { ShellDirectory = "../other" });
+    Invalid(host with { ReviewId = Guid.NewGuid() });
+    Invalid(host with { SourceId = Guid.NewGuid() });
+    Invalid(host with { PackageFeatures = [new("Other", ["Missing"])] });
+    Invalid(host with { PackageFeatures = [new("Orders", ["audit"])] });
+    Invalid(host with { BaseDependencies = host.Packages });
+    var first = workspace.SaveDefinition(null, input);
+    Reject<ArgumentException>(() => workspace.SaveDefinition(null, input with { Name = "orders api" }));
+    var edit = input with { Revision = first.Revision, Name = "New API" };
+    var saved = workspace.SaveDefinition(first.Id, edit);
+    Reject<ArgumentException>(() => workspace.SaveDefinition(first.Id, edit));
+    Check(saved.Id == first.Id && saved.Revision != first.Revision, "Host edits must preserve identity and change revision");
+    var item = new TrashItem(TrashItemKind.HostDefinition, saved.Id);
+    workspace.ArchiveDefinition(saved.Id, true);
+    await using var snapshot = workspace.ExportWorkspace(default);
+    await using var target = Local("library-restore");
+    var copy = target.Services.GetRequiredService<Workspace>();
+    Check((await copy.ImportWorkspaceAsync(snapshot, default)).HostDefinitions == 1, "Restore archived definitions");
+    snapshot.Position = 0;
+    Check((await copy.ImportWorkspaceAsync(snapshot, default)).HostDefinitions == 0, "Restoring twice must be idempotent");
+    var restored = copy.SavedHosts().Single();
+    Check(restored.Archived && restored.Host.SourceId == copy.PackageSources().Single().Id &&
+        restored.Host.PackageFeatures!.Single().Features.Single() == "Submit" && restored.Probe == input.Probe, "Host settings survive backup");
+    await copy.RestoreTrashAsync(new([item]), default);
+    Check(!copy.SavedHosts().Single().Archived, "Bulk restore");
+    var source = new TrashItem(TrashItemKind.PackageSource, feed.Id);
+    copy.ArchiveSource(feed.Id, true);
+    Check(copy.PreviewTrashDeletion(new(false, [source])).Entries.Single().BlockedBy?.Contains(saved.Name) == true,
+        "Deleting a source would orphan a host");
+    copy.ArchiveDefinition(saved.Id, true);
+    var preview = copy.PreviewTrashDeletion(new(false, [item, source]));
+    Check(copy.DeleteTrash(new(false, [item, source], preview.Fingerprint)).Deleted.Length == 2 &&
+        copy.SavedHosts().Length == 0, "Purge the host and source together");
+
+    ReviewedPackage Pin(string id, bool direct, params string[] dependencies) =>
+        new(id, "2.0.0", "hash", feed.Id, feed.Name, direct, dependencies.ToDictionary(d => d, _ => "2.0.0"));
+    var review = new DependencyReview(Guid.NewGuid(), new(Guid.Empty, "linux/arm64", feed.Id, host.Packages),
+        [Pin("Orders", true, "Platform", "Shared"), Pin("Platform", false, "Shared", "Hidden"),
+         Pin("Shared", false), Pin("Hidden", false)], default);
+    Check(Workspace.BakedPackages(host, review).SetEquals(["Orders", "Shared"]), "Preserve a transitively shared package");
+    Reject<ArgumentException>(() => Workspace.BakedPackages(host with { BaseDependencies = [new("Platform", "1.0.0")] }, review));
 }
 
 async Task CheckApplicationBundlesAsync()

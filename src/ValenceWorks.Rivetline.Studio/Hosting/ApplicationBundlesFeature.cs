@@ -10,6 +10,14 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
 
     public void MapEndpoints(RouteGroupBuilder api)
     {
+        api.MapGet("/host-definitions", (Workspace workspace) => workspace.SavedHosts());
+        api.MapPost("/host-definitions", (SaveHost request, Workspace workspace) => workspace.SaveDefinition(null, request));
+        api.MapPost("/host-definitions/{id:guid}", (Guid id, SaveHost request, Workspace workspace) => workspace.SaveDefinition(id, request));
+        api.MapPost("/host-definitions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) =>
+            workspace.ArchiveDefinition(id, input.Archived));
+        api.MapPost("/host-definitions/trash", (TrashBatchInput input, Workspace workspace) =>
+            Workspace.MoveToTrash(input, id => workspace.ArchiveDefinition(id, true)));
+
         api.MapGet("/application-bundles", (Workspace workspace) => workspace.BundleStatus());
         api.MapPost("/application-bundles/hosts", (HostLookup request, Workspace workspace) =>
             workspace.MatchHosts(request.Reference));

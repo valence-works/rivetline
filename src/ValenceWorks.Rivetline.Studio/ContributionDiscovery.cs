@@ -8,7 +8,10 @@ internal sealed record DiscoveredFeature(string Id, string ManifestId, string Pa
     string[] PublicBooleanSettings, string? DisplayName, string? Description, string[] RuntimeKinds, string[] Categories);
 internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package, bool AllRuntimes = false);
 internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
-    LocalContribution[] Contributions, string? Diagnostic);
+    LocalContribution[] Contributions, string? Diagnostic)
+{
+    internal bool MissingManifest { get; init; }
+}
 
 internal sealed record DiscoveredPackage(PackageArchive Package, bool HasAssembly, string? Diagnostic,
     LocalContribution[] Contributions, bool Included, bool Staged);
@@ -43,7 +46,7 @@ internal sealed partial class Workspace
                 new(package, features, options is null && PilotReady && App.PrimaryTarget is null &&
                     archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
             if (contract is null && !PilotReady) return Result([], "Mount an application profile to discover host features.");
-            if (manifest is null) return Result([], "No host feature manifest.");
+            if (manifest is null) return Result([], "No host feature manifest.") with { MissingManifest = true };
             if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported host manifest version.");
             if (!string.Equals((string?)manifest["package"]?["id"], package.Id, StringComparison.OrdinalIgnoreCase) ||
                 (string?)manifest["package"]?["version"] != package.Version)

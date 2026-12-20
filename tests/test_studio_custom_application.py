@@ -21,7 +21,8 @@ def verify(origin, build):
     link = next(item for item in api(origin, "/git-repositories") if item["id"] == link_id) if link_id else None
     status = api(origin, "/application-bundles")
     if (not status["plannerRevision"] or status["installed"] or status["mounted"] or status["pending"]
-            or api(origin, "/package-sources") or api(origin, "/dependency-source-rules") or api(origin, "/editions")):
+            or api(origin, "/package-sources") or api(origin, "/dependency-source-rules") or api(origin, "/editions")
+            or api(origin, "/host-definitions")):
         raise ValueError("Run on a fresh worker with no application, feeds, rules or recipes.")
 
     # Synthetic feature declarations in real NuGet archives. Exercise resolution and assembly only.
@@ -35,7 +36,9 @@ def verify(origin, build):
             dict(id=name + ".Feature", displayName="Process orders", compatibility=dict(runtimeKinds=[role]),
                  extensions=dict(cshellsFeatureName="Orders" + role.title()))])
         with zipfile.ZipFile(data, "a") as archive:
-            archive.writestr("package.json", json.dumps(manifest))
+            # Supply the Web feature name in Studio, and discover the API feature automatically.
+            if role == "api":
+                archive.writestr("package.json", json.dumps(manifest))
             archive.writestr("lib/net10.0/" + name + ".dll", b"fixture")
         api(origin, path, data.getvalue())
     api(origin, "/dependency-source-rules", [dict(sourceId=source["id"], pattern="Orders.*")])
@@ -75,6 +78,9 @@ def verify(origin, build):
     except RuntimeError as error:
         assert "Unknown target feature" in str(error), error
 
+    definitions = api(origin, "/host-definitions")
+    assert len(definitions) == 2 and not any(item["archived"] for item in definitions)
+    assert all(item["host"]["options"]["shell"] == "default" for item in definitions)
     presets = {item["definition"]["name"]: item["composition"] for item in api(origin, "/presets")}
     basic = dict(preset="orders-baseline", includeReference=False, features={})
     hashes = set()

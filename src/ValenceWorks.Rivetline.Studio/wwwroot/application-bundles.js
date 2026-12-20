@@ -12,7 +12,7 @@ export async function applicationBundles(ui, current, creating) {
   const actions = (...items) => node('div', { class: 'actions' }, items);
   const error = node('p', { class: 'form-error', role: 'alert' });
   const create = () => primaryLink('Create bundle', '#/applications/new');
-  const steps = () => actions(create(), link('Create recipe', '#/recipes/new', 'button'), link('Recipe templates', '#/templates', 'button'),
+  const steps = () => actions(create(), link('Host definitions', '#/hosts', 'button'), link('Create recipe', '#/recipes/new', 'button'), link('Recipe templates', '#/templates', 'button'),
     link('Explore capabilities', '#/explore/capabilities', 'button'));
   const setup = () => panel('Connect the planner', p('This worker needs a matching Keelchart planner before it can review an application.'),
     node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Set up the worker in Docker Compose'),
@@ -72,6 +72,12 @@ export async function applicationBundles(ui, current, creating) {
     page.querySelector('h1').focus({ preventScroll: true });
   }
 
+  if (creating === 'design') {
+    ui.hosts = (await api('/host-definitions')).filter(item => !item.archived);
+    if (!current()) return;
+    if (ui.requestedHost && !ui.hosts.some(h => h.id === ui.requestedHost))
+      throw Error('This host definition is unavailable. Check Host definitions or restore it from Trash.');
+  }
   if (['create', 'design'].includes(creating) && info.plannerRevision && !info.pending && !info.mounted && !info.installed)
     return applicationDesigner(ui, current, page, describe, review, creating === 'design');
   if (creating === 'new' && info.plannerRevision) return bundleCreator(ui, current, info, describe, page);
@@ -85,7 +91,7 @@ export async function applicationBundles(ui, current, creating) {
   }
   if (info.pending) return review(info.pending);
   page.append(title('Application', 'Define the hosts, capabilities and recipe templates for this workspace.'));
-  if (!info.plannerRevision) return page.append(setup());
+  if (!info.plannerRevision) return page.append(setup(), actions(link('Manage host definitions', '#/hosts', 'button')));
 
   const file = node('input', { type: 'file', accept: '.zip,application/zip', 'aria-label': 'Application bundle' });
   const progress = node('p', { class: 'hint', role: 'status' });
@@ -110,7 +116,7 @@ export async function applicationBundles(ui, current, creating) {
     submit.disabled = !selected || tooBig;
   };
   page.append(panel('Application Designer', p('Define your own hosts, map features to capabilities and choose the presets your team can build.'),
-    actions(primaryLink('Design from scratch', '#/applications/design'))),
+    actions(primaryLink('Design from scratch', '#/applications/design'), link('Host definitions', '#/hosts', 'button'))),
     panel('Start with a known image', p('Use the worker’s compatibility data to find matching hosts and pinned packages.', 'hint'),
       actions(link('Create application', '#/applications/create', 'button'))),
     panel('Import an application', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),

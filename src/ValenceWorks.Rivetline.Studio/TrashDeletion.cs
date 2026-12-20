@@ -130,6 +130,18 @@ internal sealed partial class Workspace
                 AddMove(BasePath(image.Id));
         }
 
+        var retainedHosts = new List<SavedHost>();
+        foreach (var host in SavedHosts())
+        {
+            var item = new TrashItem(TrashItemKind.HostDefinition, host.Id);
+            if (features?.ApplicationBundles == true && host.Archived && Includes(item))
+            {
+                entries.Add(new TrashDeletionEntry(item, host.Name, ["Host settings and package choices. Installed applications stay unchanged."]));
+                AddMove(SavedHostFile(host.Id));
+            }
+            else retainedHosts.Add(host);
+        }
+
         foreach (var source in sources)
         {
             var item = new TrashItem(TrashItemKind.PackageSource, source.Id);
@@ -137,7 +149,8 @@ internal sealed partial class Workspace
             if (source.Archived && Includes(item))
             {
                 var matchingRules = rules.Where(rule => rule.SourceId == source.Id).Select(rule => rule.Pattern).ToArray();
-                var blocked = matchingRules.Length > 0 ? "Used by dependency rules for " + string.Join(", ", matchingRules) + "." :
+                var blocked = retainedHosts.FirstOrDefault(h => h.Host.SourceId == source.Id) is { } dependent
+                    ? $"Used by host definition {dependent.Name}." : matchingRules.Length > 0 ? "Used by dependency rules for " + string.Join(", ", matchingRules) + "." :
                     ReferenceBlock(retainedInputs, edition => edition.SourceId == source.Id ||
                         edition.Startup?.Feeds.Any(feed => feed.Connected && feed.Id == source.Id) == true ||
                         edition.DependencyReviewId is { } id && survivingReviews[id].Packages.Any(package => package.SourceId == source.Id));
@@ -166,7 +179,10 @@ internal sealed partial class Workspace
                 var version = new TrashItem(TrashItemKind.PackageVersion, source.Id, package);
                 if (!Includes(version))
                     continue;
-                var blocked = ReferenceBlock(retainedInputs, edition => edition.SourceId == source.Id &&
+                var dependent = retainedHosts.FirstOrDefault(h => h.Host.SourceId == source.Id &&
+                    h.Host.Packages.Any(pin => SamePackage(pin, package)));
+                var blocked = dependent is not null ? $"Used by host definition {dependent.Name}." :
+                    ReferenceBlock(retainedInputs, edition => edition.SourceId == source.Id &&
                     (edition.Packages ?? [SamplePackage]).Any(pin => SamePackage(pin, package)));
                 entries.Add(new TrashDeletionEntry(version, $"{package.Id} {package.Version} · {source.Name}",
                     [removeSource ? "Included with the package source" : "Uploaded package archive"], blocked));
