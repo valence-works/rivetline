@@ -14,6 +14,9 @@ async function verify(page, origin, platform) {
   const builds = ['new', 'middle', 'old'].map((id, i) => ({
     id, edition, receipt, status: 'Verified', createdAt: '2026-03-0' + (3 - i) + 'T09:00:00Z'
   }));
+  builds[0].edition = { ...edition, helloEnabled: false };
+  builds[2].edition = { ...edition, helloEnabled: true };
+  builds[2].receipt = { ...receipt, lockSha256: 'sha256:' + '8'.repeat(64) };
   builds[0].output = [{ at: '2026-03-03T09:02:25Z', step: 'Verified' }];
   builds.push({ ...builds[2], id: 'failed', receipt: null, status: 'Failed' });
   let signedIn = false;
@@ -47,7 +50,10 @@ async function verify(page, origin, platform) {
   await select.nth(3).uncheck();
   await select.nth(2).check();
   await compare.click();
-  await page.getByText('Same lock', { exact: true }).waitFor();
+  await page.getByText('Different locks', { exact: true }).waitFor();
+  const first = page.locator('.comparison .change-list li').first();
+  assert.match(await first.innerText(), /Hello endpoint/);
+  assert.deepEqual(await first.locator('code').allTextContents(), ['Enabled', 'Disabled']);
   assert.equal(await page.getByLabel('Compare this build with').inputValue(), 'old');
   assert.equal(await page.getByText('Save recipe to Git').count(), 0);
   assert.equal(await page.getByText('Push to registry').count(), 0);

@@ -577,7 +577,7 @@ On **Builds**, select two verified builds of one recipe and choose **Compare sel
 
 Open the newer build and expand **Compare builds**. Choose an earlier verified build of the same saved recipe by time and short ID. Studio reads the stored receipts. It ignores failed builds and items in Trash. Cloud history covers the most recent 100 active builds for the recipe.
 
-Check the lock hash, toolchain, source revision and each target’s base image and package versions. The comparison flags changed package bytes even when the version is the same. A matching image manifest can have different OCI archive checksums. Use the verified manifest digest when promoting an image.
+Start with the saved recipe settings, including changes to the Hello endpoint, startup packages and capabilities. Studio flags changes to custom shell settings without showing their contents. Check the lock hash, toolchain, source revision and each target’s base image and package versions. The comparison flags changed package bytes even when the version is the same. A matching image manifest can have different OCI archive checksums. Use the verified manifest digest when promoting an image.
 
 ## Push verified images to a container registry
 
