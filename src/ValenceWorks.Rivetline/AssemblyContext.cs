@@ -8,7 +8,9 @@ namespace ValenceWorks.Rivetline;
 // Generate a private BuildKit context. Only the files explicitly mapped by the recipe enter the image.
 internal static partial class AssemblyContext
 {
-    internal static async Task<string> PrepareAsync(TargetRecipe target, string root, string workspace,
+    internal sealed record DeclaredContext(string Directory, IReadOnlyList<(string Source, string Destination)> Files);
+
+    internal static async Task<DeclaredContext> PrepareAsync(TargetRecipe target, string root, string workspace,
         IReadOnlyList<PackageArchive> packages, CancellationToken token)
     {
         var plan = target.Assembly!;
@@ -16,6 +18,8 @@ internal static partial class AssemblyContext
         if (File.GetAttributes(source).HasFlag(FileAttributes.ReparsePoint) || !Directory.Exists(source))
             throw Invalid("Choose an existing context directory without symbolic links.");
         var context = Directory.CreateDirectory(Path.Combine(workspace, "declared")).FullName;
+        // Sources are relative to the verified workspace snapshot, destinations are Linux image paths.
+        var files = new List<(string Source, string Destination)>();
         var instructions = new StringBuilder("FROM rivetline-base\n");
         var destinations = new HashSet<string>(StringComparer.Ordinal);
         if (packages.Count != 0)
@@ -23,21 +27,26 @@ internal static partial class AssemblyContext
             if (plan.PackagesTo == null) throw Invalid("Choose a destination for the selected packages.");
             var folder = Absolute(plan.PackagesTo);
             var preserve = (plan.PreservePackageCase ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (preserve.Count == 0)
+            var individual = preserve.Count > 0;
+            if (!individual)
                 Line($"COPY --from=rivetline-packages /*.nupkg {folder}/");
-            else
+            foreach (var package in packages)
             {
-                foreach (var package in packages)
-                {
-                    var name = $"{package.Id}.{package.Version}.nupkg";
-                    var normalized = name.ToLowerInvariant();
-                    var installed = preserve.Remove(package.Id) ? name : normalized;
-                    Line($"COPY --from=rivetline-packages /{Relative(normalized)} {folder}/{Relative(installed)}");
-                }
-                if (preserve.Count > 0) throw Invalid("Unknown package in preservePackageCase.");
+                var name = $"{package.Id}.{package.Version}.nupkg";
+                var normalized = Relative(name.ToLowerInvariant());
+                var installed = preserve.Remove(package.Id) ? Relative(name) : normalized;
+                var destination = $"{folder}/{installed}";
+                files.Add((Path.Combine("packages", normalized), destination));
+                if (individual)
+                    Line($"COPY --from=rivetline-packages /{normalized} {destination}");
             }
+            if (preserve.Count > 0) throw Invalid("Unknown package in preservePackageCase.");
             if (plan.NuplaneTo is { } profile)
+            {
                 Line($"COPY --from=rivetline-packages /nuplane.lock.json /profile-desired.json {Absolute(profile)}/");
+                foreach (var name in new[] { "nuplane.lock.json", "profile-desired.json" })
+                    files.Add((Path.Combine("packages", name), $"{profile}/{name}"));
+            }
         }
         else if (plan.PackagesTo != null || plan.NuplaneTo != null || plan.PreservePackageCase != null)
             throw Invalid("A package destination requires a non-empty package set.");
@@ -86,7 +95,7 @@ internal static partial class AssemblyContext
             Line("ENTRYPOINT " + JsonSerializer.Serialize(entrypoint));
         }
         await File.WriteAllTextAsync(Path.Combine(context, "Dockerfile"), instructions.ToString(), token);
-        return context;
+        return new DeclaredContext(context, files);
 
         void Line(string line) => instructions.Append(line).Append('\n');
 
@@ -97,6 +106,7 @@ internal static partial class AssemblyContext
         {
             var destination = Destination(path);
             var name = $"file-{destinations.Count}";
+            files.Add((Path.Combine("context", name), destination));
             Line($"COPY {name} {destination}");
             return Path.Combine(context, name);
         }

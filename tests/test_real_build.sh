@@ -17,13 +17,13 @@ test "${EXPECTED_PLATFORM:-$platform}" = "$platform"
 base=docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 docker_daemon=docker.io/library/docker@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881
 mkdir "$proof/context"
-printf 'FROM rivetline-base\nCOPY message.txt /proof.txt\n' > "$proof/context/Dockerfile"
 echo 'Hello from the packed Rivetline SDK' > "$proof/context/message.txt"
 revision=$(git -C "$repo" rev-parse HEAD)
 jq -n --arg platform "$platform" --arg revision "$revision" --arg base "$base" '{
     schemaVersion: 1,
     source: {repository:"https://github.com/valence-works/rivetline", revision:$revision},
-    targets:[{name:"greeting", platform:$platform, baseImage:$base, context:"context"}]
+    targets:[{name:"greeting", platform:$platform, baseImage:$base, context:"context",
+              assembly:{files:{"message.txt":"/proof.txt"}}}]
 }' > "$proof/recipe.json"
 python3 - "$feed" "$proof/NuGet.Config" <<'PY'
 import sys
@@ -48,6 +48,12 @@ lock="$proof/distribution/distribution.lock.json"
 cp "$lock" "$proof/original.lock.json"
 dotnet run --project "$project" --no-restore -p:RestorePackagesWithLockFile=false "-p:RivetlineVersion=$version" \
     -- "$proof/recipe.json" "$proof/replay" "$lock"
+dotnet run --project "$project" --no-restore -p:RestorePackagesWithLockFile=false "-p:RivetlineVersion=$version" \
+    -- --prepare "$proof/recipe.json" "$proof/prepared" "$lock"
+prepared="$proof/prepared/targets/greeting/proof.txt"
+cmp "$proof/context/message.txt" "$prepared"
+test ! -e "$proof/prepared/build-receipt.json"
+test "$(jq -er '.lockSha256' "$proof/prepared/prepare-receipt.json")" = "$(jq -er '.lockSha256' "$proof/replay/build-receipt.json")"
 cmp "$lock" "$proof/original.lock.json"
 receipt="$proof/replay/build-receipt.json"
 archive="$proof/replay/greeting.oci.tar"
@@ -76,5 +82,5 @@ docker exec -i "$name" docker load < "$proof/loadable.tar"
 config=$(jq -er '.targets[0].configDigest' "$receipt")
 test "$(docker exec "$name" docker image inspect --format '{{.Id}}' rivetline-example:proof)" = "$config"
 actual=$(docker exec "$name" docker run --pull never --rm --network none rivetline-example:proof cat /proof.txt)
-test "$actual" = "$(cat "$proof/context/message.txt")"
+test "$actual" = "$(cat "$prepared")"
 printf '%s\n' "$actual" > "$proof/runtime.txt"

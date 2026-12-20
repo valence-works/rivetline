@@ -19,6 +19,15 @@ var receiptPath = Path.Combine(output, "build-receipt.json");
 
 switch (scenario)
 {
+    case "prepare":
+        IDistributionPreparer preparer = new DistributionBuilder();
+        var prepared = await preparer.PrepareAsync(request);
+        Check(prepared.ReceiptPath == Path.Combine(output, "prepare-receipt.json") &&
+            File.Exists(prepared.ReceiptPath) && !File.Exists(receiptPath), "Separate prepare receipt");
+        Check(File.Exists(Path.Combine(output, prepared.Receipt.Targets.Single().Directory, "app/example")), "Mapped file");
+        Check(!phases.Any(p => p.Phase == DistributionBuildPhase.Assembly), "No image assembly");
+        break;
+
     case "fresh":
     case "marker-cleanup":
         var result = await builder.BuildAsync(request);

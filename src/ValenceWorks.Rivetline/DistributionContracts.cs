@@ -9,6 +9,18 @@ public interface IDistributionBuilder
     Task<DistributionBuildResult> BuildAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Stages the declared files for every target without assembling or loading images.</summary>
+public interface IDistributionPreparer
+{
+    Task<DistributionPrepareResult> PrepareAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default);
+}
+
+public sealed record DistributionPrepareResult(string LockPath, string ReceiptPath, DistributionPrepareReceipt Receipt);
+public sealed record DistributionPrepareReceipt(int SchemaVersion, string BuilderVersion, string RecipeSha256,
+    string LockSha256, SourceProvenance? Source, IReadOnlyList<TargetPrepareReceipt> Targets, ApplicationProvenance Application);
+public sealed record TargetPrepareReceipt(string Name, string Platform, string BaseImage, string BasePlatformDigest,
+    string Directory, IReadOnlyList<PackageArchive> Packages);
+
 public sealed record DistributionBuildRequest(string RecipePath, string OutputDirectory, string? LockPath = null, bool RequireLock = false,
     IProgress<DistributionBuildProgress>? Progress = null)
 {

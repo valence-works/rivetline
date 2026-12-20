@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace ValenceWorks.Rivetline;
 
-public sealed partial class DistributionBuilder : IDistributionBuilder
+public sealed partial class DistributionBuilder : IDistributionBuilder, IDistributionPreparer
 {
     private const int Version = 1;
 
@@ -21,13 +21,21 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         this.deleteMarker = deleteMarker;
     }
 
-    public async Task<DistributionBuildResult> BuildAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default)
+    public async Task<DistributionBuildResult> BuildAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default) =>
+        (await RunAsync(request, prepareOnly: false, cancellationToken)).Build!;
+
+    public async Task<DistributionPrepareResult> PrepareAsync(DistributionBuildRequest request, CancellationToken cancellationToken = default) =>
+        (await RunAsync(request, prepareOnly: true, cancellationToken)).Preparation!;
+
+    private sealed record Completion(DistributionBuildResult? Build = null, DistributionPrepareResult? Preparation = null);
+
+    private async Task<Completion> RunAsync(DistributionBuildRequest request, bool prepareOnly, CancellationToken cancellationToken)
     {
         var state = new BuildState(request?.Progress);
         try
         {
             ArgumentNullException.ThrowIfNull(request);
-            return await ExecuteAsync(request, state, cancellationToken);
+            return await ExecuteAsync(request, prepareOnly, state, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -52,17 +60,19 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         }
     }
 
-    private async Task<DistributionBuildResult> ExecuteAsync(DistributionBuildRequest request, BuildState state, CancellationToken token)
+    private async Task<Completion> ExecuteAsync(DistributionBuildRequest request, bool prepareOnly, BuildState state, CancellationToken token)
     {
         state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput);
         token.ThrowIfCancellationRequested();
+        if (prepareOnly && (request.Load || request.Tags is { Count: > 0 }))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Only build supports --load and --tag.");
         var recipePath = Path.GetFullPath(request.RecipePath);
         var output = Path.GetFullPath(request.OutputDirectory);
         var lockPath = request.LockPath is null ? Path.Combine(output, "distribution.lock.json") : Path.GetFullPath(request.LockPath);
         var recipeDirectory = Path.GetDirectoryName(recipePath)!;
         if (SamePath(recipePath, lockPath) || Within(recipePath, output) || SamePath(lockPath, output) ||
             (Within(lockPath, output) && (!SamePath(Path.GetDirectoryName(lockPath)!, output) ||
-                ReservedOutputName(Path.GetFileName(lockPath)))))
+                ReservedOutputName(Path.GetFileName(lockPath), prepareOnly))))
             throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Choose separate paths for the recipe, lock and build artifacts.");
         if (request.RequireLock && (request.LockPath is null || !File.Exists(lockPath)))
             throw new BuildInputException(DistributionFailureCategory.InvalidInput, "The locked build requires an existing distribution lock supplied explicitly.");
@@ -102,6 +112,9 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                 throw new BuildInputException(DistributionFailureCategory.InvalidInput, "The application profile must define assembly for each target exactly once.");
             recipe = recipe with { Targets = recipe.Targets.Select(t => t with { Assembly = plans.Assembly[t.Name] }).ToArray() };
         }
+        if (prepareOnly && recipe.Targets.Any(t => t.Assembly is null))
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput,
+                "Prepare requires declarative assembly for every target, inline or in an application profile.");
         var lockRevision = dynamicRevision ? recipe.Source!.Revision : null;
         if (known is not null && (known.SchemaVersion != Version || known.RecipeSha256 != recipeHash || known.Revision != lockRevision ||
             known.Targets is null || !known.Targets.Select(item => item?.Name).SequenceEqual(recipe.Targets.Select(item => item.Name))))
@@ -145,6 +158,22 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                 new DistributionLock(Version, recipeHash, planned.Select(item => item.Lock).ToArray(), lockRevision), token);
             await VerifyInputsAsync();
 
+            var builderVersion = typeof(DistributionBuilder).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+            if (prepareOnly)
+            {
+                var staging = Path.Combine(workspace, ".targets");
+                var targets = planned.Select(target => StageFiles(target, staging, state, token)).ToArray();
+                state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
+                await VerifyInputsAsync();
+                Directory.Move(staging, Path.Combine(output, "targets"));
+                var prepared = new DistributionPrepareReceipt(Version, builderVersion, recipeHash, lockHash,
+                    sourceProvenance, targets, application);
+                var path = Path.Combine(output, "prepare-receipt.json");
+                await CommitAsync(path, prepared);
+                return new Completion(Preparation: new DistributionPrepareResult(lockPath, path, prepared));
+            }
+
             state.Enter(DistributionBuildPhase.Assembly, DistributionFailureCategory.Assembly);
             var toolchain = await ReadToolchainAsync(workspace, token);
             var receipts = new List<TargetBuildReceipt>();
@@ -165,19 +194,22 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             foreach (var target in planned)
                 File.Move(Path.Combine(target.Workspace, target.Recipe.Name + ".oci.tar"),
                     Path.Combine(output, target.Recipe.Name + ".oci.tar"));
-            var builderVersion = typeof(DistributionBuilder).Assembly
-                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
             var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, sourceProvenance, receipts, toolchain)
             {
                 Application = application
             };
             var receiptPath = Path.Combine(output, "build-receipt.json");
             var result = new DistributionBuildResult(lockPath, receiptPath, receipt);
-            deleteWorkspace(workspace);
-            ownsWorkspace = false;
-            token.ThrowIfCancellationRequested();
-            await DistributionFiles.WriteNewAsync(receiptPath, receipt, token);
-            return result;
+            await CommitAsync(receiptPath, receipt);
+            return new Completion(Build: result);
+
+            async Task CommitAsync<T>(string path, T success)
+            {
+                deleteWorkspace(workspace);
+                ownsWorkspace = false;
+                token.ThrowIfCancellationRequested();
+                await DistributionFiles.WriteNewAsync(path, success, token);
+            }
 
             async Task VerifyInputsAsync()
             {
@@ -220,8 +252,9 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             var packageDirectory = Path.Combine(directory, "packages");
             var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token);
             state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput, target.Name);
-            var input = target.Assembly is null ? Path.GetFullPath(target.Context, recipeDirectory) :
+            var declared = target.Assembly is null ? null :
                 await AssemblyContext.PrepareAsync(target, recipeDirectory, directory, packages, token);
+            var input = declared?.Directory ?? Path.GetFullPath(target.Context, recipeDirectory);
             var contextHash = await DistributionFiles.SnapshotAsync(input, context, token);
             if (prior is not null && prior.ContextSha256 != contextHash)
                 throw new BuildInputException(DistributionFailureCategory.Integrity, "The assembly context changed since the distribution was locked.");
@@ -232,7 +265,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                 throw new InvalidOperationException($"Target '{target.Name}' must use one FROM rivetline-base and Docker's bundled frontend.");
             var baseLayout = target.BaseLayout is null ? null : Path.GetFullPath(target.BaseLayout, recipeDirectory);
             staged.Add(new PreparedTarget(target, new TargetLock(target.Name, target.Platform,
-                prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout, ""));
+                prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout, "", declared));
         }
 
         // Every target's package bytes and context are validated before invoking Docker.
@@ -245,6 +278,25 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             staged[index] = target with { Lock = target.Lock with { BaseImage = reference }, BasePlatformDigest = platformDigest };
         }
         return staged;
+    }
+
+    private static TargetPrepareReceipt StageFiles(PreparedTarget target, string staging, BuildState state, CancellationToken token)
+    {
+        var name = target.Recipe.Name;
+        state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output, name);
+        var root = Directory.CreateDirectory(Path.Combine(staging, name)).FullName;
+        foreach (var (source, destination) in target.Declared!.Files)
+        {
+            token.ThrowIfCancellationRequested();
+            // The mapping already validated every component. Never materialize image symlinks on the host.
+            var path = Path.Combine(root, destination[1..]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (File.Exists(path) || Directory.Exists(path))
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, "Prepared file destinations overlap.");
+            File.Move(Path.Combine(target.Workspace, source), path);
+        }
+        return new TargetPrepareReceipt(name, target.Lock.Platform, target.Lock.BaseImage, target.BasePlatformDigest,
+            $"targets/{name}", target.Lock.Packages);
     }
 
     private static async Task<(string Reference, string PlatformDigest)> ResolveBaseAsync(
@@ -397,7 +449,9 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             !Path.IsPathRooted(relative);
     }
 
-    private static bool ReservedOutputName(string name) =>
+    private static bool ReservedOutputName(string name, bool prepareOnly) =>
+        (prepareOnly && (name.Equals("targets", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("prepare-receipt.json", StringComparison.OrdinalIgnoreCase))) ||
         new[] { ".work", ".rivetline-building", "build-receipt.json", "build-failed.txt" }.Contains(name, StringComparer.OrdinalIgnoreCase) ||
         name.EndsWith(".oci.tar", StringComparison.OrdinalIgnoreCase);
 
@@ -406,7 +460,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
     [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip)]
     private sealed record Profile(Dictionary<string, AssemblyPlan> Assembly);
     private sealed record PreparedTarget(TargetRecipe Recipe, TargetLock Lock, string Workspace, string? BaseLayout,
-        string BasePlatformDigest);
+        string BasePlatformDigest, AssemblyContext.DeclaredContext? Declared);
 
     private sealed class BuildState(IProgress<DistributionBuildProgress>? progress)
     {
