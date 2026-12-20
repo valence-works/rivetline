@@ -248,6 +248,7 @@ dialog::backdrop { background: #17293687; }
 .pilot-preset .status { margin-left: auto; color: var(--accent-text); background: var(--paper); }
 .pilot-monogram { display: grid; place-items: center; flex: 0 0 2.4rem; height: 2.4rem; border-radius: 8px; font-size: 1.28rem; font-weight: 550; background: #354d44; color: #cbeca8; }
 .pilot-choice label { display: flex; align-items: center; gap: .85rem; flex: 1; cursor: pointer; }
+.pilot .capability-filter { width: 100%; margin-top: .75rem; }
 .pilot-choice:hover { background: var(--row-hover); }
 .pilot-choice:has(:checked) { background: var(--accent-soft); border-color: var(--accent); }
 .pilot-choice input { width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin: 0; }
@@ -438,3 +439,20 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .folder-paths { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .35rem .7rem; font-size: .81rem; }
 .folder-paths span { color: var(--muted); }
 .folder-paths code { align-self: center; }
+
+.build-output { margin-top: 1rem; border-top: 1px solid var(--line); font-size: .88rem; }
+.build-output > summary { padding-top: .8rem; font-weight: 500; }
+.build-output > summary::marker { color: var(--muted); }
+.build-output > summary:hover { color: var(--accent-text); }
+.output-count { margin-left: .65rem; color: var(--muted); font-size: .77rem; font-weight: 400; }
+.output-tools { display: flex; align-items: center; justify-content: space-between; gap: .5rem; color: var(--muted); font-size: .78rem; }
+.output-tools button { font-size: inherit; min-height: 2rem; }
+.build-log {
+  background: #192625; color: #e6f0ed; border-radius: 6px; padding: .6rem .85rem;
+  font: .8rem/1.7 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  max-height: min(15rem, 38dvh); overflow: auto; overscroll-behavior: contain;
+}
+.build-line { display: grid; grid-template-columns: 8ch 1fr; gap: 1rem; overflow-wrap: anywhere; }
+.build-line time { color: #9dbbb5; }
+.build-line[data-step="Verified"] span { color: #a4e9bf; }
+.build-line:is([data-step="Failed"], [data-step="Interrupted"]) span { color: #ffb6a8; }

@@ -15,9 +15,10 @@ internal sealed record Edition(Guid Id, string Name, string Platform, bool Hello
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
     string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null, Composition? Composition = null);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
-internal sealed record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
+internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
-    DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null);
+    DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null,
+    IReadOnlyList<BuildLine>? Output = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
@@ -39,6 +40,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal object Settings => new
     {
         application = Presentation(),
+        applicationBundles = features?.ApplicationBundles == true,
         templates = TemplateSettings(),
         gitRecipes = features?.GitSync == true,
         registryPublishing = features?.RegistryPublishing == true,
@@ -244,6 +246,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     {
         RecoverTrashDeletes();
         RecoverWorkspaceImports();
+        // Confirmations are deliberately valid only for the lifetime of the reviewing worker.
+        if (Directory.Exists(ReviewDirectoryPath)) DistributionFiles.TryCleanup(() => Directory.Delete(ReviewDirectoryPath, true));
+        if (Directory.Exists(ExportDirectory)) DistributionFiles.TryCleanup(() => Directory.Delete(ExportDirectory, true));
         foreach (var original in AllBuilds())
         {
             var build = original;
@@ -251,8 +256,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             {
                 var receipt = Path.Combine(Output(build.Id), "build-receipt.json");
                 build = File.Exists(receipt)
-                    ? build with { Status = BuildStatus.Verified, Receipt = Read<DistributionBuildReceipt>(receipt) }
-                    : build with { Status = BuildStatus.Interrupted };
+                    ? build.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null, Receipt = Read<DistributionBuildReceipt>(receipt) }
+                    : build.Record(BuildStep.Interrupted) with { Status = BuildStatus.Interrupted };
             }
             if (build.Push is { Active: true } push && !(push.Status == PushStatus.Waiting && build.Status == BuildStatus.Interrupted))
                 build = build with { Push = push with { Status = PushStatus.Interrupted,

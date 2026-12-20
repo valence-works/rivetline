@@ -25,7 +25,7 @@ internal sealed partial class Workspace
     internal LocalHostMapping[] LocalMappings()
     {
         lock (edits)
-            return ReadDirectory<LocalHostMapping>(MappingFolder).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+            return ApplicationDefinitions<LocalHostMapping>(MappingFolder).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(m => Version.Parse(m.Version)).ToArray();
     }
 
@@ -134,7 +134,7 @@ internal sealed partial class Workspace
             {
                 lock (edits)
                 {
-                    if (File.Exists(MappingPath(item)))
+                    if (LocalMappings().Any(value => value.Key == item.Key))
                         throw new ArgumentException("This mapping version already exists. Choose another version or identifier.");
                     Write(MappingPath(item), item);
                 }

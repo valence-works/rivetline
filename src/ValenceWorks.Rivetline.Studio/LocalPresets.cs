@@ -26,7 +26,8 @@ internal sealed partial class Workspace
     private const string PresetSchema = "rivetline/local-preset-1";
     private string PresetFolder => Path.Combine(root, "presets");
     private string PresetPath(LocalPreset preset) => Path.Combine(PresetFolder, preset.Key + ".json");
-    private LocalPreset[] Definitions() => ReadDirectory<LocalPreset>(PresetFolder).ToArray();
+    private LocalPreset[] Definitions() => ReadDirectory<LocalPreset>(PresetFolder)
+        .Concat(active.Bundle?.Presets ?? []).ToArray();
 
     // The pinned intents reference the exact host, inventory, catalog and mapping documents.
     private string PilotPin(string? pair = null)

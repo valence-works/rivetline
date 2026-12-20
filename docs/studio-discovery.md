@@ -1,6 +1,6 @@
 # Find images and features in Studio
 
-Open **Explore** in [local Studio](studio.md#start-studio). Start with an image if you know the host, a package if you know its ID, or a capability if you know what the application should do. Browsing leaves your recipes unchanged.
+Open **Explore** in [local Studio](studio.md#start-studio). Start with an image if you know the host, a package if you know its ID, a feature if you want to assemble a new capability, or a capability if you know what the application should do. Browsing leaves your recipes unchanged.
 
 ## Find a base image
 
@@ -38,16 +38,42 @@ For mounted folders and uploads, the totals count distinct package IDs, their ve
 | --- | --- |
 | Bake this package into a manual recipe | **Create recipe** carries over the source, ID and exact version. Review the resolved dependencies before building. |
 | Reuse an existing mapping | **Review mapping** shows the profile's plan. **Use capability** starts a recipe with that capability selected for the matching host or host pair. The suggestion requires a matching ID, version and SHA-512 in the profile mapping. |
+| Combine features from different packages | **Explore features** opens the matching profile package or preselects the inspected version for dependency review. |
 | Define a contribution | **Open in contribution editor** carries over the package. Use a declaration if present, choose the host features and resolve dependencies. Review package versions and sources before accepting the mapping. |
 
 If a profile pins different bytes for the same package version, check the selected feed and publisher before proceeding. Studio skips that suggestion. An exact package match is still just one input to the composition review.
 
+## Create a capability from features
+
+Open **Explore → Features** on a local worker with an [application profile](studio.md#application-profiles). Studio starts with the primary host’s inventory. It reads package metadata without loading assemblies. Browsing does not scan every archive on your connected feeds.
+
+1. Search for a behavior, package, setting or mapped contribution. Expand a package name to see the host feature ID, requirements and package hash. **Enabled** means the baseline already includes the feature.
+2. Select features across searches and pages. **Selected only** shows the full selection. For example, with the [Elsa Core starter](../examples/elsa-core/README.md), select **Kernel Activities Scheduling** and **Workflows Runtime User Tasks and Forms API**.
+3. Choose **Review selection**. Name the capability, for example **Scheduled handoffs**. Check **Timer activity** and **Task inbox and forms API**. The first supplies the scheduling assembly. The second requires **Wait for a user task**, which sets `ActorUserTaskWaits` on a different feature. The server changes and the Studio target stays at its baseline.
+4. Review the suggested contributions. Studio prefers a mapping whose direct features are all selected. Check **View existing mapping** for additional settings and files. A wider mapping explicitly lists the extra features. Without a match, Studio suggests a new contribution for that feature. Open **Edit declaration and mapping** to adjust the identifier, description, public Boolean settings and eligible assembly. New declarations share the capability version.
+5. Check the combined host plan, including dependencies, packages, settings and files. **Back to features** lets you adjust the selection. Resolve identifier conflicts or planner errors before saving. For custom requirements between contributions, use the contribution editor first.
+6. Choose **Create capability**. Studio validates the same plan again and saves the capability and new contributions together. Select **Create recipe** or **Create preset** to use it immediately. Existing recipes stay unchanged. Review and test application behavior before release.
+
+### Include a package from a connected source
+
+Choose **Add packages**. Select exact versions from one source and choose **Resolve packages**. Dependencies can come from other trusted sources according to the workspace rules. Check each version, source and SHA-512 before choosing **Use reviewed packages**. You can combine these features with the mounted inventory. A new mapping from an external package includes the entire reviewed package graph, even if you select only one feature. Keep the root selection small.
+
+To change the graph, open **Add packages** again. Keep the same bytes for previously selected features or remove them first. If a package conflicts with the pinned host, choose a compatible version. A package without a compatible feature manifest can still be used in a manual recipe.
+
+The profile determines the primary host and the available targets. For a separately registered host pair, use its own reviewed mappings. A successful plan checks composition. It cannot certify application behavior or infer a matching user interface for a server API.
+
+### Where publishers should put metadata
+
+Keep the technical facts in the package that implements the feature. Generate the manifest from the module at pack time. The [Elsa profile](../examples/elsa-core/application.json) reads `elsa-package.json` at the archive root. Studio uses schema version `1.0`, the package identity, stable feature IDs, `extensions.cshellsFeatureName`, display text, runtime compatibility, required feature dependencies and public Boolean settings. Keep secrets out of the manifest.
+
+Keep product choices in a versioned publisher catalog. A contribution describes a behavior, a capability groups behaviors and a preset selects a starting composition. Their host mappings choose concrete features, packages, settings and files for a particular host revision. A publisher can optionally ship portable declarations in a root `acs-contributions.json` array without host bindings. The contribution editor can import those declarations. The feature browser suggests reuse from known mappings and leaves new behavior names open for review.
+
 ## Start from a capability
 
-With an application profile mounted, open **Capabilities** and search by feature, host, contribution or package. Inspect the profile's reference capability, registered pairs and saved capabilities. For an unmapped contribution, choose **Map to host**. For a mapped one, choose **Use in capability**. **Shared catalogs** lets you review imports from other publishers.
+With an application profile installed or mounted, open **Capabilities** and search by feature, host, contribution or package. Inspect the profile's reference capability, registered pairs and saved capabilities. For an unmapped contribution, choose **Map to host**. For a mapped one, choose **Use in capability**. **Shared catalogs** lets you review imports from other publishers.
 
 For the Foundation example, search for `Scheduling`, find **Run on a schedule** for the registered pair and select **Create recipe**. Name the recipe and review the plan for both Backend and Studio. Approve the reviewed composition, build and check both images in the receipt. Download the bundle to replay its lock with the [CLI](quickstart.md).
 
 ## Availability
 
-The local worker supports registry browsing and package inspection. Host feature discovery and capability authoring require a mounted profile. In Cloud Preview, Explore uses the workspace's available bases and package sources. Registry discovery and application profile authoring remain local.
+The local worker supports registry browsing and package inspection. Host feature discovery and capability authoring require an [installed application bundle](studio.md#application-bundles) or mounted profile. In Cloud Preview, Explore uses the workspace's available bases and package sources. Registry discovery and application profile authoring remain local.

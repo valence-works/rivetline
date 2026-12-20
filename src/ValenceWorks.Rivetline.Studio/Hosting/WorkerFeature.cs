@@ -12,6 +12,8 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
 
     internal IEnumerable<Type> SelectedFeatures()
     {
+        if (builder.Configuration.GetValue("RIVETLINE_APPLICATION_BUNDLES", true))
+            yield return typeof(ApplicationBundlesFeature);
         if (builder.Configuration.GetValue("RIVETLINE_GIT_SYNC", false))
             yield return typeof(GitSyncFeature);
         if (builder.Configuration.GetValue("RIVETLINE_REGISTRY_PUBLISHING", true))
@@ -70,6 +72,10 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
             workspace.PreviewCapabilityAsync(input, token));
         api.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
             workspace.PreviewCapabilityAsync(input, token, save: true));
+        api.MapPost("/capabilities/from-features/preview", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
+            workspace.FeatureCapabilityAsync(input, false, token));
+        api.MapPost("/capabilities/from-features", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
+            workspace.FeatureCapabilityAsync(input, true, token));
         api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
             workspace.ExportCapabilityAsync(key, token));
         api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());

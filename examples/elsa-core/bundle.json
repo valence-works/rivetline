@@ -1,0 +1,19 @@
+{
+  "id": "elsa.core",
+  "version": "1.0.0",
+  "name": "Elsa 4",
+  "templates": [
+    { "preset": "elsa-core", "recommended": true },
+    { "preset": "elsa.scheduled@1.0.0", "name": "Elsa Core + Scheduling" },
+    { "pair": "elsa-foundation" }
+  ],
+  "presets": [
+    {
+      "id": "elsa.scheduled",
+      "version": "1.0.0",
+      "name": "Elsa Core + Scheduling",
+      "description": "Start with recurring workflow starts and the Timer activity enabled.",
+      "composition": { "preset": "elsa-core", "includeReference": true }
+    }
+  ]
+}

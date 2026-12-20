@@ -23,7 +23,7 @@ internal sealed partial class Workspace
     internal LocalCapability[] LocalCapabilities()
     {
         lock (edits)
-            return ReadDirectory<LocalCapability>(CapabilityFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
+            return ApplicationDefinitions<LocalCapability>(CapabilityFolder).OrderBy(c => c.Title, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(c => Version.Parse(c.Version)).ToArray();
     }
 
@@ -99,14 +99,14 @@ internal sealed partial class Workspace
     }
 
     internal async Task<CapabilityPreview> PreviewCapabilityAsync(LocalCapability input, CancellationToken token,
-        bool save = false, Stream? export = null)
+        bool save = false, Stream? export = null, LocalContribution[]? drafts = null)
     {
         var pin = PilotPin();
         if (input.PilotSha256 is not null && input.PilotSha256 != pin)
             throw new ArgumentException("This capability requires a different application profile revision.");
         var item = input with { Title = Label(input.Title, "capability"), PilotSha256 = pin };
         CheckCapability(item);
-        var definitions = ResolveContributions(item.Contributions);
+        var definitions = ResolveContributions(item.Contributions, drafts);
         if (item.Definitions is not null && !SameBackupRecord(item.Definitions, definitions))
             throw new ArgumentException("The selected contribution definitions changed. Review them again.");
         item = item with { Contributions = item.Contributions.Order(StringComparer.Ordinal).ToArray(), Definitions = definitions };
@@ -131,7 +131,7 @@ internal sealed partial class Workspace
             {
                 lock (edits)
                 {
-                    if (File.Exists(CapabilityPath(item)))
+                    if (LocalCapabilities().Any(value => value.Key == item.Key))
                         throw new ArgumentException("This capability version already exists. Choose another version or identifier.");
                     Write(CapabilityPath(item), item);
                 }

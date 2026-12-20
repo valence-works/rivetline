@@ -22,9 +22,11 @@ internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionar
 
 internal sealed partial class Workspace
 {
-    private readonly string pilot = Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart");
-    private bool PilotReady => application is not null && File.Exists(Path.Combine(pilot, "cli", "keelchart.dll")) &&
-        File.Exists(Path.Combine(pilot, "revision"));
+    private readonly string planner = PlannerRoot(config);
+    private string pilot => active.ProfileRoot;
+    private bool PilotReady => application is not null && File.Exists(Path.Combine(planner, "cli", "keelchart.dll")) &&
+        File.Exists(Path.Combine(planner, "revision")) &&
+        (active.Bundle is null || active.Bundle.PlannerRevision == PlannerRevision);
 
     private static readonly JsonSerializerOptions ProfileJson = new(JsonSerializerDefaults.Web)
     {
@@ -56,7 +58,7 @@ internal sealed partial class Workspace
         // Only the operator-mounted CLI is executable. Browser input is passed as JSON data.
         using var process = Process.Start(new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { Path.Combine(pilot, "cli", "keelchart.dll"), "plan", intent },
+            ArgumentList = { Path.Combine(planner, "cli", "keelchart.dll"), "plan", intent },
             WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
         }) ?? throw new ArgumentException("Cannot start Keelchart.");
         var stdout = process.StandardOutput.ReadToEndAsync(token);
@@ -106,7 +108,7 @@ internal sealed partial class Workspace
             await File.WriteAllBytesAsync(Path.Combine(input, "recipe.json"), recipeBytes, token);
             Write(Path.Combine(docs, "plan.json"), plan);
             var approval = new { intent = intent with { Approval = null }, plan, contexts,
-                recipe = Fingerprint(recipeBytes), planner = File.ReadAllText(Path.Combine(pilot, "revision")) };
+                recipe = Fingerprint(recipeBytes), planner = File.ReadAllText(Path.Combine(planner, "revision")) };
             var review = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(approval, Json));
             Write(Path.Combine(docs, "review.json"), new { review, approval.intent, contexts, approval.recipe, approval.planner });
             var enabled = Names(primary["enabled"]!);

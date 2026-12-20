@@ -43,8 +43,9 @@ public sealed class LocalFeature(WebApplicationBuilder builder) : IStudioHost
                 return;
             }
 
-            var workspaceBackup = request.Path == "/api/workspace-backup";
-            if (workspaceBackup)
+            var largeTransfer = request.Path == "/api/workspace-backup" || request.Path == "/api/application-bundles/review" ||
+                request.Path == "/api/application-bundles/prepare" || request.Path.StartsWithSegments("/api/application-bundles/download");
+            if (largeTransfer)
                 CoreFeature.ConfigureBackupTransfer(context);
             using var target = new HttpRequestMessage(new HttpMethod(request.Method),
                 new Uri(request.Path.ToUriComponent() + request.QueryString.ToUriComponent(), UriKind.Relative));
@@ -58,7 +59,7 @@ public sealed class LocalFeature(WebApplicationBuilder builder) : IStudioHost
 
             try
             {
-                var clientName = workspaceBackup || request.Path == "/api/trash/delete" ? "workspace-backup" :
+                var clientName = largeTransfer || request.Path == "/api/trash/delete" ? "workspace-backup" :
                     request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
                     request.Path.StartsWithSegments("/api/catalogs") || request.Path.StartsWithSegments("/api/presets") ||
                     request.Path == "/api/host-pairs" ||

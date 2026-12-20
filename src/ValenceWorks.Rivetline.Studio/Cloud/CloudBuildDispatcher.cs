@@ -73,7 +73,7 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
             return;
         }
 
-        var running = build with { Status = BuildStatus.Running, Phase = DistributionBuildPhase.Assembly };
+        var running = build.Record(BuildStep.Dispatching) with { Status = BuildStatus.Running, Phase = null };
         await jobs.SaveAsync(job, running, token);
         try
         {
@@ -81,10 +81,18 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
             if (!(await output.ExistsAsync(token)).Value)
             {
                 var locations = await jobs.TaskLocationsAsync(job, token);
-                await runner.ExecuteAsync(job.Build, locations.Image, locations.Input, locations.Output, token);
+                await runner.ExecuteAsync(job.Build, locations.Image, locations.Input, locations.Output, token, async line =>
+                {
+                    var updated = running.Append(line);
+                    if (updated == running) return;
+                    running = updated;
+                    await jobs.SaveAsync(job, running, token);
+                });
             }
+            running = running.Record(BuildStep.Collecting);
+            await jobs.SaveAsync(job, running, token);
             var receipt = await jobs.PublishOutputAsync(job, token);
-            await jobs.SaveAsync(job, running with
+            await jobs.SaveAsync(job, running.Record(BuildStep.Verified) with
             {
                 Status = BuildStatus.Verified,
                 Phase = DistributionBuildPhase.Completion,
@@ -94,7 +102,7 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
         catch (Exception failure) when (failure is HttpRequestException or RequestFailedException or IOException)
         {
             logger.LogWarning("Isolated build {Build} failed with {FailureType}.", job.Build, failure.GetType().Name);
-            await jobs.SaveAsync(job, running with
+            await jobs.SaveAsync(job, running.Record(BuildStep.Failed) with
             {
                 Status = BuildStatus.Failed,
                 Failure = new DistributionBuildFailure(DistributionBuildPhase.Assembly, null, DistributionFailureCategory.Integrity,

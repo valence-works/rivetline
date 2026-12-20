@@ -79,7 +79,7 @@ internal sealed class CloudBuildJobs(NpgsqlDataSource data, BlobServiceClient bl
                 FROM rivetline.builds WHERE workspace_id = $1
                     AND ($2 IS NULL OR document->'edition'->>'id' = $2::text)
             )
-            SELECT document FROM (
+            SELECT document - 'output' FROM (
                 (SELECT * FROM matching WHERE NOT archived ORDER BY created_at DESC LIMIT 100)
                 UNION ALL
                 SELECT * FROM matching WHERE archived

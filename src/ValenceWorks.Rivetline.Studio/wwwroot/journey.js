@@ -53,6 +53,8 @@ export function startingPoints(ui, { catalog, profile, resume, query, preview = 
     manual.textContent = 'Continue with your own inputs';
     manual.onclick = event => { event.preventDefault(); resume(); };
   }
+  const importLink = !preview && !profile && !resume && ui.bundles
+    ? link('Import an application bundle', '#/applications') : null;
   const form = node('form', { onsubmit: event => {
     event.preventDefault();
     if (preview) return;
@@ -60,11 +62,11 @@ export function startingPoints(ui, { catalog, profile, resume, query, preview = 
     if (resume && selected === previous) resume();
     else if (selected) navigate('#/recipes/new?' + selected);
   } }, node('fieldset', { class: 'starting-points', 'aria-label': 'Starting point' }, options),
-  manual, node('div', { class: 'journey-actions' }, preview ? node('span', {}, 'Cancel') : link('Cancel', '#/recipes', 'text-action button'),
+  node('div', { class: 'stack' }, manual, importLink), node('div', { class: 'journey-actions' }, preview ? node('span', {}, 'Cancel') : link('Cancel', '#/recipes', 'text-action button'),
     node('button', { type: 'submit', class: 'primary', disabled: preview }, 'Continue', node('span', { 'aria-hidden': 'true' }, '  →'))));
   journey(ui, 1, 'What would you like to build?', 'Choose a starting point. You can customize it in the next step.',
     options.length ? form : node('div', { class: 'panel stack' }, p(catalog.manual ? 'Start with your own inputs.'
-      : 'No templates are available. Ask your workspace owner to check the template inputs.'), manual,
+      : 'No templates are available. Ask your workspace owner to check the template inputs.'), manual, importLink,
       !preview && !catalog.manual ? link('Back to recipes', '#/recipes') : null));
   if (preview) view.prepend(node('div', { class: 'template-preview' }, node('span', {}, 'Template preview'), link('Back to templates', '#/templates', 'button')));
 }

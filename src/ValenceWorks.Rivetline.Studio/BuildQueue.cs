@@ -31,31 +31,39 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
 
     private async Task AssembleAsync(StudioBuild job, CancellationToken token)
     {
-        var running = job with { Status = BuildStatus.Running, Phase = DistributionBuildPhase.Inputs };
+        var running = job.Record(BuildStep.Preparing) with { Status = BuildStatus.Running, Phase = DistributionBuildPhase.Inputs };
         try
         {
             workspace.Save(running);
-            var progress = new BuildProgress(update => workspace.Save(running with { Phase = update.Phase, Target = update.Target }));
-            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.PackageResolution, null));
+            var progress = new BuildProgress(update =>
+            {
+                if (BuildLine.StepFor(update.Phase) is not { } step) return;
+                if (step == BuildStep.Assembly && update.Target is null) step = BuildStep.StartingBuilder;
+                running = running.Record(step, update.Target) with { Phase = update.Phase, Target = update.Target };
+                workspace.Save(running);
+            });
             var recipe = await workspace.PrepareAsync(running, progress, token);
             var result = await builder.BuildAsync(new DistributionBuildRequest(
                 recipe, workspace.Output(job.Id), Progress: progress), token);
-            var verified = running with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion,
+            var verified = running.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null,
                 Receipt = result.Receipt, Push = running.Push is { } push ? push with { Status = PushStatus.Queued } : null };
             workspace.Save(verified);
             if (verified.Push is not null) publisher!.Enqueue(verified);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            workspace.Save(running with { Status = BuildStatus.Interrupted });
+            workspace.Save(running.Record(BuildStep.Interrupted) with { Status = BuildStatus.Interrupted });
         }
         catch (DistributionBuildException error)
         {
-            workspace.Save(running with { Status = BuildStatus.Failed, Phase = error.Failure.Phase, Failure = error.Failure });
+            workspace.Save(running.Record(BuildStep.Failed, error.Failure.Target, error.Failure.ProcessExitCode) with
+            {
+                Status = BuildStatus.Failed, Phase = error.Failure.Phase, Target = error.Failure.Target, Failure = error.Failure
+            });
         }
         catch (FeedConnectionException error)
         {
-            workspace.Save(running with
+            workspace.Save(running.Record(BuildStep.Failed) with
             {
                 Status = BuildStatus.Failed,
                 Phase = DistributionBuildPhase.PackageResolution,
@@ -66,7 +74,7 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             logger.LogError(error, "Unable to prepare or store build {BuildId}", job.Id);
-            workspace.Save(running with
+            workspace.Save(running.Record(BuildStep.Failed) with
             {
                 Status = BuildStatus.Failed,
                 Failure = new DistributionBuildFailure(DistributionBuildPhase.Inputs, null,

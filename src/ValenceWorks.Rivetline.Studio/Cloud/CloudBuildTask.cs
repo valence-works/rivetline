@@ -5,6 +5,16 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 internal static class CloudBuildTask
 {
+    // One target per hosted job. Send phase markers only, never paths, arguments or package data.
+    private sealed class PhaseReporter : IProgress<DistributionBuildProgress>
+    {
+        public void Report(DistributionBuildProgress value)
+        {
+            if (BuildLine.StepFor(value.Phase) is not null)
+                Console.WriteLine($"RIVETLINE_PHASE {DateTimeOffset.UtcNow:O} {value.Phase}");
+        }
+    }
+
     internal static async Task<int> RunAsync(string[] arguments, CancellationToken token)
     {
         if (arguments is not [var inputLocation, var outputLocation] ||
@@ -30,7 +40,7 @@ internal static class CloudBuildTask
 
             var outputDirectory = Path.Combine(root, "output");
             var result = await new DistributionBuilder().BuildAsync(new DistributionBuildRequest(
-                Path.Combine(inputDirectory, "recipe.json"), outputDirectory), token);
+                Path.Combine(inputDirectory, "recipe.json"), outputDirectory, Progress: new PhaseReporter()), token);
             var bundle = Path.Combine(outputDirectory, "replay.zip");
             using (var zip = ZipFile.Open(bundle, ZipArchiveMode.Create))
             {
