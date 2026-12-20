@@ -61,10 +61,10 @@ internal sealed partial class Workspace
 
     // Package and host details stay outside the portable catalog. Pin the transitive
     // declaration and mapping snapshots so editing a catalog cannot change a recipe.
-    private LocalContribution[]? ResolveContributions(string[] ids, LocalContribution? draft = null)
+    private LocalContribution[]? ResolveContributions(string[] ids, LocalContribution[]? drafts = null)
     {
         var local = Contributions().ToDictionary(c => c.Key);
-        if (draft is not null) local[draft.Key] = draft;
+        foreach (var draft in drafts ?? []) local[draft.Key] = draft;
         var builtin = PilotDocument("catalog")["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
         var result = new Dictionary<string, LocalContribution>();
         var pending = new Queue<string>(ids);
@@ -90,7 +90,7 @@ internal sealed partial class Workspace
                 throw new ArgumentException("This mapping requires a different host revision.");
             item = item with { Mapping = mapping with { PilotSha256 = PilotPin() } };
             var cap = new LocalCapability("local.preview", "1.0.0", item.Title, [item.Key], PilotPin(),
-                ResolveContributions([item.Key], item));
+                ResolveContributions([item.Key], [item]));
             var folder = Directory.CreateTempSubdirectory("rivetline-contribution-");
             try
             {

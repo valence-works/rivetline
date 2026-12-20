@@ -248,6 +248,7 @@ dialog::backdrop { background: #17293687; }
 .pilot-preset .status { margin-left: auto; color: var(--accent-text); background: var(--paper); }
 .pilot-monogram { display: grid; place-items: center; flex: 0 0 2.4rem; height: 2.4rem; border-radius: 8px; font-size: 1.28rem; font-weight: 550; background: #354d44; color: #cbeca8; }
 .pilot-choice label { display: flex; align-items: center; gap: .85rem; flex: 1; cursor: pointer; }
+.pilot .capability-filter { width: 100%; margin-top: .75rem; }
 .pilot-choice:hover { background: var(--row-hover); }
 .pilot-choice:has(:checked) { background: var(--accent-soft); border-color: var(--accent); }
 .pilot-choice input { width: 1.1rem; height: 1.1rem; flex-shrink: 0; margin: 0; }

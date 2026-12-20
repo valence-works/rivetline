@@ -2,6 +2,12 @@ import { app, targetName, primary } from './application.js';
 export const contributionName = id => app.labels[id]?.title ?? id;
 const key = c => c.id + '@' + c.version;
 const home = '#/contributions';
+const example = { id: 'order-reminders', version: '1.0.0', title: 'Send order reminders',
+  description: 'Notify a customer about an outstanding order.', requires: [] };
+const declarationLink = (node, item, text) => node('a', { class: 'button', download: key(item) + '.json',
+  href: 'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify({
+    id: item.id, version: item.version, title: item.title, description: item.description, requires: item.requires
+  }, null, 2)) }, text);
 
 export async function contributionList(api, snapshot) {
   const locals = await api('/contributions');
@@ -19,31 +25,34 @@ export async function contributionsPage(ui, create, query) {
   view.replaceChildren(heading(create ? existing ? 'Map contribution' : 'Create contribution' : 'Contributions',
     create ? `Describe one reusable behavior and choose how ${app.name} provides it.` :
       'Combine these behaviors in capabilities. Each host supplies its own implementation.',
-    create ? [] : [primaryLink('Create contribution', home + '/new')]), page);
+    create ? [] : [link('Explore packages', '#/explore/packages', 'button'), link('Explore features', '#/explore/features', 'button'),
+      primaryLink('Create contribution', home + '/new')]), page);
   const snapshot = await api('/composition-inspection');
   const items = await contributionList(api, snapshot);
   if (!page.isConnected) return;
   if (!create) {
     const search = node('input', { type: 'search', placeholder: 'Search contributions, features or packages', 'aria-label': 'Search contributions' });
+    const titles = new Map(items.map(item => [item.key, item.title]));
     const cards = items.map(c => {
       const m = c.mapping;
       const packages = m?.packages.map(p => p.id ?? p) ?? [];
+      const count = m?.features.length;
+      const summary = count ? count + (count === 1 ? ' direct feature' : ' direct features')
+        : m?.settings.length ? 'Settings' : 'Packages';
       const map = home + '/new?map=' + encodeURIComponent(c.key);
       const copy = home + '/new?from=' + encodeURIComponent(c.key);
       const card = node('article', { class: 'catalog-entry panel' },
         node('div', { class: 'actions' }, node('h2', {}, c.title), node('span', { class: 'status' }, c.builtin ? 'Catalog' : 'Local')),
         p(c.key, 'hint'), c.description ? p(c.description) : null,
-        c.requires.length ? p('Requires ' + c.requires.map(contributionName).join(', '), 'hint') : null,
-        m ? node('details', {}, node('summary', {}, `${app.name} · ` + m.features.length + ' direct features'),
+        c.requires.length ? p('Requires ' + c.requires.map(id => titles.get(id) ?? id).join(', '), 'hint') : null,
+        m ? node('details', {}, node('summary', {}, `${app.name} · ${summary}`),
           definitions([['Packages', packages.join(', ') || `Included in ${app.name}`], ['Features', m.features.join(', ') || 'None'],
             ['Settings', m.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value).join(', ') || 'None'],
             ['Package files', (m.assemblyPackages ?? m.assets.map(a => a.destination)).join(', ') || 'None']]))
           : p(`No ${app.name} mapping yet.`, 'hint'),
         node('div', { class: 'actions' }, m ? primaryLink('Use in capability', '#/capabilities/new?use=' + encodeURIComponent(c.key))
           : primaryLink('Create host mapping', map), link('Make a copy', copy, 'button'),
-          !c.builtin ? node('a', { class: 'button', download: c.key + '.json', href: 'data:application/json;charset=utf-8,' +
-            encodeURIComponent(JSON.stringify({ id: c.id, version: c.version, title: c.title, description: c.description, requires: c.requires }, null, 2)) },
-          'Export declaration') : null));
+          !c.builtin ? declarationLink(node, c, 'Export declaration') : null));
       return card;
     });
     const empty = p('No matching contributions.', 'hint');
@@ -77,11 +86,17 @@ export async function contributionsPage(ui, create, query) {
   const controls = node('div');
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = p('', 'form-error');
+  const fileError = node('p', { class: 'form-error', role: 'alert' });
   const save = button(existing ? 'Save mapping' : 'Save contribution', persist, 'primary');
-  const file = node('input', { type: 'file', accept: '.json' });
+  const file = node('input', { type: 'file', accept: '.json,application/json', 'aria-label': 'Contribution JSON file' });
   function populate(c) {
-    if (!c?.title || !c.id || !c.version || !Array.isArray(c.requires) || c.requires.some(k => !items.some(i => i.key === k)))
-      throw new Error('Choose a declaration with known contribution requirements.');
+    if (![c?.title, c?.id, c?.version].every(v => typeof v === 'string' && v.trim()) ||
+        !Array.isArray(c.requires) || c.requires.some(k => typeof k !== 'string' || !k.trim()) ||
+        new Set(c.requires).size !== c.requires.length ||
+        (c.description != null && typeof c.description !== 'string') || c.mapping != null)
+      throw new Error('Choose a single contribution JSON declaration. Download the example to see the fields.');
+    const unknown = c.requires.filter(k => !items.some(i => i.key === k));
+    if (unknown.length) throw new Error('Add the required contributions first · ' + unknown.join(', '));
     name.value = c.title;
     id.value = c.id;
     custom = true;
@@ -91,31 +106,61 @@ export async function contributionsPage(ui, create, query) {
     refresh();
   }
   file.onchange = async () => {
-    try { if (file.files.length) populate(JSON.parse(await file.files[0].text())); }
-    catch (e) { error.textContent = e.message; }
+    const selected = file.files[0];
+    if (!selected) return;
+    fileError.textContent = '';
+    try {
+      if (selected.size > 2 * 1024 * 1024 || !selected.name.toLowerCase().endsWith('.json'))
+        throw new Error('Choose a JSON file up to 2 MiB. Use Explore packages for NuGet archives.');
+      populate(JSON.parse(await selected.text()));
+    } catch (e) {
+      fileError.textContent = e instanceof SyntaxError ? 'Invalid JSON. Download the example to check the format.' : e.message;
+    } finally { file.value = ''; }
   };
-  const discover = sourceBrowser(ui, async review => {
+  const discover = sourceBrowser(ui, async (review, pkg) => {
     const next = await api('/discovery' + (review ? '?reviewId=' + review.id : ''));
     inventory = next;
-    renderMapping();
+    enabled.checked = true;
+    renderMapping(pkg?.id);
     refresh();
   }, existing ? null : populate, query);
-  const form = node('div', {}, panel('Declaration', label('Contribution name', name),
+  const form = node('div', {}, panel('Declaration',
+    !existing && !source ? node('div', { class: 'actions' },
+      button('Choose a host feature', () => {
+        enabled.checked = true;
+        refresh();
+        controls.querySelector('input[type=search]').focus();
+      }), p('Select a feature to suggest a name and description.', 'hint')) : null,
+    existing ? null : discover,
+    label('Contribution name', name, 'Name the behavior people can use, such as “Send order reminders”.'),
     node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)),
     label('Description', description), node('details', {}, node('summary', {}, 'Required contributions'),
-      node('div', { class: 'pilot-list' }, needs)),
-    existing ? null : node('details', {}, node('summary', {}, 'Import declaration'), file)),
+      p('Select other behaviors this one depends on. Studio includes them automatically. NuGet resolves package dependencies separately.', 'hint'),
+      needs.length ? node('div', { class: 'pilot-list' }, needs) : p('No other contributions are available yet.', 'hint')),
+    existing ? null : node('details', {}, node('summary', {}, 'Import declaration'),
+      p('Choose one JSON file from Export declaration. This fills in the fields above. You still choose how the host provides it.', 'hint'),
+      node('div', { class: 'actions' }, declarationLink(node, example, 'Download example JSON'), file), fileError)),
     panel('Host mapping', node('label', { class: 'mapping-feature' }, enabled, `Map to ${app.name} ${targetName(app.primary)}`), controls));
   page.replaceChildren(form, node('aside', {}, panel('Preview', summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', home, 'button')))));
   let readMapping;
-  function renderMapping() {
+  function renderMapping(packageId) {
     const { features, packages, host, reviewId, graphSha256 } = inventory;
     function row(value, title, detail, selected) {
       return node('label', { class: 'mapping-feature' }, node('input', { type: 'checkbox', value, checked: !!selected }),
         node('span', {}, node('code', {}, title), node('small', { class: 'hint' }, detail)));
     }
-    const rows = features.map(f => row(f.id, f.id, (f.packageId ?? 'Host') + (f.description ? ' · ' + f.description : ''), original?.features.includes(f.id)));
+    const rows = features.map(f => row(f.id, f.id, [f.displayName, f.packageId ?? 'Host', f.description]
+      .filter(Boolean).join(' · '), original?.features.includes(f.id)));
+    rows.forEach((element, index) => {
+      element.firstChild.addEventListener('input', () => {
+        if (existing || !element.firstChild.checked || name.value.trim()) return;
+        const feature = features[index];
+        name.value = (feature.displayName || feature.id).slice(0, 60);
+        if (!custom) id.value = slug(name.value);
+        if (!description.value.trim()) description.value = (feature.description ?? '').slice(0, 500);
+      });
+    });
     const extra = packages.filter(p => !p.included && p.staged).map(({ package: pkg }) =>
       row(pkg.id, pkg.id, pkg.version, original?.packages.some(p => (p.id ?? p) === pkg.id)));
     const assemblyPackages = packages.filter(p => !p.included && p.hasAssembly).map(({ package: pkg }) =>
@@ -129,18 +174,22 @@ export async function contributionsPage(ui, create, query) {
       return { field, feature: f.id, name: setting, row: node('label', { class: 'pilot-feature' },
         node('span', {}, setting, node('small', { class: 'hint' }, f.id)), field) };
     }));
-    function filter(list, text) {
+    function filter(list, text, initial = '') {
       const search = node('input', { type: 'search', placeholder: text, 'aria-label': text });
-      search.oninput = e => {
-        e.stopPropagation();
+      const empty = p('No matches. Clear the filter to see all choices.', 'hint');
+      function update() {
         for (const row of list) row.hidden = !row.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
-      };
-      return node('div', {}, search, node('div', { class: 'pilot-list' }, list));
+        empty.hidden = list.some(row => !row.hidden);
+      }
+      search.value = initial;
+      search.oninput = e => { e.stopPropagation(); update(); };
+      update();
+      return node('div', {}, search, node('div', { class: 'pilot-list' }, list, empty));
     }
-    controls.replaceChildren(p('Features come from pinned packages. Selecting a feature includes its package.', 'hint'),
-      discover, reviewId ? node('details', {}, node('summary', {}, 'Reviewed packages'),
+    controls.replaceChildren(p('Choose the features that provide this behavior. Studio includes their packages and required features.', 'hint'),
+      existing ? discover : '', reviewId ? node('details', {}, node('summary', {}, 'Reviewed packages'),
         packages.filter(p => !p.staged).map(p => node('div', {}, p.package.id + ' ' + p.package.version))) : '',
-      node('h3', {}, `${targetName(app.primary)} features`), filter(rows, 'Filter by feature or package'),
+      node('h3', {}, `${targetName(app.primary)} features`), filter(rows, 'Filter by feature or package', packageId),
       node('details', {}, node('summary', {}, 'Additional packages'), ...extra),
       node('details', {}, node('summary', {}, 'Boolean settings'), filter(settings.map(s => s.row), 'Filter settings')),
       node('details', {}, node('summary', {}, 'Package assemblies'), ...assemblyPackages));
@@ -210,7 +259,8 @@ export async function contributionsPage(ui, create, query) {
 function sourceBrowser(ui, apply, populate, params) {
   const { node, api, state, p, label, link, button } = ui;
   const sources = state.sources.filter(s => !s.archived && !s.builtIn);
-  const box = node('details', {}, node('summary', {}, 'Discover from package sources'));
+  const box = node('details', {}, node('summary', {}, 'Discover from package sources'),
+    p('Inspect a package to find host features. Review its dependencies, then choose which features to map. A declaration file is optional.', 'hint'));
   if (!sources.length) {
     box.append(p('Connect a NuGet feed, a mounted folder or an upload source to inspect additional packages.', 'hint'),
       link('Package sources', '#/sources'));
@@ -235,6 +285,8 @@ function sourceBrowser(ui, apply, populate, params) {
     const sourceId = source.value;
     const metadata = await api('/discovery/inspect', { sourceId, package: pkg });
     const details = [p(pkg.id + ' ' + pkg.version), ...metadata.features.map(f => p(f.id + ' · ' + (f.description || f.displayName || f.packageId), 'hint'))];
+    if (!metadata.contributions.length && metadata.features.length)
+      details.push(p('This package lists features without a contribution declaration. Select a feature after review to suggest a name and description.', 'hint'));
     if (metadata.diagnostic) details.push(p(metadata.diagnostic, 'hint'));
     if (populate) for (const c of metadata.contributions) details.push(button('Use declaration · ' + c.title, () => run(() => populate(c))));
     if (metadata.features.length) details.push(button('Resolve dependencies', () => run(async () => {
@@ -243,7 +295,7 @@ function sourceBrowser(ui, apply, populate, params) {
         node('div', { class: 'pilot-list' }, review.packages.map(p => node('div', {}, p.id + ' ' + p.version + ' · ' + p.sourceName))),
         p('Applying the graph resets the native selections below.', 'hint'),
         button('Use reviewed packages', () => run(async () => {
-          await apply(review);
+          await apply(review, pkg);
           results.replaceChildren(p(pkg.id + ' ' + pkg.version + ' selected.'));
           box.open = false;
         })));

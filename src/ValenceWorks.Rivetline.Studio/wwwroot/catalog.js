@@ -41,8 +41,10 @@ export async function catalogPage(ui, section, title) {
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
     : 'Explore what you can add to an application.', !app ? [] : presets
-      ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui))]
-      : [link('Shared catalogs', '#/catalogs', 'button'), primaryLink('Create capability', '#/capabilities/new')]), page);
+      ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui)),
+         primaryLink('Create preset', '#/presets/new')]
+      : [link('Shared catalogs', '#/catalogs', 'button'), link('Explore features', '#/explore/features', 'button'),
+         primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!app) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
       state.settings.applicationBundles ? primaryLink('Import application', '#/applications')

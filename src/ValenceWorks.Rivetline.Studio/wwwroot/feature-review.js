@@ -1,0 +1,195 @@
+import { app, primary, targetName } from './application.js';
+
+const endpoint = '/capabilities/from-features';
+const slug = value => value.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
+  .replace(/[^a-z0-9]+/g, '-').slice(0, 64).replace(/^-|-$/g, '');
+const nameFor = f => {
+  const title = (f.displayName || f.id).replace(/\s+/g, ' ').trim();
+  return title.length <= 60 ? title : title.slice(0, 60).replace(/\s+\S*$/, '');
+};
+const names = values => values.join(', ') || 'None';
+
+export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
+  back, identity, packageList }) {
+  const { node, label, api, panel, p, definitions, button, link, primaryLink } = ui;
+  const baseline = primary(snapshot.baseline);
+  const items = [...selected.values()];
+  for (const item of items) {
+    const { feature } = item;
+    item.matches = mappings(feature);
+    if (!item.edit) {
+      const match = item.matches.find(c => c.mapping.features.every(id => selected.has(id)));
+      item.edit = { reuse: match?.key ?? '', title: nameFor(feature), id: slug(feature.id),
+        description: (feature.description ?? '').slice(0, 500), settings: {}, includeAssembly: false };
+    }
+    if (!item.matches.some(c => c.key === item.edit.reuse)) item.edit.reuse = '';
+  }
+  const suggested = [...new Set(items.map(i => i.matches.find(c => c.key === i.edit.reuse)?.title || i.edit.title))];
+  const combined = suggested.join(' + ');
+  const name = node('input', { maxlength: 60, required: true, placeholder: 'What should people be able to do?',
+    value: identity.title ?? (combined.length <= 60 ? combined : app.name.slice(0, 36) + ' · ' + items.length + ' features') });
+  const id = node('input', { maxlength: 64, required: true, value: identity.id ?? slug(name.value) });
+  const version = node('input', { maxlength: 32, required: true, value: identity.version ?? '1.0.0' });
+  name.oninput = () => {
+    identity.title = name.value;
+    if (!identity.id) id.value = slug(name.value);
+  };
+  id.oninput = () => { identity.id = id.value || null; };
+  version.oninput = () => { identity.version = version.value; };
+
+  function proposal({ feature, pkg, edit, matches }) {
+    const choice = node('select', { 'aria-label': 'Contribution for ' + feature.id },
+      matches.map(c => new Option('Reuse · ' + c.title + (c.builtin ? ' · Catalog' : ' · ' + c.version), c.key)),
+      new Option('New contribution', ''));
+    choice.value = edit.reuse;
+    const body = node('div', { class: 'stack' });
+    function update() {
+      const selectedMatch = matches.find(c => c.key === edit.reuse);
+      if (selectedMatch) {
+        const { mapping, requires, key, description } = selectedMatch;
+        const extra = mapping.features.filter(featureId => !selected.has(featureId));
+        body.replaceChildren(p(description || key, 'hint'),
+          ...(extra.length ? [p('Also enables ' + names(extra), 'hint')] : []),
+          node('details', {}, node('summary', {}, 'View existing mapping'),
+            definitions([['Contribution', key], ['Host', mapping.host], ['Features', names(mapping.features)],
+              ['Required contributions', names(requires.map(k => contributions.find(c => c.key === k)?.title ?? k))],
+              ['Settings', names(mapping.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))],
+              ['Package files', names(mapping.assemblyPackages ?? mapping.assets.map(a => a.destination))]])));
+        return;
+      }
+      const title = node('input', { maxlength: 60, value: edit.title });
+      title.oninput = () => { edit.title = title.value; };
+      const key = node('input', { maxlength: 64, value: edit.id });
+      key.oninput = () => { edit.id = key.value; };
+      const description = node('textarea', { rows: 2, maxlength: 500 }, edit.description);
+      description.oninput = () => { edit.description = description.value; };
+      const settings = feature.publicBooleanSettings.map(setting => {
+        const field = node('select', {}, new Option('Host default', ''), new Option('True', 'true'), new Option('False', 'false'));
+        field.value = String(edit.settings[setting] ?? '');
+        field.onchange = () => {
+          if (!field.value) delete edit.settings[setting];
+          else edit.settings[setting] = field.value === 'true';
+        };
+        return label(setting, field);
+      });
+      const assembly = node('input', { type: 'checkbox', checked: edit.includeAssembly });
+      assembly.onchange = () => { edit.includeAssembly = assembly.checked; };
+      body.replaceChildren(label('Contribution name', title),
+        node('details', {}, node('summary', {}, 'Edit declaration and mapping'),
+          node('div', { class: 'stack' }, label('Contribution identifier', key), label('Description', description),
+            p('New contributions use the capability version. The planner includes required features automatically.', 'hint'),
+            settings, pkg.hasAssembly && !pkg.included
+              ? node('label', { class: 'check' }, assembly, 'Stage ' + feature.packageId + '.dll as a separate host asset') : null)));
+    }
+    choice.onchange = () => { edit.reuse = choice.value; update(); };
+    update();
+    return node('article', { class: 'feature-proposal' },
+      node('h3', {}, feature.displayName || feature.id),
+      p(feature.packageId + ' · ' + pkg.package.version, 'hint'),
+      node('div', { class: 'feature-route' }, targetName(app.primary), ' → ', node('code', {}, feature.id)),
+      choice, body);
+  }
+
+  const editor = node('div', {}, panel('Name your capability', node('div', { class: 'stack' },
+    label('Capability name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)))),
+    panel('Suggested contributions', p('Reuse a matching contribution or name a new behavior. Shared contributions are included once.', 'hint'),
+      ...items.map(proposal)));
+  const plan = node('div', { class: 'stack', 'aria-live': 'polite' });
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  const submit = button('Create capability', save, 'primary');
+  const previous = button('Back to features', back);
+  const container = node('div', { class: 'feature-layout feature-review' }, editor,
+    node('aside', { class: 'explore-surface feature-basket' }, node('h2', {}, 'Review host plan'),
+      p(hostTitle, 'hint'), plan, error, node('div', { class: 'actions action-foot' }, submit, previous)));
+  page.replaceChildren(container);
+  page.scrollIntoView({ block: 'start' });
+  let revision = 0, timer, validated;
+
+  function request() {
+    const existing = new Set(), drafts = [];
+    for (const { feature, edit } of items) {
+      if (edit.reuse) existing.add(edit.reuse);
+      else drafts.push({ feature: feature.id, id: edit.id.trim(), title: edit.title.trim(),
+        description: edit.description.trim(), includeAssembly: edit.includeAssembly, settings: { ...edit.settings } });
+    }
+    return { title: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
+      existing: [...existing], drafts, reviewId: inventory.reviewId, graphSha256: inventory.graphSha256 };
+  }
+
+  function renderPlan(result, input) {
+    const target = primary(result.plan);
+    const added = target.packages.filter(pkg => !baseline.packages.some(p => p.id === pkg.id));
+    const direct = target.enabled.filter(f => !baseline.enabled.includes(f));
+    const required = target.closure.filter(f => !direct.includes(f.id) && !baseline.closure.some(b => b.id === f.id));
+    const inherited = (result.definition.definitions ?? []).filter(c => !result.definition.contributions.includes(c.id + '@' + c.version));
+    const graphUsed = reviewed && result.definition.definitions?.some(c => c.mapping.graphSha256 === inventory.graphSha256);
+    plan.replaceChildren(p('Plan validated', 'notice'),
+      definitions([['Contributions', input.drafts.length + ' new · ' + input.existing.length + ' reused'],
+        ...(inherited.length ? [['Required contributions', names(inherited.map(c => c.title))]] : []),
+        ...result.plan.targets.map(t => [targetName(t.id), t.id === app.primary
+          ? direct.length + (direct.length === 1 ? ' new feature' : ' new features') + ' · ' +
+            required.length + (required.length === 1 ? ' new dependency' : ' new dependencies') : 'Unchanged']),
+        ['Added packages', added.length ? node('details', {}, node('summary', {}, added.length + ' added'),
+          added.map(pkg => p(pkg.id + ' ' + pkg.version, 'hint'))) : 'None'],
+        ['Settings', names(target.settings.map(s => s.name + ' = ' + s.value))],
+        ['Package files', names(target.assets.map(a => a.destination.split('/').pop()))]]),
+      node('details', {}, node('summary', {}, 'Feature details'),
+        definitions([['Direct additions', names(direct)], ['New dependencies', names(required.map(f => f.id))],
+          ['Already enabled', names(items.filter(i => baseline.closure.some(f => f.id === i.feature.id)).map(i => i.feature.id))],
+          ['Setting owners', names(target.settings.map(s => s.feature + '.' + s.name))],
+          ['Host', inventory.host], ['Platform', target.platform]])),
+      ...(graphUsed ? [node('details', {}, node('summary', {}, 'Included package graph'), packageList(ui, reviewed))] : []),
+      p('Saving adds these definitions to your library. Recipes stay unchanged.', 'hint'));
+  }
+
+  function refresh() {
+    const turn = ++revision;
+    clearTimeout(timer);
+    submit.disabled = true;
+    validated = null;
+    error.textContent = '';
+    plan.replaceChildren(p('Checking the selected features together…', 'hint'));
+    timer = setTimeout(async () => {
+      if (!container.isConnected) return;
+      const input = request();
+      try {
+        const result = await api(endpoint + '/preview', input);
+        if (turn !== revision || !container.isConnected) return;
+        renderPlan(result, input);
+        validated = { ...input, digest: result.digest };
+        submit.disabled = false;
+      } catch (e) {
+        if (turn !== revision || !container.isConnected) return;
+        plan.replaceChildren(p('Edit the declarations or go back to adjust your selection.', 'hint'));
+        error.textContent = e.message;
+      }
+    }, 250);
+  }
+  editor.addEventListener('input', refresh);
+  editor.addEventListener('change', e => {
+    if (e.target.matches('select, input[type=checkbox]')) refresh();
+  });
+  async function save() {
+    if (!validated || submit.disabled) return;
+    editor.inert = submit.disabled = previous.disabled = true;
+    submit.textContent = 'Saving…';
+    try {
+      const { definition } = await api(endpoint, validated);
+      if (!container.isConnected) return;
+      const key = encodeURIComponent(definition.id + '@' + definition.version);
+      page.replaceChildren(panel('Capability created', p(definition.title + ' · ' + definition.version),
+        p('Use it in a recipe or select it when creating a preset.', 'hint'),
+        node('div', { class: 'actions action-foot' },
+          primaryLink('Create recipe', '#/recipes/new?preset=' + encodeURIComponent(app.preset) + '&capability=' + key),
+          link('Inspect capability', '#/inspect/authored?key=' + key, 'button'),
+          link('Create preset', '#/presets/new?capability=' + key, 'button'), link('Open capabilities', '#/capabilities'))));
+      page.scrollIntoView({ block: 'nearest' });
+    } catch (e) {
+      editor.inert = previous.disabled = false;
+      error.textContent = e.message;
+      submit.textContent = 'Create capability';
+      plan.replaceChildren(button('Review again', refresh));
+    }
+  }
+  refresh();
+}

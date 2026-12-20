@@ -6,7 +6,7 @@ import { savePreset } from './presets.js';
 import { capabilityKey, provides } from './capabilities.js';
 
 // The pilot edits a single intent. A review is valid only for the exact response the user sees.
-export function compositionEditor(ui, recipe, current, { addReference, local, deriving, capabilities, add, mappings, mapping, pair }) {
+export function compositionEditor(ui, recipe, current, { addReference, local, presetAction, capabilities, add, mappings, mapping, pair }) {
   const { node, label, link, p, button, panel, definitions, heading, view, api, navigate, directions,
     startBuild, status, notice } = ui;
   const draft = structuredClone(recipe?.composition ?? local?.composition ?? { preset: app.preset, includeReference: false });
@@ -50,8 +50,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
   const save = button(recipe ? 'Save changes' : 'Save recipe', () => persist(false, null, returnButton), 'primary');
   let returnButton;
   const draftSave = button('Save draft', () => persist(false, null, returnButton));
-  const author = button(deriving ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, deriving),
-    deriving ? 'primary' : '');
+  const author = button(presetAction ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, presetAction),
+    presetAction ? 'primary' : '');
   author.disabled = true;
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
@@ -86,7 +86,19 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       p(local ? local.definition.description || `Local preset based on ${app.name}.` :
         pair ? 'Review and build both pinned hosts together.' : app.description, 'hint')),
     status('Selected'), inspect(app.baseline));
-  const options = panel('Optional capabilities', capability, ...localChoices);
+  const choices = [capability, ...localChoices];
+  const options = panel('Optional capabilities', ...choices);
+  if (choices.length > 4) {
+    const search = node('input', { type: 'search', class: 'capability-filter', placeholder: 'Filter capabilities', 'aria-label': 'Filter capabilities' });
+    const empty = p('No matching capabilities. Try a different name or clear the search.', 'hint');
+    empty.hidden = true;
+    search.oninput = () => {
+      const term = search.value.trim().toLowerCase();
+      for (const row of choices) row.hidden = !row.querySelector('label').textContent.toLowerCase().includes(term);
+      empty.hidden = choices.some(row => !row.hidden);
+    };
+    capability.before(search, empty);
+  }
   let editing = false;
 
   function overview() {
@@ -102,10 +114,13 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
   }
 
   function edit() {
-    if (deriving) {
-      view.replaceChildren(heading('Derive preset', 'Change the inherited selections and save a new version. The base stays unchanged.'),
+    if (presetAction) {
+      const creating = presetAction === 'new';
+      view.replaceChildren(heading(creating ? 'Create preset' : 'Derive preset', creating
+        ? 'Choose the capabilities your recipes should start with. Review the plan, then name and save the preset.'
+        : 'Change the inherited selections and save a new version. The base stays unchanged.'),
         node('div', { class: 'detail-grid pilot' }, node('div', {}, panel('Base preset', preset), options, advanced),
-          node('aside', {}, panel('Derived preset', summary, error,
+          node('aside', {}, panel(creating ? 'Preset preview' : 'Derived preset', summary, error,
             node('div', { class: 'actions action-foot' }, author, link('Cancel', '#/presets', 'button'))))));
       return;
     }
@@ -153,10 +168,10 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       value => draft.package = value);
     const prepared = override(draft.settingOverride, [['Automatic', 'auto'], ['Enabled', 'true'], ['Disabled', 'false']],
       value => draft.settingOverride = value);
-    controls.replaceChildren(p('Overrides stay with this recipe when you change capabilities. Automatic follows the plan.', 'hint'),
+    controls.replaceChildren(p('Automatic follows the plan. Overrides stay in place when you change capabilities.', 'hint'),
       data?.addOn || draft.package != null ? label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Package override', archive,
-        `${app.name} packages are pinned. Including the archive alone does not enable its features.`) : null,
-      app.setting ? label(app.setting, prepared) : null, search, list,
+        `${app.name} packages are pinned. Including the archive alone does not enable its features.`) : '',
+      app.setting ? label(app.setting, prepared) : '', search, list,
       button('Reset overrides', () => {
         draft.package = draft.settingOverride = null;
         draft.features = {};
@@ -171,7 +186,9 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       .filter(r => r.kind === 'package' && r.sourceKind === 'contribution').map(r => r.id));
     const packages = target.packages.filter(pkg => contributed.has(pkg.id) || pkg.id === data.addOn?.id)
       .map(pkg => pkg.id + ' ' + pkg.version);
+    const selections = [draft.includeReference ? app.title : null, ...(draft.capabilities ?? []).map(c => c.title)].filter(Boolean);
     return definitions([
+      ...(presetAction ? [['Selected capabilities', selections.join(' · ') || 'Base only']] : []),
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
       ...data.plan.targets.map(t => [targetName(t.id), count(t.packages.length, 'package') + ' · ' +
         count(t.closure.length, 'feature') + (t.id === app.primary ? ' including dependencies' : ' · Unchanged')]),
@@ -179,7 +196,9 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       [`Added to ${app.name}`, packages.length > 1 ? node('details', {},
         node('summary', {}, packages.length + ' packages'),
         node('div', { class: 'pilot-list' }, packages.map(item => p(item)))) : packages[0] ?? 'No additional packages'],
-      ['Configuration', draft.includeReference ? app.configuration : 'No additional configuration declared.']
+      ['Configuration', target.settings.length
+        ? target.settings.map(s => s.name + ' = ' + s.value).join(' · ')
+        : draft.includeReference ? app.configuration : 'No additional configuration declared.']
     ]);
   }
 
@@ -207,12 +226,12 @@ export function compositionEditor(ui, recipe, current, { addReference, local, de
       summary.replaceChildren(installation(data), local && local.composition.includeReference !== draft.includeReference
         ? p(draft.includeReference ? `Adds ${app.capability} to the base preset.` : `Removes inherited ${app.capability}.`, 'hint') : '',
         previous && previous !== data.digest ? p('This plan needs a new review.', 'hint')
-          : previous ? status('Approved') : recipe ? status('Draft') : null);
+          : previous ? status('Approved') : recipe ? status('Draft') : '');
       author.disabled = next.disabled = busy;
       if (editing) next.textContent = 'Review recipe';
     } catch (failure) {
       if (turn !== revision || !current()) return;
-      summary.replaceChildren(p(deriving ? 'Resolve the conflict before saving this preset.' :
+      summary.replaceChildren(p(presetAction ? 'Resolve the conflict before saving this preset.' :
         'Resolve the conflict before building. You can still save this draft.', 'hint'));
       error.textContent = failure.message;
       draftSave.hidden = false;

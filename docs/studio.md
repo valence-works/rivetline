@@ -316,6 +316,8 @@ This small pilot protocol uses `GET` at the configured URL for an array of `{ ki
 
 ### Browse the local catalog
 
+To try a populated catalog, [import the optional Elsa Core starter backup](../examples/elsa-core/README.md). It adds three example presets and nine capabilities to a worker with matching staged inputs.
+
 Open **Library → Presets** to explore Elsa Core or **Library → Capabilities** to explore Scheduling. Search by name, identifier, package or feature. Select an entry's name for its full page or **Inspect** for the drawer. The related entry links let you check compatibility without leaving your search.
 
 **Create recipe** starts with Core. Starting from the capability page also selects **Run on a schedule**. If you have an active Core recipe without Scheduling, **Add to existing recipe** opens a preview with its existing overrides. Review any conflicts in **Advanced**. Choose **Save changes** to apply the selection or **Cancel** to discard it.
@@ -329,7 +331,21 @@ The pilot lists the worker's pinned local definitions. Hello remains available f
 3. Filter **Server features** by name or package. Select the direct features. Studio includes the owning add-on package and Keelchart computes required features. Expand **Additional packages**, **Boolean settings** or **Activity assemblies** as needed. Check the preview and save.
 4. Choose **Use in capability**. Combine the mapped contribution with any other compatible entries. The saved capability includes the required declarations and mappings so existing plans retain their exact versions.
 
-**Export declaration** saves portable metadata. **Import declaration** fills a new form. Import prerequisites first. Mappings and package reviews stay separate from the portable declaration.
+**Required contributions** lists behavior dependencies. For example, a task inbox API can require the ability to wait for a task. Studio follows those references when assembling the capability. Keep package dependencies in NuGet and feature dependencies in the host metadata.
+
+**Import declaration** accepts one JSON object from **Export declaration**. Choose **Download example JSON** for a starting file. Import prerequisite declarations first. A local prerequisite uses an exact key such as `team.task-waits@1.0.0`. The declaration fills the form. Choose host mappings and review packages separately.
+
+```json
+{
+  "id": "order-reminders",
+  "version": "1.0.0",
+  "title": "Send order reminders",
+  "description": "Notify a customer about an outstanding order.",
+  "requires": []
+}
+```
+
+To start without a file, choose **Choose a host feature** and search by feature or package. Select a feature to suggest a name, identifier and description in a blank form. Rewrite the name in terms a recipe author will recognize.
 
 #### Discover packages
 
@@ -371,6 +387,10 @@ In **Create capability**, select only your two new declarations. The reference c
 The reference override applies to the built-in Scheduling contributions on Elsa Core Server. The staged inventory supplies the package and feature identities. Studio verifies the package and reads the activity hash from its assembly. Only the supported setting and activity destination are available. The built-in mapping remains the default.
 
 ### Save and reuse a local preset
+
+Choose **Library → Presets → Create preset** to start with the mounted application baseline. Select capabilities, review the target summary and choose **Save preset**. Filtering keeps your selections across searches. Each saved version is a reusable recipe starting point.
+
+You can also work from an existing recipe or preset.
 
 1. Open a new or existing Elsa Core recipe, choose capabilities and expand **Preview images and packages → Save as preset**. Studio uses the current editor selections, including unsaved changes. It leaves the recipe alone. Give the preset a name, check the suggested identifier and enter an exact version such as `1.0.0`. You can leave out your changes to **Advanced** to retain the base defaults.
 2. In **Application presets**, choose **Create recipe** on the saved version. Edits belong to the new recipe. Review and approve it as usual before building.
