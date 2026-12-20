@@ -25,7 +25,7 @@ internal sealed partial class Workspace
         await using (input) return await ReviewApplicationAsync(input, token);
     }
 
-    internal Task<object> CreateApplicationAsync(ApplicationDesign draft, CancellationToken token) =>
+    internal Task<object> CreateApplicationAsync(ApplicationDesign draft, CancellationToken token, GitRecipes? git = null) =>
         PrepareExportAsync(async (inputs, ct) =>
         {
             CheckIdentity(draft.Id, draft.Version);
