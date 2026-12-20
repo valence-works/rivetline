@@ -6,9 +6,10 @@ Use the .NET 10 SDK and Docker Buildx with an OCI exporter. Use a trusted recipe
 
 ## Command line
 
-Install `ValenceWorks.Rivetline.Cli` as a local .NET tool. Resolve once, review the lock, then require it in CI.
+Install `ValenceWorks.Rivetline.Cli` in a repository with a .NET tool manifest. Resolve once, review the lock, then require it in CI.
 
 ```sh
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.1.0
 dotnet tool run rivetline -- build --recipe distribution.recipe.json --output ./first
 dotnet tool run rivetline -- build --recipe distribution.recipe.json --lock ./first/distribution.lock.json --locked --output ./replay
 ```

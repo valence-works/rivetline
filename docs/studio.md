@@ -551,10 +551,10 @@ Registry connections are local to the Studio instance. The worker encrypts crede
 
 ## Replay a Studio build in CI
 
-Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) into a dedicated directory and run it from the extracted bundle.
+Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.1.0) into a dedicated directory and run it from the extracted bundle.
 
 ```bash
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.0.0 --tool-path ./tools
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.1.0 --tool-path ./tools
 ./tools/rivetline build --recipe recipe.json \
   --lock distribution.lock.json --locked \
   --output replay
