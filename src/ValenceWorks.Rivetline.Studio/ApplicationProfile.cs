@@ -57,7 +57,7 @@ internal sealed partial class Workspace
         var primary = PrimaryRecipe;
         var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
         var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
-        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.Baseline, App.Reference,
+        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.Baseline, App.Reference,
             App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
             primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
             setting = ReferenceSetting()?["name"] };

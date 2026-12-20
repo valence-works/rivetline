@@ -65,6 +65,7 @@ async function api(path, body, signal) {
   const post = body !== undefined;
   const response = await fetch(apiRoot + path, post ? {
     method: 'POST',
+    signal,
     headers: {
       'X-Rivetline-Studio': '1',
       ...(body instanceof FormData ? {} : { 'Content-Type': body instanceof Blob ? 'application/octet-stream' : 'application/json' })

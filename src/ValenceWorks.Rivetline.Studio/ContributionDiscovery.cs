@@ -5,8 +5,8 @@ using System.Text.Json.Nodes;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record DiscoveredFeature(string Id, string ManifestId, string PackageId, string[] Requires,
-    string[] PublicBooleanSettings, string? DisplayName, string? Description);
-internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package);
+    string[] PublicBooleanSettings, string? DisplayName, string? Description, string[] RuntimeKinds, string[] Categories);
+internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package, bool AllRuntimes = false);
 internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
     LocalContribution[] Contributions, string? Diagnostic);
 
@@ -18,7 +18,7 @@ internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? R
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
-    private PackageMetadata InspectArchive(PackageArchive package, string path)
+    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false)
     {
         using var archive = ZipFile.OpenRead(path);
         JsonNode? Metadata(string name)
@@ -53,7 +53,10 @@ internal sealed partial class Workspace
                 var id = (string?)f?["extensions"]?["cshellsFeatureName"];
                 var native = (string?)f?["id"];
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
-                if (f!["compatibility"]?["runtimeKinds"] is JsonArray { Count: > 0 } kinds && !Names(kinds).Contains(App.RuntimeKind)) continue;
+                var runtimes = f!["compatibility"]?["runtimeKinds"] is JsonArray kinds ? Names(kinds) : [];
+                if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(App.RuntimeKind)) continue;
+                var categories = f["categories"] is JsonArray names ? Names(names)
+                    : (string?)f["category"] is { } category ? [category] : Array.Empty<string>();
                 var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
                     .Select(d => (string)d!["featureId"]!).ToArray();
                 var settings = (f["settings"]?.AsArray() ?? []).Where(s => (string?)s!["jsonType"] == "boolean" &&
@@ -61,9 +64,11 @@ internal sealed partial class Workspace
                     .Select(s => (string)s!["name"]!).ToArray();
                 if (requires.Any(string.IsNullOrWhiteSpace) || settings.Any(string.IsNullOrWhiteSpace))
                     throw new ArgumentException($"Incomplete feature metadata for {id}.");
-                features.Add(new(id, native, package.Id, requires, settings, (string?)f["displayName"], (string?)f["description"]));
+                features.Add(new(id, native, package.Id, requires, settings, (string?)f["displayName"],
+                    (string?)f["description"], runtimes, categories));
             }
-            return Result(features.ToArray(), features.Count == 0 ? "No compatible target features." : null);
+            return Result(features.ToArray(), features.Count != 0 ? null
+                : allRuntimes ? "No declared features." : "No compatible target features.");
         }
         catch (Exception e) when (e is InvalidOperationException or JsonException or NullReferenceException or FormatException)
         {
@@ -83,7 +88,8 @@ internal sealed partial class Workspace
         var path = await AcquirePackageAsync(source, request.Package, token);
         var identity = ReadPackage(path);
         if (!SamePackage(identity, request.Package)) throw new ArgumentException("Unexpected package identity.");
-        return InspectArchive(new(identity.Id, identity.Version, HashPackage(path)[7..]), path);
+        // Cross-runtime browsing is read-only. Discovery and dependency reviews still filter for the host.
+        return InspectArchive(new(identity.Id, identity.Version, HashPackage(path)[7..]), path, request.AllRuntimes);
     }
 
     private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
