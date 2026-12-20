@@ -44,6 +44,13 @@ internal sealed class CloudAccounts(NpgsqlDataSource data, IStudioEntitlements e
                 workspace_id uuid NOT NULL REFERENCES rivetline.workspaces(id),
                 expires_at timestamptz NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS rivetline.connections (
+                workspace_id uuid NOT NULL REFERENCES rivetline.workspaces(id),
+                kind text NOT NULL CHECK (kind IN ('git', 'registry')),
+                id uuid NOT NULL,
+                metadata jsonb NOT NULL,
+                PRIMARY KEY (workspace_id, kind, id)
+            );
             CREATE TABLE IF NOT EXISTS rivetline.builds (
                 workspace_id uuid NOT NULL REFERENCES rivetline.workspaces(id),
                 id uuid NOT NULL,
@@ -53,6 +60,9 @@ internal sealed class CloudAccounts(NpgsqlDataSource data, IStudioEntitlements e
                 send_after timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (workspace_id, id)
             );
+            ALTER TABLE rivetline.builds ADD COLUMN IF NOT EXISTS publish_owner uuid;
+            ALTER TABLE rivetline.builds ADD COLUMN IF NOT EXISTS publish_since timestamptz;
+            CREATE INDEX IF NOT EXISTS builds_publishing ON rivetline.builds (publish_since) WHERE publish_owner IS NOT NULL;
             CREATE TABLE IF NOT EXISTS rivetline.worker_reviews (
                 id uuid PRIMARY KEY,
                 workspace_id uuid NOT NULL REFERENCES rivetline.workspaces(id),

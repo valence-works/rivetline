@@ -40,7 +40,17 @@ export async function repositoriesPage(ui, id, current, buildId) {
     : heading(name, info, [button('Reload branch', () => navigate(route)), button('Unlink', unlink)]);
   const error = node('p', { class: 'form-error', role: 'alert' });
   view.replaceChildren(header, panel('Recipes', p('Reading the remote branch…'), error));
-  const folder = await api(base + '/recipes');
+  let folder;
+  try { folder = await api(base + '/recipes'); }
+  catch (failure) {
+    if (current()) {
+      error.textContent = failure.message;
+      view.replaceChildren(header, panel('Branch unavailable', error,
+        p('Check access and reload. To replace an expired token, unlink the repository and connect it again.', 'hint'),
+        snapshot ? link('Manage connection', route, 'button') : null));
+    }
+    return;
+  }
   if (!current()) return;
   let revision = folder.revision;
   let pageTurn = 0;
@@ -158,7 +168,7 @@ export async function repositoriesPage(ui, id, current, buildId) {
         ['Build', link(buildId.slice(0, 8), '#/builds/' + buildId)],
         ['Recipe SHA-256', node('code', {}, snapshot.recipeSha256)],
         ['Inputs relative to recipe', node('code', {}, inputs.join(', '))]
-      ]), link('Download CI bundle', '/api/builds/' + buildId + '/downloads/bundle'),
+      ]), link('Download CI bundle', ui.apiRoot + '/builds/' + buildId + '/downloads/bundle'),
       node('details', {}, node('summary', {}, 'Verified recipe JSON'), node('pre', {}, snapshot.content))) : null,
       create ? label('Recipe path', filename, snapshot
         ? 'The sample CI pipeline uses recipes/distribution/recipe.json. Adjust its paths if you choose a different location.' : null) : null,
@@ -235,13 +245,16 @@ export async function repositoriesPage(ui, id, current, buildId) {
     const folder = node('input', { value: 'recipes', maxlength: 240 });
     const username = node('input', { autocomplete: 'off', maxlength: 200 });
     const token = node('input', { type: 'password', autocomplete: 'new-password', maxlength: 2048 });
-    task('Link recipe repository', [label('HTTPS clone URL', remote),
-      node('div', { class: 'fields' }, label('Branch', branch), label('Recipe folder', folder, 'Leave blank to search from the repository root.')),
+    task('Link recipe repository', [
+      state.settings.cloudConnections ? p('Use GitHub or Azure Repos. Only workspace owners can use this connection. Private access tokens are stored in Azure Key Vault for this workspace.', 'hint') : null,
+      label('HTTPS clone URL', remote, 'Keep usernames and tokens out of the URL.'),
+      node('div', { class: 'fields connection-fields' }, label('Branch', branch), label('Recipe folder', folder, 'Leave blank to search from the repository root.')),
       node('details', {}, node('summary', {}, 'Access token'),
         label('Git username', username), label('Access token', token, 'Use repository read access to browse and write access to commit.'))
     ], 'Link and browse', async () => {
       const linked = await api(endpoint, { remote: remote.value.trim(), branch: branch.value.trim(),
         folder: folder.value.trim(), username: username.value.trim(), token: token.value });
+      token.value = '';
       await navigate('#/repositories/' + linked.id + suffix);
     });
   }

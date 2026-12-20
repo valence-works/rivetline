@@ -32,7 +32,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const cloudSections = new Set(['repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -1715,6 +1715,8 @@ async function route() {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
+    if (cloudWorkspace && ((section === 'repositories' && !settings.gitRecipes) ||
+        (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
     useApplication(settings.application);
     connection(true);
     if (section === 'applications') {
@@ -1793,7 +1795,7 @@ async function route() {
       return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
     if (section === 'repositories') return await repositoriesPage(
-      { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state },
+      { node, p, button, panel, definitions, view, api, apiRoot, heading, link, label, navigate, task, notice, state },
       id, () => pageChange === token, locationUrl.searchParams.get('build'));
     if (section === 'pairs') return await hostPairsPage(
       { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);

@@ -1,3 +1,4 @@
+using ValenceWorks.Rivetline.Studio.Cloud;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -25,24 +26,29 @@ internal sealed partial class Workspace
             var path = Path.Combine(Input(id), "recipe.json");
             if (!File.Exists(path)) throw new ArgumentException("The saved recipe is no longer available.");
             using var stream = File.OpenRead(path);
-            if (stream.Length > GitRecipes.GitRecipeLimit)
-                throw new ArgumentException("Choose a build with a recipe up to 256 KiB.");
-            var bytes = new byte[stream.Length];
-            stream.ReadExactly(bytes);
-            var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
-            if (hash != build.Receipt.RecipeSha256)
-                throw new ArgumentException("The saved recipe no longer matches the build receipt.");
-            return new GitBuildRecipe(build.Edition.Name, Encoding.UTF8.GetString(bytes), hash);
+            return VerifyGitRecipe(build, stream, stream.Length);
         }
+    }
+
+    internal static GitBuildRecipe VerifyGitRecipe(StudioBuild build, Stream stream, long length)
+    {
+        if (length is < 0 or > GitRecipes.GitRecipeLimit)
+            throw new ArgumentException("Choose a build with a recipe up to 256 KiB.");
+        var bytes = new byte[length];
+        stream.ReadExactly(bytes);
+        var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        if (stream.ReadByte() != -1 || hash != build.Receipt?.RecipeSha256)
+            throw new ArgumentException("The saved recipe no longer matches the build receipt.");
+        return new GitBuildRecipe(build.Edition.Name, new UTF8Encoding(false, true).GetString(bytes), hash);
     }
 }
 
-internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Workspace workspace)
+internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Workspace? workspace, CloudConnections? cloud = null)
 {
     private readonly object edits = new();
     private readonly string root = Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace");
-    private readonly FeedSecrets gitSecrets = secrets is FeedSecrets local ? local.ForGit() :
-        throw new InvalidOperationException("Git sync requires local credential storage.");
+    private readonly IFeedSecrets gitSecrets = cloud is not null ? secrets :
+        secrets is FeedSecrets local ? local.ForGit() : throw new InvalidOperationException("Git credentials unavailable.");
     internal const int GitRecipeLimit = 256 * 1024;
     private static readonly Regex GitName = new(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z", RegexOptions.CultureInvariant);
     private string GitLinksDirectory => Path.Combine(root, "git-links");
@@ -51,20 +57,27 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
     internal GitLink[] GitLinks()
     {
         lock (edits)
-            return Workspace.ReadDirectory<GitLink>(GitLinksDirectory).OrderBy(link => link.Remote, StringComparer.OrdinalIgnoreCase)
+            return (cloud?.List<GitLink>() ?? Workspace.ReadDirectory<GitLink>(GitLinksDirectory)).OrderBy(link => link.Remote, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(link => link.Branch, StringComparer.Ordinal).ToArray();
     }
 
     private string GitRemote(string remote)
     {
-        var hosts = (config["RIVETLINE_GIT_HOSTS"] ?? "github.com,gitlab.com,bitbucket.org,dev.azure.com")
-            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var configured = cloud is not null ? "github.com,dev.azure.com" :
+            config["RIVETLINE_GIT_HOSTS"] ?? "github.com,gitlab.com,bitbucket.org,dev.azure.com";
+        var hosts = configured.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (remote is not { Length: > 0 and <= 512 } ||
             !Uri.TryCreate(remote, UriKind.Absolute, out var url) || url.Scheme != "https" ||
             url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 ||
             !Regex.IsMatch(url.AbsolutePath, @"\A/(?:[A-Za-z0-9_./~-]|%20)+\z") ||
             !hosts.Contains(url.Authority, StringComparer.OrdinalIgnoreCase))
             throw new ArgumentException("Enter an HTTPS clone URL on an enabled Git host, with credentials in the separate fields.");
+        if (cloud is not null)
+        {
+            var pattern = url.Host == "github.com" ? @"\A/[^/]+/[^/]+/?\z" : @"\A/[^/]+/(?:[^/]+/)?_git/[^/]+/?\z";
+            if (!Regex.IsMatch(url.AbsolutePath, pattern))
+                throw new ArgumentException("Enter a GitHub or Azure Repos HTTPS clone URL.");
+        }
         return url.AbsoluteUri.TrimEnd('/');
     }
 
@@ -114,7 +127,11 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
             if (GitLinks().Any(item => item.Remote == link.Remote && item.Branch == link.Branch && item.Folder == link.Folder))
                 throw new ArgumentException("This branch and folder are already linked.");
             if (credentials is not null) gitSecrets.Save(link.Id, credentials);
-            try { Workspace.Write(GitLinkPath(link.Id), link); }
+            try
+            {
+                if (cloud is null) Workspace.Write(GitLinkPath(link.Id), link);
+                else cloud.Insert(link.Id, link);
+            }
             catch
             {
                 if (credentials is not null) gitSecrets.Remove(link.Id);
@@ -128,14 +145,16 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
     {
         lock (edits)
         {
-            File.Delete(GitLinkPath(id));
-            gitSecrets.Remove(id);
+            var link = GetGitLink(id);
+            if (link.Authenticated) gitSecrets.Remove(id);
+            if (cloud is null) File.Delete(GitLinkPath(id));
+            else cloud.Remove<GitLink>(id);
         }
     }
 
     private GitLink GetGitLink(Guid id)
     {
-        lock (edits) return Workspace.Read<GitLink>(GitLinkPath(id));
+        lock (edits) return cloud?.Git(id) ?? Workspace.Read<GitLink>(GitLinkPath(id));
     }
 
     internal Task<GitFolder> ReadGitFolderAsync(Guid id, CancellationToken token) =>
@@ -158,11 +177,12 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
             return new GitRecipe(head, path, await ReadGitBlobAsync(git, entry));
         }, token);
 
-    internal Task<GitRecipe> PushGitRecipeAsync(Guid id, GitRecipeChange change, CancellationToken token)
+    internal async Task<GitRecipe> PushGitRecipeAsync(Guid id, GitRecipeChange change, CancellationToken token)
     {
         var link = GetGitLink(id);
         var path = RecipePath(link, change.Path);
-        if (change.SourceBuildId is { } buildId && (!change.Create || workspace.ReadGitBuildRecipe(buildId).Content != change.Content))
+        if (change.SourceBuildId is { } buildId && (!change.Create ||
+            (cloud is null ? workspace!.ReadGitBuildRecipe(buildId) : await cloud.RecipeAsync(buildId, token)).Content != change.Content))
             throw new ArgumentException("A verified build can only create a new file with the exact recipe you reviewed.");
         if (change.Content is null || Encoding.UTF8.GetByteCount(change.Content) > GitRecipeLimit ||
             change.Message is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(change.Message) ||
@@ -176,7 +196,7 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
         {
             throw new ArgumentException(e.Message);
         }
-        return WithGitAsync(link, async (git, head, _) =>
+        return await WithGitAsync(link, async (git, head, _) =>
         {
             if (head != change.Revision) throw new GitBranchChangedException();
             var existing = await ReadGitEntryAsync(git, head, path);
@@ -246,7 +266,7 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         try
         {
-            var git = new GitSession(folder.FullName, remote, credentials, deadline.Token);
+            var git = new GitSession(folder.FullName, remote, credentials, deadline.Token, cloud is not null);
             var head = await git.FetchAsync(link);
             return await action(git, head);
         }
@@ -271,13 +291,14 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Wo
         private readonly Dictionary<string, string?> environment;
         internal string Folder { get; }
 
-        internal GitSession(string folder, string remote, FeedCredentials? credentials, CancellationToken token)
+        internal GitSession(string folder, string remote, FeedCredentials? credentials, CancellationToken token, bool hosted)
         {
             Folder = folder;
             this.token = token;
             environment = Environment.GetEnvironmentVariables().Keys.OfType<string>()
-                .Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) && key != "GIT_SSL_CAINFO")
+                .Where(key => hosted ? key != "PATH" : key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase) && key != "GIT_SSL_CAINFO")
                 .ToDictionary(key => key, _ => (string?)null);
+            if (hosted) environment["HOME"] = folder;
             environment["GIT_CONFIG_NOSYSTEM"] = "1";
             environment["GIT_CONFIG_GLOBAL"] = "/dev/null";
             environment["GIT_TERMINAL_PROMPT"] = "0";

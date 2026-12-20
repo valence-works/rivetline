@@ -4,7 +4,7 @@ using Azure.Security.KeyVault.Secrets;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
-internal sealed class VaultFeedSecrets(Guid workspace, SecretClient vault) : IFeedSecrets
+internal sealed class VaultFeedSecrets(Guid workspace, SecretClient vault, string purpose = "feed") : IFeedSecrets
 {
     public FeedCredentials Read(Guid id)
     {
@@ -44,8 +44,8 @@ internal sealed class VaultFeedSecrets(Guid workspace, SecretClient vault) : IFe
         }
     }
 
-    private string Key(Guid id) => $"feed-{workspace:N}-{id:N}";
+    private string Key(Guid id) => $"{purpose}-{workspace:N}-{id:N}";
 
-    private static FeedConnectionException Unavailable() =>
-        new("Saved feed credentials are unavailable. Update the credentials for this source.");
+    private FeedConnectionException Unavailable() =>
+        new($"Saved {purpose} credentials are unavailable. Reconnect or update the credentials.");
 }

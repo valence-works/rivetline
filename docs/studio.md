@@ -262,6 +262,8 @@ The example targets Linux ARM64. Its CI bundle includes the baked archives, revi
 
 ## Work with recipes in Git
 
+For Azure Preview, see [workspace connections](studio-cloud.md#workspace-connections). The steps below cover self-hosted Studio.
+
 Enable Git sync on a local Compose worker.
 
 ```bash
@@ -580,6 +582,8 @@ Open the newer build and expand **Compare builds**. Choose an earlier verified b
 Start with the saved recipe settings, including changes to the Hello endpoint, startup packages and capabilities. Studio flags changes to custom shell settings without showing their contents. Check the lock hash, toolchain, source revision and each target’s base image and package versions. The comparison flags changed package bytes even when the version is the same. A matching image manifest can have different OCI archive checksums. Use the verified manifest digest when promoting an image.
 
 ## Push verified images to a container registry
+
+For Azure Preview, see [workspace connections](studio-cloud.md#workspace-connections). The steps below cover self-hosted Studio.
 
 1. In self-hosted Studio, open **Administration → Connections → Container registries → Add registry**. Pick a provider and give the connection a name.
 2. For **Docker Hub**, enter your username or organization as the namespace, then your Docker ID and access token. For **Azure Container Registry**, enter the login server (such as `myteam.azurecr.io`), a service principal client ID and its secret. For **Other OCI registry**, enter the HTTPS host and optional port without a scheme or path. The worker must trust its certificate. Grant read access for digest verification and write access for uploads.
