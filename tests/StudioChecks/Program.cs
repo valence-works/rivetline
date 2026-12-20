@@ -57,7 +57,7 @@ try
             !Directory.EnumerateFileSystemEntries(Path.Combine(extracted, "api", "empty")).Any() &&
             File.Exists(Path.Combine(extracted, "distribution.lock.json")), "Replay preserves an empty offline feed");
     }
-    CheckApplicationTargets();
+    await CheckApplicationTargetsAsync();
     Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
 
     await CheckHostDefinitionsAsync();
@@ -252,7 +252,7 @@ WebApplicationBuilder Builder(bool cloud = false, bool worker = false, bool cata
     return builder;
 }
 
-void CheckApplicationTargets()
+async Task CheckApplicationTargetsAsync()
 {
     var dir = root.CreateSubdirectory("targets").FullName;
     var file = Path.Combine(dir, "application.json");
@@ -273,6 +273,30 @@ void CheckApplicationTargets()
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { DesiredFile = "../desired.json" } }));
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { Shell = "" } }));
     Reject<InvalidDataException>(() => Load(new() { ["portal"] = options with { RuntimeKind = "" } }));
+
+    // A pre-graph Designer installation cannot safely map an optional package, even by feature name alone.
+    profile = profile with { PrimaryTarget = options with { RuntimeKind = profile.RuntimeKind } };
+    Load(new() { ["portal"] = options });
+    File.WriteAllText(Path.Combine(dir, "inventory.json"), """
+        {"hosts":[{"id":"sample/portal","available":[{"id":"Orders.web"}],
+            "features":[{"id":"OrdersWeb","packageId":"Orders.web"}]}]}
+        """);
+    var builder = Builder(worker: true);
+    builder.Configuration["RIVETLINE_KEELCHART"] = dir;
+    builder.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, "legacy-designer");
+    await using var worker = StudioHosting.Build(builder);
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    foreach (var save in new[] { false, true })
+    {
+        var binding = new HostBinding("sample/portal", ["OrdersWeb"], save ? ["Orders.web"] : [], [], []);
+        var item = new LocalContribution("orders", "1.0.0", "Orders", null, [], binding);
+        try
+        {
+            await workspace.ContributionAsync(item, save, default);
+            throw new Exception("Accepted a new mapping without reviewed dependencies.");
+        }
+        catch (ArgumentException e) when (e.Message.Contains("predates saved package dependencies")) { }
+    }
 }
 
 async Task CheckHostDefinitionsAsync()

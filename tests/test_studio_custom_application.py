@@ -94,9 +94,15 @@ def verify(origin, build):
         draft = dict(id="show-" + role, target=role, title="Show orders", feature="Orders" + role.title())
         selection = dict(id="new-" + role, version="1.0.0", title="Orders " + role, existing=[], drafts=[draft])
         preview = api(origin, route + "/preview", selection)
-        for target in preview["plan"]["targets"]:
-            expected = ["Orders.Shared", "Orders." + role] if target["id"] == role else []
-            assert sorted(p["id"] for p in target["packages"]) == expected
+        manual = dict(id="manual-" + role, version="1.0.0", title="Manual " + role, requires=[],
+                      mapping=dict(host="orders/" + role, features=[draft["feature"]], packages=["Orders." + role],
+                                   settings=[], assemblyPackages=[]))
+        manual_plan = api(origin, "/contributions/preview", manual)["plan"]
+        for plan in [preview["plan"], manual_plan]:
+            assert {t["id"] for t in plan["targets"]} == {"api", "web"}
+            for target in plan["targets"]:
+                expected = ["Orders.Shared", "Orders." + role] if target["id"] == role else []
+                assert sorted(p["id"] for p in target["packages"]) == expected
         if role == "web":
             web = api(origin, route, dict(selection, digest=preview["digest"]))["definition"]
     hashes = set()

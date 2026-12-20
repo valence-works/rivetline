@@ -243,7 +243,7 @@ internal sealed partial class Workspace
             {
                 if (contribution?.Mapping is not { ReviewId: null, GraphSha256: null })
                     throw new ArgumentException("Only contributions mapped to packaged host inputs can travel with a bundle.");
-                await ContributionAsync(contribution, true, token);
+                await ContributionAsync(contribution, true, token, installingBundle: true);
             }
             foreach (var capability in library.Capabilities) await PreviewCapabilityAsync(capability, token, save: true);
             foreach (var mapping in library.Mappings) await PreviewMappingAsync(mapping, token, save: true);

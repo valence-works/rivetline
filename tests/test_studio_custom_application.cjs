@@ -80,8 +80,10 @@ const assert = require('node:assert/strict');
     await click('Choose inputs');
     assert.equal(await page.getByLabel('Features built into the image').first().inputValue(), 'Logging\nAudit');
     assert.equal(await page.getByRole('textbox', { name: 'CShells features in Orders.web', exact: true }).inputValue(), 'OrdersWeb');
+    // The two package browsers load independently. Wait until both have rendered.
+    await input('Include Orders.web').nth(1).waitFor();
     assert.ok(await input('Include Orders.api').first().isChecked());
-    assert.ok(await input('Include Orders.web').last().isChecked());
+    assert.ok(await input('Include Orders.web').nth(1).isChecked());
     await box('Offer an HTTP check').check();
     await select('Host to check').selectOption('web');
     await shot('03-packages');
