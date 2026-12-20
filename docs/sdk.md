@@ -1,9 +1,9 @@
 # Use the C# SDK
 
-Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.2.0) in your .NET 10 project.
+Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.3.0) in your .NET 10 project.
 
 ```sh
-dotnet add package ValenceWorks.Rivetline --version 1.2.0
+dotnet add package ValenceWorks.Rivetline --version 1.3.0
 ```
 
 To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
@@ -13,7 +13,7 @@ dotnet pack src/ValenceWorks.Rivetline \
   -c Release -p:RestoreLockedMode=true -o /path/to/local-feed
 ```
 
-Reference version `1.2.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
+Reference version `1.3.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
 
 ## Build a distribution
 
@@ -35,6 +35,18 @@ foreach (var image in built.Receipt.Targets)
 ```
 
 Both returned paths are absolute. Retain the lock, receipt, and original OCI archives with the producer’s build record. Resolve the archive paths relative to the receipt directory. Verify their hashes against `Receipt.Targets` when moving them.
+
+## Prepare local mounts
+
+```csharp
+IDistributionPreparer preparer = new DistributionBuilder();
+var request = new DistributionBuildRequest("distribution.recipe.json", "./local");
+var prepared = await preparer.PrepareAsync(request, cancellationToken);
+foreach (var target in prepared.Receipt.Targets)
+    Console.WriteLine(Path.Combine(request.OutputDirectory, target.Directory));
+```
+
+[Preparation](recipe-and-lock.md#prepare-files-for-local-development) shares the build request, input checks, lock and cancellation behavior. Keep `Load` false and omit `Tags`. Only a successful image build returns a `DistributionBuildReceipt`.
 
 ## Application and Git
 

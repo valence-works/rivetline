@@ -2,6 +2,22 @@
 
 A recipe declares what to build. A distribution lock records the resolved inputs for every target. The build receipt records which artifacts a completed run produced.
 
+## Prepare files for local development
+
+Use `prepare` when you want to run the base hosts with bind mounts. Each target needs an `assembly` section, either inline or in the application profile. A Dockerfile alone cannot describe the files to mount.
+
+```sh
+dotnet tool run rivetline -- prepare --recipe distribution.recipe.json --output ./local
+dotnet tool run rivetline -- build --recipe distribution.recipe.json \
+  --locked --lock ./local/distribution.lock.json --output ./images
+```
+
+Both commands accept the same lock and revision options. You can also prepare from a build lock. Use a fresh output directory for each run. Wait for a successful exit and `prepare-receipt.json` before mounting anything. The receipt gives the target directories relative to the output, pinned base and platform digests, package hashes, application identity and lock hash.
+
+For example, `packagesTo: /app/packages` on a target named `server` puts its selected archives in `./local/targets/server/app/packages`. Mount that directory read-only at `/app/packages` in the matching base image. File mappings, extracted files, package casing and optional Nuplane metadata follow the same rules as image assembly. Only the declared payload is present. Configure runtime environment, writable paths and startup commands in your launcher. Image symlinks are never created on the host.
+
+Remote bases still require Buildx inspection. Image-backed package sources use Docker to copy archives from stopped containers. Preparation skips image assembly, Docker import and OCI export. Only `build` accepts `--load` and `--tag` or produces `build-receipt.json`.
+
 ## Recipe fields
 
 The root object requires `schemaVersion: 1` and a non-empty `targets` array. The `application` and `source` fields are optional. Use a unique lowercase target name for each output. Each target has a Linux `platform` such as `linux/amd64` or `linux/arm64`.

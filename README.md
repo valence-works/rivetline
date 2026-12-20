@@ -12,11 +12,11 @@ In local Studio, you can [create, export and import application bundles](docs/st
 
 [Rivetline 1.1](docs/recipe-and-lock.md#declarative-targets-in-11) supports declarative assembly without a Dockerfile, curated local packages, Git provenance and verified local Docker import.
 
-Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.2.0) in your repository. Skip the first command if you already have a tool manifest.
+Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.3.0) in your repository. Skip the first command if you already have a tool manifest.
 
 ```sh
 dotnet new tool-manifest
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.2.0
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.3.0
 dotnet tool run rivetline -- build \
   --recipe elsa-core.recipe.json \
   --lock elsa-core.lock.json \
@@ -25,6 +25,8 @@ dotnet tool run rivetline -- build \
 ```
 
 The workspace needs .NET 10 and a Docker Buildx builder with the OCI exporter. Use a new or empty output directory. Omit `--lock` to resolve once and create `distribution.lock.json` in the output directory. An explicit path replays an existing lock or creates the named file on fresh resolution. `--locked` requires an explicit path to an existing lock, and replay leaves its bytes intact. To replay a generated default lock, pass its path and choose a new output directory.
+
+For local development, [prepare mountable files](docs/recipe-and-lock.md#prepare-files-for-local-development) with `rivetline prepare`. Every target must declare its assembly inline or in an application profile.
 
 Embedded consumers use the same SDK. The lock and receipt paths are returned as absolute paths.
 
