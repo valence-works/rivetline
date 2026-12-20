@@ -472,23 +472,13 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
 
     private string Export(Guid id)
     {
-        var destination = Path.Combine(BuildDirectory(id), "replay.zip");
+        var destination = Path.Combine(BuildDirectory(id), "replay-v2.zip");
         if (File.Exists(destination))
             return destination;
         var temporary = destination + "." + Guid.NewGuid().ToString("N");
         try
         {
-            using (var zip = ZipFile.Open(temporary, ZipArchiveMode.Create))
-            {
-                var input = Input(id);
-                foreach (var file in Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories))
-                {
-                    var relative = Path.GetRelativePath(input, file);
-                    zip.CreateEntryFromFile(file, relative, relative.StartsWith("base/", StringComparison.Ordinal) || relative.StartsWith("bases/", StringComparison.Ordinal)
-                        ? CompressionLevel.NoCompression : CompressionLevel.Fastest);
-                }
-                zip.CreateEntryFromFile(Path.Combine(Output(id), "distribution.lock.json"), "distribution.lock.json");
-            }
+            ReplayBundle.Create(temporary, Input(id), Path.Combine(Output(id), "distribution.lock.json"), CompressionLevel.Fastest);
             try
             {
                 File.Move(temporary, destination);

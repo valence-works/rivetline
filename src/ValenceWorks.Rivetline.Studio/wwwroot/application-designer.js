@@ -249,12 +249,19 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       catch { warning = hint('Could not load Git connections. You can still build without Git.'); }
       if (!current()) return;
     }
-    const repository = node('select', { onchange: e => { repositoryId = e.target.value; } },
+    const repository = node('select', { onchange: e => {
+      repositoryId = e.target.value;
+      if (warning) warning.hidden = true;
+      error.textContent = '';
+    } },
       new Option(match.source ? 'Keep the source provided by the host' : 'No Git repository', ''),
       repositories.map(r => new Option(r.remote + ' · ' + r.branch, r.id)));
-    if (repositoryId && !repositories.some(r => r.id === repositoryId)) {
-      warning = hint('The previously selected repository is unavailable. Review the build record before exporting.');
-      repositoryId = '';
+    const unavailable = repositoryId && !repositories.some(r => r.id === repositoryId) ? repositoryId : null;
+    if (unavailable) {
+      warning = hint('Your selected repository is unavailable. Choose a replacement or explicitly clear the selection.');
+      const missing = new Option('Previously selected repository (unavailable)', unavailable);
+      missing.disabled = true;
+      repository.add(missing);
     }
     repository.value = repositoryId;
     const template = (title, preset) => title === preset ? title : title + ' → ' + preset;
@@ -264,7 +271,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         ...design.otherPresets.map(item => p(item.name + ' · Adds ' + item.capabilities.map(i => capabilityNames()[i]).join(', '))))),
       panel('Build record', stack(
         p('Each build records ' + design.id + ' v' + design.version + ' and a fingerprint of the inputs used for all its images.'),
-        repositories.length ? label('Git repository (optional)', repository) : null,
+        repositories.length || unavailable ? label('Git repository (optional)', repository) : null,
         repositories.length ? hint('Choose a linked branch to record its current commit when you export. Studio won’t push your changes.') : null,
         warning)),
       selection.custom?.probe ? panel('Readiness check', p(selection.targets[selection.custom.probe.target] + ' · HTTP ' +
@@ -283,6 +290,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
           ...c.assets.map(entry => hint('Include ' + entry)))),
         !design.contributions.some(c => c.target === host.id) ? hint('Unchanged in every preset.') : null)))),
       presets, 'Check and export', async () => {
+        if (repositoryId === unavailable) throw Error('Choose a different source for the build record before exporting.');
         const result = await api(path + 'create', { ...design, selection, gitRepositoryId: repositoryId || null });
         if (!current()) return;
         const install = button('Review installation', async () => {

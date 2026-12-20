@@ -173,7 +173,9 @@ Open a completed build and look under **Build record** for the application ID, v
 
 The wizard keeps your choices while you use **Back**. Download the bundle before reloading or leaving. The ZIP contains the selected package inventory, including optional packages. It excludes feed credentials. Share it only where you have permission to redistribute those packages. Keep registry access available to pull the digest-pinned bases.
 
-For a disposable local check, run `python3 tests/test_studio_custom_application.py http://127.0.0.1:5187` with Playwright available to Node. It creates a private test feed, installs an application and checks a shared dependency across two hosts. Add `--build` to build both Linux ARM64 image pairs. The test packages contain synthetic metadata for assembly checks.
+After installing a Designer bundle, use **Explore → Features** to create more contributions. Studio follows the package dependencies reviewed for each host, even on a different machine. For example, selecting a web feature adds its shared library to the web image and leaves the API unchanged. If an older Designer bundle lacks this information, its existing presets still work. Discover the packages again in the Designer and export a new bundle before creating contributions from optional packages.
+
+For a disposable local check, run `python3 tests/test_studio_custom_application.py http://127.0.0.1:5187` with Playwright available to Node. It creates a private test feed, installs an application and checks a shared dependency across two hosts. Add `--build` to build three Linux ARM64 image pairs. The test packages contain synthetic metadata for assembly checks.
 
 #### Start with a known image
 
@@ -668,7 +670,7 @@ After a push, **Copy pinned reference** gives you the verified repository and di
 
 For a single-platform build, open **Replay in CI → Set up a build pipeline** on the verified build. Choose GitHub Actions or Azure DevOps and download the YAML.
 
-1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. A recipe saved from Studio's Git editor still needs the other files from the bundle.
+1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. Commit any `.gitkeep` files so Git keeps empty package feeds. For an older bundle with an empty locked package list, recreate the target’s missing `packageFeed` directory and add an empty `.gitkeep` there. A recipe saved from Studio's Git editor still needs the other files from the bundle.
 2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
 3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.2.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
 

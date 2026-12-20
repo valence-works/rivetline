@@ -18,7 +18,9 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     Dictionary<string, AdditionalTarget>? AdditionalTargets = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    AdditionalTarget? PrimaryTarget = null)
+    AdditionalTarget? PrimaryTarget = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    Dictionary<string, Dictionary<string, string[]>>? PackageDependencies = null)
 {
     internal static ApplicationProfile? Load(string root)
     {

@@ -38,6 +38,25 @@ try
             && !HasRoute(worker, "/cloud"), "Worker routes");
     }
 
+    var replayRoot = root.CreateSubdirectory("replay-input").FullName;
+    Directory.CreateDirectory(Path.Combine(replayRoot, "archives", "api", "packages"));
+    Directory.CreateDirectory(Path.Combine(replayRoot, "api", "empty"));
+    File.WriteAllText(Path.Combine(replayRoot, "recipe.json"), """
+        {"schemaVersion":1,"targets":[{"name":"api","platform":"linux/arm64","baseImage":"test",
+            "context":"api","packageFeed":"archives/api/packages"}]}
+        """);
+    var replayLock = Path.Combine(root.FullName, "distribution.lock.json");
+    File.WriteAllText(replayLock, "{}");
+    foreach (var level in new[] { CompressionLevel.NoCompression, CompressionLevel.Fastest })
+    {
+        var path = Path.Combine(root.FullName, level + ".zip");
+        ReplayBundle.Create(path, replayRoot, replayLock, level);
+        var extracted = Path.Combine(root.FullName, "extracted-" + level);
+        ZipFile.ExtractToDirectory(path, extracted);
+        Check(File.Exists(Path.Combine(extracted, "archives", "api", "packages", ".gitkeep")) &&
+            !Directory.EnumerateFileSystemEntries(Path.Combine(extracted, "api", "empty")).Any() &&
+            File.Exists(Path.Combine(extracted, "distribution.lock.json")), "Replay preserves an empty offline feed");
+    }
     CheckApplicationTargets();
     Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
 

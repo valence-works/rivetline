@@ -241,7 +241,9 @@ internal sealed partial class Workspace
                 "baseline", "extended", capability, design.Description, "", JsonSerializer.SerializeToNode(labels, ProfileJson)!.AsObject(),
                 contract.Manifest, contract.RuntimeKind, contract.AssetDirectory, "local." + design.Id,
                 design.Readiness ? contract.Readiness : null, additional.Count == 0 ? null : additional,
-                contract.Hosts.Single(h => h.Id == contract.Primary).Options);
+                contract.Hosts.Single(h => h.Id == contract.Primary).Options,
+                design.Selection.Custom is null ? null : scans.ToDictionary(scan => HostId(scan.Host.Id),
+                    scan => PackageEdges(scan.Host.Pins)));
             Save("application.json", app);
             Save("recipe.json", new DistributionRecipe(1, contract.Source, recipes, new(design.Id, design.Version)));
             object Pin(string file, string id, string revision, object declaration)

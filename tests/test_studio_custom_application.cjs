@@ -113,8 +113,25 @@ const assert = require('node:assert/strict');
     await page.getByText('Build record', { exact: true }).waitFor();
     const repository = select('Git repository (optional)');
     if (await repository.count()) assert.equal(await repository.inputValue(), '');
-    if (process.env.RIVETLINE_TEST_GIT_LINK)
-      await repository.selectOption(process.env.RIVETLINE_TEST_GIT_LINK);
+    if (process.env.RIVETLINE_TEST_GIT_LINK) {
+      const chosen = process.env.RIVETLINE_TEST_GIT_LINK;
+      await repository.selectOption(chosen);
+      for (const response of [{ json: [] }, { status: 503 }]) {
+        await click('Back');
+        await page.route('**/api/git-repositories', route => route.fulfill(response), { times: 1 });
+        await click('Review application');
+        await page.getByText(/Your selected repository is unavailable/).waitFor();
+        assert.equal(await repository.inputValue(), chosen);
+        await click('Check and export');
+        await page.getByText(/Choose a different source for the build record/).waitFor();
+        await shot('07-unavailable');
+      }
+      await repository.selectOption('');
+      assert.equal(await repository.inputValue(), '');
+      await click('Back');
+      await click('Review application');
+      await repository.selectOption(chosen);
+    }
     await shot('07-review');
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('08-mobile');

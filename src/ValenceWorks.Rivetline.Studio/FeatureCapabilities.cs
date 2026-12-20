@@ -35,6 +35,8 @@ internal sealed partial class Workspace
                 ?? throw new ArgumentException($"Feature {draft.Feature} is unavailable on this host.");
             var owner = inventory.Packages.SingleOrDefault(p => p.Package.Id == (string?)feature["packageId"])
                 ?? throw new ArgumentException($"No package provides {draft.Feature} on this host.");
+            if (owner.Staged && !owner.Included && App.PrimaryTarget is not null && App.PackageDependencies is null)
+                throw new ArgumentException("This application predates saved package dependencies. Export it again in the Designer before creating a new contribution.");
             if (draft.IncludeAssembly && (!owner.HasAssembly || owner.Included))
                 throw new ArgumentException($"No additional assembly is available for {draft.Feature}.");
             var settings = (draft.Settings ?? []).OrderBy(s => s.Key, StringComparer.Ordinal)
