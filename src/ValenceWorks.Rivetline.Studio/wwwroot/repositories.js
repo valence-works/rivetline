@@ -1,3 +1,5 @@
+import { recipeChanges, changeList } from './comparison.js';
+
 export async function repositoriesPage(ui, id, current) {
   const { node, p, button, panel, definitions, view, api, heading, link, label, navigate, task, notice, state } = ui;
   const endpoint = '/git-repositories';
@@ -112,7 +114,8 @@ export async function repositoriesPage(ui, id, current) {
 
     function review() {
       error.textContent = '';
-      try { JSON.parse(data.value); }
+      let draft;
+      try { draft = JSON.parse(data.value); }
       catch { error.textContent = 'Enter valid recipe JSON before committing.'; return; }
       if (create && !filename.reportValidity()) return;
       const path = filename.value.trim();
@@ -120,10 +123,21 @@ export async function repositoriesPage(ui, id, current) {
       const message = node('input', { value: (create ? 'Add ' : 'Update ') + path.split('/').at(-1),
         maxlength: 200, required: true });
       const preview = node('details', {}, node('summary', {}, 'Recipe contents'), node('pre', {}, content));
+      let changes;
+      if (!create) {
+        let original;
+        try { original = JSON.parse(file.content); }
+        catch { changes = p('Cannot compare the original recipe. Check the full contents before committing.', 'hint'); }
+        if (!changes) {
+          const fields = recipeChanges(original, draft);
+          changes = node('section', {}, node('h3', {}, 'Changed fields · ' + fields.length),
+            changeList(ui, fields, 'No JSON values changed. Formatting or key order can still change the recipe hash.'));
+        }
+      }
       task('Commit recipe to Git', [
         definitions([['Branch', repository.branch], ['Recipe', path], ['Based on', file.revision.slice(0, 12)]]),
         p('This creates a commit on the selected branch. Refresh its lock before a strict replay if the recipe changed.', 'hint'),
-        preview, label('Commit message', message)
+        changes ?? null, preview, label('Commit message', message)
       ], 'Commit and push', async () => {
         const saved = await api(base + '/recipe', { ...file, path, content, message: message.value.trim(), create });
         revision = saved.revision;

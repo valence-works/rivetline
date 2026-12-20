@@ -121,6 +121,8 @@ Set `includeSamples` to `false` to remove Hello from the new-recipe choices and 
 
 ## Create and edit recipes
 
+In an empty workspace, **Recipes** offers a guided [Hello sample](#start-with-the-hello-sample), [package discovery](studio-discovery.md#find-out-what-a-package-provides) and a link to [Git repositories](#work-with-recipes-in-git) when those features are available. Choosing a starting point leaves the workspace unchanged until you save.
+
 1. Open **Recipes → Create recipe**. Pick a starting point and choose **Continue**. The available [recipe templates](#recipe-templates) depend on the host and workspace. When manual creation is enabled, choose **Choose your own base image and packages**.
 2. Name the recipe. For a preset, select optional capabilities. Expand **Preview images and packages** to see how the selection affects the hosts. For a manual recipe, choose the base, platform, source and packages. Startup downloads are opt-in.
 3. Choose **Review recipe**. Check each image or approve the resolved NuGet graph when prompted. **Back** keeps your changes while you stay in the guide. **Save recipe** opens the overview. Saving alone never builds or publishes an image.
@@ -269,7 +271,7 @@ RIVETLINE_GIT_SYNC=true docker compose up --build -d
 1. Open **Git repositories → Link repository**. Paste the HTTPS clone URL, choose an existing branch and enter the recipe folder. For Azure DevOps, use the HTTPS URL form without the `user@` portion. The folder defaults to `recipes`. Clear it to browse the repository root.
 2. For a private repository, expand **Access token** and supply the Git username and a repository-scoped token. Use read access to browse and write access to push. Studio stores the credential with its local Data Protection keys.
 3. Open an existing `*.recipe.json` or select **New recipe file**. **Use as template** copies a recipe into a new draft. The editor works with the same Rivetline JSON your pipeline reads.
-4. Select **Review and commit**, confirm the branch and file, and choose **Commit and push**. A push updates only that file. Use a working branch if your repository requires a pull request before merging.
+4. Select **Review and commit**. For an existing file, check **Changed fields** for additions, removals and changed values. Object key order and formatting are ignored in this view. Arrays are compared by position. Expand **Recipe contents** to inspect the exact text. Confirm the branch and file, then choose **Commit and push**. A push updates only that file. Use a working branch if your repository requires a pull request before merging.
 5. If the branch advances, Studio keeps your draft in the editor. Close the commit dialog, select **Compare with latest**, incorporate the remote changes and choose **Use latest as editing base** before committing again.
 
 Studio reads the branch when you open or reload it. Your repository remains the source of truth. GitHub Actions or Azure DevOps can run on pushes using the existing pipeline. Check the recipe's lock after modifying build inputs. The Git editor works on standalone recipe files. The repository still supplies the referenced contexts, inputs, and CI configuration. Use the Studio build bundle to obtain those files for a composed host pair.
@@ -482,7 +484,7 @@ Studio records known progress events, target names and exit codes. Raw tool outp
 
 ## Start with the Hello sample
 
-1. In **Recipes**, select **Build Hello sample**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
+1. In an empty workspace, select **Recipes → Customize Hello**. In an existing workspace, select **Create recipe → Hello sample → Continue**. Name the recipe, then choose **Review recipe → Save recipe → Review build → Build image**. Studio uses the stock host and a locally packed Hello feature. The bundled package is available through the Hello workflow. The **Package sources** catalog is reserved for sources you add.
 2. Select **Open recipe**, then **More actions → Create variant**. Name the variant **Hello Base**. Choose **Edit recipe → Startup and shell settings**, clear **Enable the Hello endpoint in the default shell**, then select **Save changes → Review build → Build image**.
 3. Both images contain the same baked NuGet archive. Hello enables the feature in CShells and serves `/demo/hello`. Hello Base runs the same host with the feature disabled and returns HTTP 404 for that endpoint.
 4. On the verified **Hello Base** build, choose **Download CI bundle**. Individual downloads are available for the OCI archive, lock, and receipt.
@@ -565,6 +567,12 @@ docker run --rm -p 8080:8080 --env RIVETLINE_FEED_PRIVATE your-image:tag
 
 Nuplane resolves the requested packages against the chosen feeds with the baked lock enforced. It records the combined graph in `/app/.nuplane/startup.lock.json`, then loads it under strict locking. Startup fails if it cannot restore the additional graph or preserve the baked pins. Additional packages and their dependencies are downloaded at deployment and are excluded from the image’s distribution lock. CI can still replay the image build offline from the exported bundle.
 
+## Compare verified builds
+
+Open the newer build and expand **Compare builds**. Choose an earlier verified build of the same saved recipe by time and short ID. Studio reads the stored receipts. It ignores failed builds and items in Trash. Cloud history covers the most recent 100 active builds for the recipe.
+
+Check the lock hash, toolchain, source revision and each target’s base image and package versions. The comparison flags changed package bytes even when the version is the same. A matching image manifest can have different OCI archive checksums. Use the verified manifest digest when promoting an image.
+
 ## Push verified images to a container registry
 
 1. Open **Administration → Connections → Container registries → Add registry**. Give the destination a name and enter its HTTPS host without a scheme or path. The worker must trust its certificate.
@@ -575,7 +583,11 @@ The main Build action stays local. Studio checks every archive against the recei
 
 Registry connections are local to the Studio instance. The worker encrypts credentials in its credentials volume. Protect that volume because it also holds the encryption keys. Register destinations again after moving a workspace. Backups and CI bundles omit connections and credentials. Removing a registry leaves published images intact.
 
+After a push, **Copy pinned reference** gives you the verified repository and digest for each confirmed image, for example `registry.example.org/team/backend@sha256:…`. A target without a confirmed digest has no copy action.
+
 ## Replay a Studio build in CI
+
+Use **Download CI bundle** on a verified build. **Copy replay command** copies the locked build command for runners that have `rivetline` on their path.
 
 Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) into a dedicated directory and run it from the extracted bundle.
 

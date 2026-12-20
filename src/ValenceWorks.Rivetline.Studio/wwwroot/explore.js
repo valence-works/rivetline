@@ -139,7 +139,19 @@ function packages(ui, page, params) {
       : 'Search a NuGet feed, browse a mounted folder or upload package archives.', 'hint'), actions));
   choose.value = source.id;
   let generation = 0;
-  const catalog = browsePackages(source, null, undefined, async item => {
+  const selection = state.settings.templates.manual ? new Map() : null;
+  const create = selection && button('Create recipe from selection', () => {
+    const query = new URLSearchParams({ source: source.id });
+    for (const { id, version } of selection.values()) {
+      query.append('package', id);
+      query.append('version', version);
+    }
+    navigate('#/recipes/new?' + query);
+  }, 'primary');
+  if (create) create.hidden = true;
+  const catalog = browsePackages(source, selection, () => {
+    create.hidden = !selection.size;
+  }, async item => {
     const turn = ++generation;
     details.hidden = false;
     details.replaceChildren(p('Inspecting ' + item.id + '…', 'hint'));
@@ -197,7 +209,7 @@ function packages(ui, page, params) {
         body.append(p(e.message, 'form-error'));
       }
     }
-  });
+  }, create);
   page.replaceChildren(node('div', { class: 'explore-bar' }, choose, p(sourceType(source), 'hint'), actions), details,
     node('div', { class: 'explore-surface' }, catalog));
 }

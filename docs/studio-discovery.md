@@ -23,6 +23,12 @@ After saving, browse repositories or look up a known repository. Some accounts c
 
 The local worker protects saved credentials. BuildKit needs its own pull access for private bases. Publishing requires separate write permission and an explicit [push action](studio.md#push-verified-images-to-a-container-registry).
 
+## Start a recipe with several packages
+
+If manual composition is enabled, open **Explore → Packages**. Choose a feed and check the packages you want. Search and paging preserve your selection within that source. Use **Versions → Use this version** for a specific pin. Expand the selection count to review or remove items.
+
+Select **Create recipe from selection**. The guide carries the source, IDs and exact versions into a draft. Choose a base and platform, then review the recipe. For a NuGet source, review the dependency graph across your trusted feeds before saving. Changing sources starts a new selection.
+
 ## Find out what a package provides
 
 In self-hosted Studio, [connect a mounted folder](studio.md#browse-a-mounted-folder) to explore packages on your worker. **Connected** means the worker could read the folder. If it becomes unavailable, check the mount and permissions, then choose **Retry search**.

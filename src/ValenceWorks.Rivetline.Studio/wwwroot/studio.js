@@ -1,7 +1,9 @@
+import { compareBuilds } from './comparison.js';
+import { copyValue } from './copy-value.js';
 import { applicationBundles } from './application-bundles.js';
 import { buildOutput, buildPhase } from './build-output.js';
 import { templatesPage, previewTemplates } from './templates.js';
-import { startingPoints, journey, recipeActions, historyPanel } from './journey.js';
+import { firstRecipe, startingPoints, journey, recipeActions, historyPanel } from './journey.js';
 import { chooseFolder } from './mounted-folders.js';
 import { explorePage } from './explore.js';
 import { app, targetName, useApplication } from './application.js';
@@ -296,8 +298,8 @@ async function buildHello(event) {
 function recipesPage() {
   const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
   const sample = hello ? 'Open Hello' : 'Build Hello sample';
-  const sampleAvailable = hello ? !hello.archived : !baseById(zero).archived && !sourceById(zero).archived;
-  const actions = [state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const sampleAvailable = hello ? !hello.archived : state.bases.some(b => b.id === zero && !b.archived) && !sourceById(zero)?.archived;
+  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
       (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
@@ -316,8 +318,7 @@ function recipesPage() {
   });
   view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
     rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
-      : node('section', { class: 'empty' }, node('h2', {}, 'No active recipes'),
-        state.recipes.length ? link('Find deleted recipes in Trash', directions('trash')) : null));
+      : firstRecipe({ node, link, p, state }, state.settings.templates.hello && sampleAvailable));
 }
 
 function duplicate(recipe) {
@@ -485,7 +486,7 @@ function trashPage() {
   view.replaceChildren(heading('Trash', 'Restore items to make them available in Studio again.', [empty]), contents);
 }
 
-function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null) {
+function browsePackages(source, selection = null, onSelectionChange = () => {}, inspect = null, selectionAction = null) {
   if (cloudWorkspace && source.kind === 'Folder')
     return p('This source uses a folder on a self-hosted worker. Upload the packages or connect a NuGet feed instead.', 'hint');
   const manage = !inspect && !selection && source.kind === 'Offline' && !source.builtIn && !source.archived;
@@ -537,7 +538,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
     node('div', { class: 'catalog-tools' }, query,
       node('label', { class: 'check' }, prerelease, 'Include prerelease versions'),
       button('Find exact ID', () => { searchFromStart(); showVersions(query.value.trim()); })),
-    selection ? selectedDetails : null,
+    selection ? node('div', { class: 'catalog-choice' }, selectedDetails, selectionAction) : null,
     versionPanel,
     message, error, retry, empty,
     node('div', { class: 'table-panel' },
@@ -596,7 +597,7 @@ function browsePackages(source, selection = null, onSelectionChange = () => {}, 
         updateSelection();
       });
       return node('tr', { 'data-package': index }, include ? node('td', {}, include) : null,
-        node('td', { class: 'catalog-package' }, inspect ? button(item.id, () => inspect(item), 'text-action') : item.id), node('td', {}, node('code', {}, item.version)),
+        node('td', { class: 'catalog-package' }, inspect ? button(item.id, () => inspect(selection?.get(key) ?? item), 'text-action') : item.id), node('td', {}, node('code', {}, item.version)),
         node('td', {}, node('button', { type: 'button', class: 'text-action', 'aria-label': 'Versions for ' + item.id,
           onclick: () => showVersions(item.id) }, 'Versions')));
     }));
@@ -913,7 +914,13 @@ async function recipePage(id, query, token, presetAction = null) {
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
-  const picked = !recipe && query.get('package') && query.get('version') && query.get('source');
+  const ids = query.getAll('package');
+  const versions = query.getAll('version');
+  const picked = !recipe && (ids.length || versions.length) && query.get('source');
+  if (picked && (ids.length !== versions.length || ids.some((id, i) => !id || !versions[i]) ||
+      new Set(ids.map(id => id.toLowerCase())).size !== ids.length))
+    return view.replaceChildren(heading('Incomplete selection', 'Select one version of each package in Explore.',
+      [link('Explore packages', '#/explore/packages')]));
   if (picked && !state.sources.some(item => item.id === picked && !item.archived))
     return view.replaceChildren(heading('Package source unavailable', 'Choose an active source in Explore.', [link('Explore packages', '#/explore/packages')]));
   const samplePreset = !recipe && query.get('preset') === 'hello';
@@ -1049,7 +1056,7 @@ async function recipePage(id, query, token, presetAction = null) {
     const chosenSource = sourceById(source.value);
     const sample = state.settings.package;
     const initial = useSavedSelection && recipe?.sourceId === chosenSource.id ? (recipe.packages ?? (chosenSource.builtIn ? [sample] : []))
-      : useSavedSelection && picked === chosenSource.id ? [{ id: query.get('package'), version: query.get('version') }]
+      : useSavedSelection && picked === chosenSource.id ? ids.map((id, i) => ({ id, version: versions[i] }))
       : chosenSource.builtIn ? [sample] : [];
     for (const { id, version } of initial)
       selectedVersions.set(id.toLowerCase(), { id, version });
@@ -1528,6 +1535,7 @@ function buildPage(id, token) {
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     output.details,
+    compareBuilds({ ...registryUi, formatTime, link }, build),
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
     build.push ? pushPanel(registryUi, build.push) : null,
@@ -1553,7 +1561,7 @@ function buildPage(id, token) {
     image && !build.archived ? panel('Replay in CI',
       p('Extract the CI bundle and use a runner for ' + image.platform + ' with Rivetline installed.', 'hint'),
       build.edition.composition?.hostPair ? p('The runner needs access to the pinned base images unless the bundle contains their OCI layouts.', 'hint') : null,
-      node('pre', {}, node('code', {}, 'rivetline build --recipe recipe.json \\\n  --lock distribution.lock.json --locked --output replay'))) : null
+      copyValue(registryUi, 'rivetline build --recipe recipe.json --lock distribution.lock.json --locked --output replay', 'Copy replay command')) : null
   ].filter(Boolean));
   output.restore();
   if (activeBuild(build)) scheduleBuildRefresh(token, id);

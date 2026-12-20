@@ -1,3 +1,5 @@
+import { copyValue } from './copy-value.js';
+
 const root = '#/registries';
 const path = entry => [entry.host, entry.namespace].filter(Boolean).join('/');
 const slug = name => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recipe';
@@ -120,6 +122,11 @@ export function pushPanel(ui, push) {
   const { panel, p, node, status } = ui;
   return panel('Registry push', node('div', { class: 'pills action-foot' }, status(push.status), p(push.registry.name)),
     push.message ? p(push.message, 'form-error') : null,
-    ...push.images.map(image => node('div', { class: 'push-preview action-foot' }, node('code', {}, image.reference),
-      image.digest ? p('Verified · ' + image.digest, 'hint') : p('Remote digest unconfirmed', 'hint'))));
+    ...push.images.map(image => {
+      const confirmed = image.digest && image.reference.endsWith(':' + push.tag);
+      const pinned = confirmed ? image.reference.slice(0, -push.tag.length - 1) + '@' + image.digest : null;
+      return node('div', { class: 'push-preview action-foot' }, node('code', {}, image.reference),
+        pinned ? p('Verified digest', 'hint') : p(image.digest ? 'Verified · ' + image.digest : 'Remote digest unconfirmed', 'hint'),
+        pinned ? copyValue(ui, pinned, 'Copy pinned reference') : null);
+    }));
 }
