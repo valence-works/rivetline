@@ -24,6 +24,17 @@ internal sealed partial class Workspace
 
     // Only expose the exact bytes that passed the receiving worker's validation. A new review retires the previous download.
     internal async Task<object> PrepareBundleAsync(HttpRequest request, CancellationToken token)
+        => await PrepareExportAsync(async (inputs, ct) =>
+        {
+            var fromFolder = request.HasFormContentType;
+            var draft = fromFolder ? await ReadFolderAsync(request, inputs, ct)
+                : await ReadDraftAsync(request.Body, ct);
+            var source = fromFolder ? OpenBundleSource(inputs) : this;
+            return (source, source.PlanBundle(draft, fromFolder));
+        }, token);
+
+    private async Task<object> PrepareExportAsync(
+        Func<string, CancellationToken, Task<(Workspace Source, BundlePlan Plan)>> prepare, CancellationToken token)
     {
         await applicationGate.WaitAsync(token);
         var id = Guid.NewGuid();
@@ -34,12 +45,7 @@ internal sealed partial class Workspace
         {
             if (string.IsNullOrEmpty(PlannerRevision)) throw new ArgumentException("Connect the trusted planner before creating a bundle.");
             Directory.CreateDirectory(scratch);
-            var fromFolder = request.HasFormContentType;
-            var inputs = Path.Combine(scratch, "inputs");
-            var draft = fromFolder ? await ReadFolderAsync(request, inputs, token)
-                : await ReadDraftAsync(request.Body, token);
-            var source = fromFolder ? OpenBundleSource(inputs) : this;
-            var plan = source.PlanBundle(draft, fromFolder);
+            var (source, plan) = await prepare(Path.Combine(scratch, "inputs"), token);
             await source.PackApplicationAsync(plan, archive, token);
             var check = Path.Combine(scratch, "verify");
             var manifest = await ExtractApplicationAsync(archive, check, token);

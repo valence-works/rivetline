@@ -10,6 +10,12 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## From a first build to CI
+
+Choose **Recipes → Customize Hello** for a first build without credentials. Once the build is verified, download its CI bundle and open **Replay in CI → Set up a build pipeline**. The [pipeline guide](studio.md#replay-a-studio-build-in-ci) covers GitHub Actions and Azure DevOps. Use a private repository that can hold the package files. Use the publishing instructions on the build to promote the original archives from your own runner.
+
+Direct Git editing and registry publishing run in self-hosted Studio. Cloud Preview keeps those credentials in your own pipeline. The Azure Preview deployment requests a worker when you press **Build image**. Opening review does not start a VM in this configuration.
+
 ## Prepare a worker during review
 
 Open a saved recipe and select **Review build**. When predictive provisioning is enabled, Studio can reserve a new Azure VM while you check the recipe. **Build image** works immediately, even while the worker is starting. Review alone never submits a build task, uploads recipe inputs or consumes a build credit. Azure charges for the VM while it runs.

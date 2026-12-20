@@ -64,6 +64,10 @@ try
         Check(settings.GetProperty("applicationBundles").GetBoolean() == bundles &&
               HasRoute(app, "/api/application-bundles") == bundles &&
               HasRoute(app, "/api/application-bundles/authoring") == bundles &&
+              HasRoute(app, "/api/application-bundles/hosts") == bundles &&
+              HasRoute(app, "/api/application-bundles/discover") == bundles &&
+              HasRoute(app, "/api/application-bundles/create") == bundles &&
+              HasRoute(app, "/api/application-bundles/review-export/{id:guid}") == bundles &&
               HasRoute(app, "/api/application-bundles/prepare") == bundles &&
               HasRoute(app, "/api/application-bundles/download/{id:guid}") == bundles &&
               HasRoute(app, "/api/application-bundles/review") == bundles &&
@@ -74,6 +78,8 @@ try
               settings.GetProperty("runtimeValidation").GetBoolean() == validation, "Worker settings disagree with routes");
         Check(HasRoute(app, "/api/editions/{id:guid}/builds"), "Assembly requires no optional features");
         _ = app.Services.GetRequiredService<BuildQueue>();
+        if (git && !registry && !validation && !bundles)
+            GitRecipeCheck.Run(workspace, root.FullName);
         if (!git && !registry && !validation && !bundles)
             await CheckDisabledRestartAsync(app, workspace);
     }
@@ -211,6 +217,8 @@ async Task CheckApplicationBundlesAsync()
     var planner = Path.Combine(root.FullName, "test-planner");
     builder.Configuration["RIVETLINE_WORKSPACE"] = folder;
     builder.Configuration["RIVETLINE_KEELCHART"] = planner;
+    var contracts = Path.Combine(root.FullName, "trusted-hosts");
+    builder.Configuration["RIVETLINE_HOST_CONTRACTS"] = contracts;
     await using var worker = StudioHosting.Build(builder);
     var workspace = worker.Services.GetRequiredService<Workspace>();
     Check(JsonSerializer.SerializeToElement(workspace.BundleStatus()).GetProperty("plannerRevision").ValueKind == JsonValueKind.Null,
@@ -219,6 +227,28 @@ async Task CheckApplicationBundlesAsync()
     Directory.CreateDirectory(Path.Combine(planner, "cli"));
     File.WriteAllText(Path.Combine(planner, "cli", "keelchart.dll"), "");
     File.WriteAllText(Path.Combine(planner, "revision"), "trusted");
+    var definition = Path.Combine(contracts, "reports");
+    var host = Directory.CreateDirectory(Path.Combine(definition, "api"));
+    var image = "registry.example.com/test/reports@sha256:" + new string('a', 64);
+    var contract = new HostContract("Reports", new("https://example.com/reports", new string('a', 40)), ["linux/amd64"],
+        new() { ["primary"] = "https://example.com/index.json" }, [new("api", "API", image, "app/packages", [], [])],
+        "api", "features.json", "reports", "app/assets", null, new());
+    File.WriteAllText(Path.Combine(definition, "contract.json"), JsonSerializer.Serialize(contract, JsonSerializerOptions.Web));
+    var dockerfile = Path.Combine(host.FullName, "Dockerfile");
+    File.WriteAllText(dockerfile, "FROM rivetline-base");
+    Reject<ArgumentException>(() => workspace.MatchHosts("registry.example.com/test/reports:latest"));
+    Reject<ArgumentException>(() => workspace.MatchHosts(image.Replace("reports", "other")));
+    var match = JsonSerializer.SerializeToElement(workspace.MatchHosts(image), JsonSerializerOptions.Web);
+    Check(match.GetProperty("product").GetString() == "Reports" && workspace.PackageSources().Count == 0,
+        "An exact digest lookup must be generic and side-effect free");
+    var selection = new HostSelection(image, "linux/amd64", new() { ["primary"] = Guid.Empty },
+        new() { ["api"] = "API" }, match.GetProperty("revision").GetString()!);
+    Reject<ArgumentException>(() => workspace.DiscoverHostsAsync(selection with { Platform = "linux/arm64" }, default).GetAwaiter().GetResult());
+    Reject<ArgumentException>(() => workspace.DiscoverHostsAsync(selection with { Sources = new() }, default).GetAwaiter().GetResult());
+    File.AppendAllText(dockerfile, "\nENV UPDATE=true");
+    Reject<ArgumentException>(() => workspace.DiscoverHostsAsync(selection, default).GetAwaiter().GetResult());
+    Reject<ArgumentException>(() => workspace.ReviewExportAsync(Guid.NewGuid(), default).GetAwaiter().GetResult());
+    Check(workspace.PackageSources().Count == 0, "Invalid or stale selection registered a source");
     var review = Path.Combine(folder, ".application-review");
     Directory.CreateDirectory(review);
     var exports = Path.Combine(folder, ".application-exports");
@@ -338,6 +368,7 @@ static void CheckWorkerFeatures(WebApplication app, bool git, bool registry, boo
     var hosted = services.GetServices<IHostedService>().ToArray();
     Check(HasRoute(app, "/api/git-repositories") == git &&
           HasRoute(app, "/api/git-repositories/{id:guid}/recipe") == git &&
+          HasRoute(app, "/api/git-repositories/builds/{buildId:guid}") == git &&
           (services.GetService<GitRecipes>() is not null) == git, "Git Sync composition");
     Check(HasRoute(app, "/api/registries") == registry &&
           HasRoute(app, "/api/registries/{id:guid}/browse") == registry &&

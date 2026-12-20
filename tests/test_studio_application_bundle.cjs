@@ -59,9 +59,15 @@ const assert = require('node:assert/strict');
     await page.getByText('Installed', { exact: true }).waitFor();
     await screenshot('installed');
     const { installed } = await api('application-bundles');
-    assert.equal(installed.variants.length, 2);
+    const authored = process.argv.includes('--authored');
+    assert.equal(installed.variants.length, authored ? 1 : 2);
+    if (authored) {
+      assert.deepEqual(installed.variants[0].targets.map(t => t.packages), [156, 2]);
+      assert.deepEqual(installed.contributions, ['Recurring workflow starts', 'Timer activity']);
+      assert.deepEqual(await api('package-sources'), []);
+    }
     assert.equal(installed.capability, 'Scheduling');
-    assert.equal((await api('host-pairs'))[0].registered, true);
+    if (!authored) assert.equal((await api('host-pairs'))[0].registered, true);
     assert.ok((await api('presets')).some(item => item.composition.includeReference));
     if (installed.templates.includes('Clean Foundation starter')) {
       const options = await api('application-bundles/authoring');
@@ -77,33 +83,37 @@ const assert = require('node:assert/strict');
     await page.getByLabel('Search features').waitFor();
     assert.equal(await importLink.count(), 0);
     await page.getByRole('link', { name: 'Application', exact: true }).click();
-    await page.getByRole('link', { name: 'Create recipe' }).click();
-    await page.getByText('Elsa Core + Scheduling', { exact: true }).click();
-    await screenshot('templates');
-    await button('Continue').click();
-    await page.getByLabel('Recipe name').fill('Scheduling from application bundle');
-    assert.ok(await page.locator('.pilot-choice input').first().isChecked());
-    await button('Review recipe').click();
-    await button('Save recipe').waitFor();
-    await screenshot('composition');
-    await button('Save recipe').click();
-    await button('Review build').waitFor();
-    if (process.argv.includes('--build')) {
-      await button('Review build').click();
-      await button('Approve and build').click();
-      await page.waitForURL(/builds\/[0-9a-f-]{36}$/);
-      const id = page.url().split('/').at(-1);
-      console.log('Build', id);
-      for (let i = 0; i < 180; i++) {
-        const job = await api('builds/' + id);
-        if (!['Running', 'Queued'].includes(job.status)) {
-          assert.equal(job.status, 'Verified', JSON.stringify(job.failure));
-          assert.deepEqual(job.receipt.targets.map(t => t.name).sort(), ['server', 'studio']);
-          console.log(job.receipt.targets.map(t => [t.name, t.packages.length, t.imageManifestDigest]));
-          break;
+    for (const extended of authored ? [true, false] : [true]) {
+      if (!extended) await page.goto(url + '/#/applications');
+      await page.getByRole('link', { name: 'Create recipe' }).click();
+      await page.getByText(extended ? 'Elsa Core + Scheduling' : 'Elsa Core', { exact: true }).click();
+      await screenshot('templates');
+      await button('Continue').click();
+      await page.getByLabel('Recipe name').fill((extended ? 'Scheduling' : 'Core') + ' from application bundle');
+      assert.equal(await page.locator('.pilot-choice input').first().isChecked(), extended);
+      await button('Review recipe').click();
+      await button('Save recipe').waitFor();
+      await screenshot('composition');
+      await button('Save recipe').click();
+      await button('Review build').waitFor();
+      if (process.argv.includes('--build')) {
+        await button('Review build').click();
+        await button('Approve and build').click();
+        await page.waitForURL(/builds\/[0-9a-f-]{36}$/);
+        const id = page.url().split('/').at(-1);
+        console.log('Build', id);
+        for (let i = 0; i < 180; i++) {
+          const job = await api('builds/' + id);
+          if (!['Running', 'Queued'].includes(job.status)) {
+            assert.equal(job.status, 'Verified', JSON.stringify(job.failure));
+            assert.deepEqual(job.receipt.targets.map(t => t.name).sort(), ['server', 'studio']);
+            if (authored) assert.deepEqual(job.receipt.targets.map(t => t.packages.length), [extended ? 157 : 156, 2]);
+            console.log(job.receipt.targets.map(t => [t.name, t.packages.length, t.imageManifestDigest]));
+            break;
+          }
+          assert.ok(i < 179, 'Build timeout');
+          await page.waitForTimeout(1500);
         }
-        assert.ok(i < 179, 'Build timeout');
-        await page.waitForTimeout(1500);
       }
     }
     assert.deepEqual(errors, []);

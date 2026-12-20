@@ -1,3 +1,4 @@
+import { applicationDesigner } from './application-designer.js';
 import { bundleCreator } from './bundle-creator.js';
 
 export async function applicationBundles(ui, current, creating) {
@@ -70,7 +71,9 @@ export async function applicationBundles(ui, current, creating) {
     page.querySelector('h1').focus({ preventScroll: true });
   }
 
-  if (creating && info.plannerRevision) return bundleCreator(ui, current, info, describe, page);
+  if (creating === 'create' && info.plannerRevision && !info.pending && !info.mounted && !info.installed)
+    return applicationDesigner(ui, current, page, describe, review);
+  if (creating === 'new' && info.plannerRevision) return bundleCreator(ui, current, info, describe, page);
 
   if (info.installed || info.mounted) {
     page.append(title('Application', info.mounted ? 'Your worker operator manages this application.' : 'These templates and capabilities are available in this workspace.'));
@@ -80,7 +83,7 @@ export async function applicationBundles(ui, current, creating) {
     return;
   }
   if (info.pending) return review(info.pending);
-  page.append(title('Import an application', 'Add recipe templates, capabilities and pinned build inputs together.'));
+  page.append(title('Application', 'Define the hosts, capabilities and recipe templates for this workspace.'));
   if (!info.plannerRevision) return page.append(setup());
 
   const file = node('input', { type: 'file', accept: '.zip,application/zip', 'aria-label': 'Application bundle' });
@@ -105,7 +108,9 @@ export async function applicationBundles(ui, current, creating) {
     error.textContent = tooBig ? 'Choose a ZIP smaller than 2 GiB.' : '';
     submit.disabled = !selected || tooBig;
   };
-  page.append(panel('Application bundle', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),
+  page.append(panel('Start with your base images', p('Connect package feeds, discover features and turn your choices into a reusable application.'),
+    actions(primaryLink('Create application', '#/applications/create'))),
+    panel('Import an application', p('Choose a Rivetline application ZIP from a publisher you trust. You can inspect the contents before installing.', 'hint'),
     node('div', { class: 'bundle-picker' }, file, p('ZIP file · Up to 2 GiB', 'hint')),
     error, actions(submit, progress)),
     p('Already have a workspace backup? Install its application first, then restore your recipes and connections.', 'hint'),

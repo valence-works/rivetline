@@ -7,16 +7,43 @@ internal sealed record GitLinkInput(string Remote, string Branch, string Folder,
 internal sealed record GitLink(Guid Id, string Remote, string Branch, string Folder, bool Authenticated);
 internal sealed record GitFolder(string Revision, string[] Recipes);
 internal sealed record GitRecipe(string Revision, string Path, string Content);
-internal sealed record GitRecipeChange(string Revision, string Path, string Content, string Message, bool Create = false);
-internal sealed class GitBranchChangedException() : ArgumentException("The remote branch changed. Open the latest recipe and apply your draft to it.");
+internal sealed record GitRecipeChange(string Revision, string Path, string Content, string Message, bool Create = false, Guid? SourceBuildId = null);
+internal sealed class GitBranchChangedException() : ArgumentException("The branch changed. Review the latest revision before committing your draft.");
 
-internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
+internal sealed record GitBuildRecipe(string Name, string Content, string RecipeSha256);
+
+internal sealed partial class Workspace
+{
+    internal GitBuildRecipe ReadGitBuildRecipe(Guid id)
+    {
+        lock (edits)
+        {
+            var build = Build(id);
+            if (build.Archived || build.Status != BuildStatus.Verified || build.Receipt is null)
+                throw new ArgumentException("Choose a verified build outside Trash.");
+            // Preserve the actual UTF-8 bytes that the lock binds, including whitespace and line endings.
+            var path = Path.Combine(Input(id), "recipe.json");
+            if (!File.Exists(path)) throw new ArgumentException("The saved recipe is no longer available.");
+            using var stream = File.OpenRead(path);
+            if (stream.Length > GitRecipes.GitRecipeLimit)
+                throw new ArgumentException("Choose a build with a recipe up to 256 KiB.");
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            if (hash != build.Receipt.RecipeSha256)
+                throw new ArgumentException("The saved recipe no longer matches the build receipt.");
+            return new GitBuildRecipe(build.Edition.Name, Encoding.UTF8.GetString(bytes), hash);
+        }
+    }
+}
+
+internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets, Workspace workspace)
 {
     private readonly object edits = new();
     private readonly string root = Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace");
     private readonly FeedSecrets gitSecrets = secrets is FeedSecrets local ? local.ForGit() :
         throw new InvalidOperationException("Git sync requires local credential storage.");
-    private const int GitRecipeLimit = 256 * 1024;
+    internal const int GitRecipeLimit = 256 * 1024;
     private static readonly Regex GitName = new(@"\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z", RegexOptions.CultureInvariant);
     private string GitLinksDirectory => Path.Combine(root, "git-links");
     private string GitLinkPath(Guid id) => Path.Combine(GitLinksDirectory, id.ToString("N") + ".json");
@@ -57,12 +84,16 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
         return GitPath(branch);
     }
 
+    internal static bool IsRecipe(string path) =>
+        Path.GetFileName(path).Equals("recipe.json", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".recipe.json", StringComparison.OrdinalIgnoreCase);
+
     private static string RecipePath(GitLink link, string path)
     {
         GitPath(path);
-        if (!path.EndsWith(".recipe.json", StringComparison.OrdinalIgnoreCase) ||
+        if (!IsRecipe(path) ||
             (link.Folder.Length != 0 && !path.StartsWith(link.Folder + "/", StringComparison.Ordinal)))
-            throw new ArgumentException("Choose a .recipe.json file in the linked recipe folder.");
+            throw new ArgumentException("Choose recipe.json or a .recipe.json file in the linked folder.");
         return path;
     }
 
@@ -113,7 +144,7 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
             string[] filter = link.Folder.Length == 0 ? [] : ["--", link.Folder + "/"];
             var entries = await git.RunAsync(["ls-tree", "-r", "-z", "--full-tree", head, .. filter], exact: true);
             var recipes = entries.Split('\0', StringSplitOptions.RemoveEmptyEntries)
-                .Select(ParseGitEntry).Where(entry => entry is not null && entry.Path.EndsWith(".recipe.json", StringComparison.OrdinalIgnoreCase))
+                .Select(ParseGitEntry).Where(entry => entry is not null && IsRecipe(entry.Path))
                 .Select(entry => entry!.Path).Order(StringComparer.Ordinal).Take(251).ToArray();
             if (recipes.Length > 250) throw new ArgumentException("Link a more specific folder to browse up to 250 recipe files.");
             return new GitFolder(head, recipes);
@@ -131,6 +162,8 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
     {
         var link = GetGitLink(id);
         var path = RecipePath(link, change.Path);
+        if (change.SourceBuildId is { } buildId && (!change.Create || workspace.ReadGitBuildRecipe(buildId).Content != change.Content))
+            throw new ArgumentException("A verified build can only create a new file with the exact recipe you reviewed.");
         if (change.Content is null || Encoding.UTF8.GetByteCount(change.Content) > GitRecipeLimit ||
             change.Message is not { Length: > 0 and <= 200 } || string.IsNullOrWhiteSpace(change.Message) ||
             change.Message.Any(char.IsControl))
@@ -292,8 +325,9 @@ internal sealed class GitRecipes(IConfiguration config, IFeedSecrets secrets)
             catch (CommandFailure)
             {
                 var current = await RunAsync(["ls-remote", "--refs", "--", link.Remote, "refs/heads/" + link.Branch]);
-                if (!current.StartsWith(commit + "\t", StringComparison.Ordinal))
-                    throw new ArgumentException("Git rejected the push. Check the latest branch revision, token access and branch rules.");
+                if (current.StartsWith(commit + "\t", StringComparison.Ordinal)) return;
+                if (!current.StartsWith(parent + "\t", StringComparison.Ordinal)) throw new GitBranchChangedException();
+                throw new ArgumentException("Git rejected the push. Check token access and branch rules.");
             }
         }
     }

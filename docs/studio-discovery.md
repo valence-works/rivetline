@@ -23,6 +23,20 @@ After saving, browse repositories or look up a known repository. Some accounts c
 
 The local worker protects saved credentials. BuildKit needs its own pull access for private bases. Publishing requires separate write permission and an explicit [push action](studio.md#push-verified-images-to-a-container-registry).
 
+## Start a recipe with several packages
+
+If manual composition is enabled, open **Explore → Packages**. Choose a feed and check the packages you want. Search and paging preserve your selection within that source. Use **Versions → Use this version** for a specific pin. Expand the selection count to review or remove items.
+
+Select **Create recipe from selection**. The guide carries the source, IDs and exact versions into a draft. Choose a base and platform, then review the recipe. Studio keeps your choices separate for each source while you switch between them in Explore or within the draft. Only the active source supplies your direct selections. Leaving the page or reloading it clears unsaved changes.
+
+### Trace a dependency
+
+Use **Resolve dependencies with NuGet** to include the required archives. Studio enables it by default for a new recipe from a NuGet feed. Choose the framework your base host expects. Configure [trusted package sources](studio.md#review-a-private-package-and-its-public-dependencies) to let NuGet use other feeds for dependencies.
+
+Choose **Review recipe** and filter by package name, role or source. Open a dependency to see one shortest path from a selected package, all immediate parents with their version constraints, and the archive’s SHA-512 hash. A package you selected directly still shows the other packages that require it. The list shows up to 20 results per page. **Approve resolution** covers the entire result across all pages and filters.
+
+If NuGet cannot find a dependency, select **Set trusted dependency sources** on the failed review, check the package ID or prefix against its feed, save the rules, then select **Review dependencies**. This keeps your package selections. For a version conflict, use **Back** and select compatible package versions. Existing approvals keep their archived bytes until you explicitly resolve and approve a new set.
+
 ## Find out what a package provides
 
 In self-hosted Studio, [connect a mounted folder](studio.md#browse-a-mounted-folder) to explore packages on your worker. **Connected** means the worker could read the folder. If it becomes unavailable, check the mount and permissions, then choose **Retry search**.
