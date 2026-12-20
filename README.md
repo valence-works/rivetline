@@ -10,6 +10,8 @@ Rivetline builds a distribution of named OCI images from one recipe and one pack
 
 In local Studio, you can [create, export and import application bundles](docs/studio.md#application-bundles) with templates, presets, host mappings and pinned build inputs. An optional [application profile](docs/studio.md#application-profiles) lets Studio users select a preset, add capabilities and review the resulting images with Keelchart. Manual package and feature choices live under **Advanced**. The build SDK and CLI work independently of Keelchart.
 
+The [1.1 source build](docs/recipe-and-lock.md#declarative-targets-in-11) supports declarative assembly without a Dockerfile, curated local packages, Git provenance and verified local Docker import.
+
 Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.0.0) in your repository. Skip the first command if you already have a tool manifest.
 
 ```sh

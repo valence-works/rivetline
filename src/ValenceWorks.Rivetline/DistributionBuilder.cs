@@ -69,18 +69,38 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                 "The default lock already exists. Supply it explicitly to replay into a new output directory.");
 
         var (recipe, recipeHash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(recipePath, token));
+        var dynamicRevision = recipe.Source?.Revision == "git";
+        if (dynamicRevision)
+        {
+            var revision = request.Revision ?? await Command.RunAsync("git", ["rev-parse", "--verify", "HEAD"],
+                recipeDirectory, token, captureOutput: true);
+            recipe = recipe with { Source = recipe.Source! with { Revision = revision } };
+        }
+        else if (request.Revision is not null && request.Revision != recipe.Source?.Revision)
+            throw new BuildInputException(DistributionFailureCategory.InvalidInput, "A pinned source revision cannot be overridden.");
         ValidateRecipe(recipe);
+        var tags = DockerLoader.Tags(request, recipe);
+        if (recipe.ApplicationProfile is { } profile)
+        {
+            var plans = await DistributionFiles.ReadAsync<Profile>(Path.GetFullPath(profile, recipeDirectory), token);
+            if (plans.Assembly is null || recipe.Targets.Any(t => t.Assembly != null ||
+                !plans.Assembly.TryGetValue(t.Name, out var plan) || plan == null))
+                throw new BuildInputException(DistributionFailureCategory.InvalidInput, "The application profile must define assembly for each target exactly once.");
+            recipe = recipe with { Targets = recipe.Targets.Select(t => t with { Assembly = plans.Assembly[t.Name] }).ToArray() };
+        }
+        var lockRevision = dynamicRevision ? recipe.Source!.Revision : null;
         DistributionLock? known = null;
         string? knownHash = null;
         if (File.Exists(lockPath))
             (known, knownHash) = DistributionFiles.ReadSnapshot<DistributionLock>(await File.ReadAllBytesAsync(lockPath, token));
-        if (known is not null && (known.SchemaVersion != Version || known.RecipeSha256 != recipeHash ||
+        if (known is not null && (known.SchemaVersion != Version || known.RecipeSha256 != recipeHash || known.Revision != lockRevision ||
             known.Targets is null || !known.Targets.Select(item => item?.Name).SequenceEqual(recipe.Targets.Select(item => item.Name))))
             throw new BuildInputException(DistributionFailureCategory.Integrity, "The existing distribution lock does not match the recipe.");
 
         foreach (var target in recipe.Targets)
         {
-            foreach (var source in new[] { target.Context, target.BaseLayout, target.PackageFeed }.OfType<string>())
+            var directories = (target.PackageSources ?? []).Where(s => s is { Image: null }).Select(s => s.Directory);
+            foreach (var source in directories.Append(target.Context).Append(target.BaseLayout).Append(target.PackageFeed).OfType<string>())
             {
                 var path = Path.GetFullPath(source, recipeDirectory);
                 if (Within(output, path) || Within(path, output) || Within(lockPath, path))
@@ -106,7 +126,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             var planned = await PrepareAllAsync(recipe, known, recipeDirectory, workspace, state, token);
             state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
             var lockHash = knownHash ?? await DistributionFiles.WriteNewAsync(lockPath,
-                new DistributionLock(Version, recipeHash, planned.Select(item => item.Lock).ToArray()), token);
+                new DistributionLock(Version, recipeHash, planned.Select(item => item.Lock).ToArray(), lockRevision), token);
             await VerifyInputsAsync();
 
             state.Enter(DistributionBuildPhase.Assembly, DistributionFailureCategory.Assembly);
@@ -115,6 +135,15 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             foreach (var target in planned)
                 receipts.Add(await BuildTargetAsync(target, toolchain.Builder, state, token));
 
+            if (request.Load)
+            {
+                foreach (var (target, receiptItem) in planned.Zip(receipts))
+                {
+                    state.Enter(DistributionBuildPhase.DockerImport, DistributionFailureCategory.Assembly, target.Recipe.Name);
+                    await DockerLoader.LoadAsync(target.Workspace, receiptItem, tags[target.Recipe.Name], token);
+                }
+            }
+
             state.Enter(DistributionBuildPhase.Completion, DistributionFailureCategory.Output);
             await VerifyInputsAsync();
             foreach (var target in planned)
@@ -122,7 +151,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                     Path.Combine(output, target.Recipe.Name + ".oci.tar"));
             var builderVersion = typeof(DistributionBuilder).Assembly
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
-            var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source, receipts, toolchain);
+            var receipt = new DistributionBuildReceipt(Version, builderVersion, recipeHash, lockHash, recipe.Source!, receipts, toolchain);
             var receiptPath = Path.Combine(output, "build-receipt.json");
             var result = new DistributionBuildResult(lockPath, receiptPath, receipt);
             deleteWorkspace(workspace);
@@ -168,7 +197,13 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
                 throw new InvalidOperationException($"Target '{target.Name}' differs from its distribution lock.");
             var directory = Directory.CreateDirectory(Path.Combine(workspace, target.Name)).FullName;
             var context = Path.Combine(directory, "context");
-            var contextHash = await DistributionFiles.SnapshotAsync(Path.GetFullPath(target.Context, recipeDirectory), context, token);
+            state.Enter(DistributionBuildPhase.PackageResolution, DistributionFailureCategory.Resolution, target.Name);
+            var packageDirectory = Path.Combine(directory, "packages");
+            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token);
+            state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput, target.Name);
+            var input = target.Assembly is null ? Path.GetFullPath(target.Context, recipeDirectory) :
+                await AssemblyContext.PrepareAsync(target, recipeDirectory, directory, packages, token);
+            var contextHash = await DistributionFiles.SnapshotAsync(input, context, token);
             if (prior is not null && prior.ContextSha256 != contextHash)
                 throw new BuildInputException(DistributionFailureCategory.Integrity, "The assembly context changed since the distribution was locked.");
             var dockerfilePath = Path.Combine(context, "Dockerfile");
@@ -176,9 +211,6 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             if (FromInstruction().Matches(dockerfile).Count != 1 || !BaseInstruction().IsMatch(dockerfile) ||
                 FrontendInstruction().IsMatch(dockerfile))
                 throw new InvalidOperationException($"Target '{target.Name}' must use one FROM rivetline-base and Docker's bundled frontend.");
-            state.Enter(DistributionBuildPhase.PackageResolution, DistributionFailureCategory.Resolution, target.Name);
-            var packageDirectory = Path.Combine(directory, "packages");
-            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token);
             var baseLayout = target.BaseLayout is null ? null : Path.GetFullPath(target.BaseLayout, recipeDirectory);
             staged.Add(new PreparedTarget(target, new TargetLock(target.Name, target.Platform,
                 prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout, ""));
@@ -326,6 +358,9 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
         name.EndsWith(".oci.tar", StringComparison.OrdinalIgnoreCase);
 
     private static bool SamePath(string path, string other) => Path.GetRelativePath(path, other) == ".";
+    // Existing application profiles contain additional Studio-specific sections.
+    [System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Skip)]
+    private sealed record Profile(Dictionary<string, AssemblyPlan> Assembly);
     private sealed record PreparedTarget(TargetRecipe Recipe, TargetLock Lock, string Workspace, string? BaseLayout,
         string BasePlatformDigest);
 
@@ -340,6 +375,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder
             DistributionBuildPhase.PackageResolution => "The package inputs could not be resolved or verified.",
             DistributionBuildPhase.BaseResolution => "The pinned base image could not be resolved or verified.",
             DistributionBuildPhase.Assembly => "The OCI assembly or build tool configuration failed.",
+            DistributionBuildPhase.DockerImport => "Docker import failed. Check Skopeo, Docker and the local tag.",
             DistributionBuildPhase.ArtifactVerification => "The exported OCI image is incomplete or inconsistent.",
             _ => "The output could not be written or finalized."
         };

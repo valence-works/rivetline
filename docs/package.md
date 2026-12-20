@@ -2,7 +2,7 @@
 
 Build one or more Linux OCI images from a recipe. Rivetline resolves NuGet packages, locks the package bytes and assembly inputs, and verifies each archive before committing a distribution receipt.
 
-Use the .NET 10 SDK and Docker Buildx with an OCI exporter. Start with a trusted recipe and Dockerfile. Each build needs an empty output directory.
+Use the .NET 10 SDK and Docker Buildx with an OCI exporter. Use a trusted recipe with a declarative assembly plan or a Dockerfile. For local Docker import add `--load` and install Skopeo. Each build needs an empty output directory.
 
 ## Command line
 
