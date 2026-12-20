@@ -74,7 +74,7 @@ async function api(path, body, signal) {
   } : { signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || 'Studio could not complete this request.');
+    throw Object.assign(new Error(error.error || 'Studio could not complete this request.'), { status: response.status });
   }
   return response.json();
 }
@@ -998,7 +998,7 @@ async function recipePage(id, query, token, presetAction = null) {
     reviewNext.hidden = !!recipe && !needsReview;
     control.hidden = editing && !needsReview;
     if (needsReview && matches(review) && !resolving) control.hidden = true;
-    submit.disabled = !canBuild || saving;
+    submit.disabled = !canBuild || saving || (buildBlocked && !needsReview);
     submit.value = needsReview ? 'review' : 'build';
     submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
       : ready ? 'Build reviewed packages' : 'Build image';
@@ -1122,7 +1122,7 @@ async function recipePage(id, query, token, presetAction = null) {
       if (!action.disabled) form.requestSubmit(action);
     }
   });
-  let editing = false, reviewing = false, initialized = false, saving = false;
+  let editing = false, reviewing = false, initialized = false, saving = false, buildBlocked = false;
 
   function imageSummary() {
     const startupInput = startup.input();
@@ -1141,6 +1141,7 @@ async function recipePage(id, query, token, presetAction = null) {
   }
 
   function overview() {
+    buildBlocked = false;
     editing = reviewing = false;
     journey(ui, 0, recipe.name, 'Saved recipe',
       node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit),
@@ -1181,14 +1182,22 @@ async function recipePage(id, query, token, presetAction = null) {
         if (!hint.isConnected || saving) return;
         review = await api(path);
       }
-    } catch {
-      // Preparation is optional. The normal build request still enforces capacity.
+    } catch (failure) {
+      // A rejected recipe or workspace cannot build on demand either.
+      if (failure.status === 400 && hint.isConnected) {
+        buildBlocked = true;
+        hint.remove();
+        error.textContent = failure.message + ' Go back and reopen Review build to check again.';
+        updateReview();
+        return;
+      }
     }
     hint.textContent = fallback;
   }
 
   async function showReview() {
     reviewing = true;
+    buildBlocked = false;
     error.textContent = '';
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
     const prepare = cloudWorkspace && recipe && !editing && state.settings.predictiveWorkers;
@@ -1207,7 +1216,7 @@ async function recipePage(id, query, token, presetAction = null) {
   }, true);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (resolving || saving) return;
+    if (resolving || saving || (buildBlocked && !editing && event.submitter?.value !== 'review')) return;
     if (editing && event.submitter === submit && submit.value !== 'review') return;
     if (!reviewing && (event.submitter !== save || save.hidden)) {
       if (!reviewNext.disabled) await showReview();

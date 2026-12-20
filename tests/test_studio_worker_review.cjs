@@ -20,7 +20,7 @@ const { chromium } = require('playwright');
       packages: [sample], helloEnabled: true };
     const bases = [{ id: zero, builtIn: true, name: 'Stock host', reference: 'stock@sha256:' + '0'.repeat(64), platforms }];
     const requests = [];
-    let unavailable = false;
+    let rejection = 0;
     await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
     await page.route(origin + '/cloud/workspaces', route => route.fulfill({ json: [{ id: 'test', name: 'Test', role: 'Owner' }] }));
     await page.route(origin + '/api/w/test/**', route => {
@@ -28,7 +28,7 @@ const { chromium } = require('playwright');
       const path = new URL(request.url()).pathname.slice('/api/w/test/'.length);
       if (request.method() === 'POST') requests.push(path);
       if (path === 'editions/example/worker') {
-        if (unavailable) return route.fulfill({ status: 503, json: {} });
+        if (rejection) return route.fulfill({ status: rejection, json: { error: 'Preview build limit reached.' } });
         return route.fulfill({ json: { state: request.method() === 'POST' ? 'Preparing' : 'Ready',
           expiresAt: new Date(Date.now() + 120000).toISOString() } });
       }
@@ -44,11 +44,17 @@ const { chromium } = require('playwright');
     await page.getByText(/Worker ready until/).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await button('Back').click();
-    unavailable = true;
+    rejection = 400;
+    await button('Review build').click();
+    await page.getByText(/Preview build limit reached/).waitFor();
+    assert.ok(await button('Build image').isDisabled());
+    assert.equal(await page.getByText(/request a worker when you build/).count(), 0);
+    await button('Back').click();
+    rejection = 503;
     await button('Review build').click();
     await page.getByText(/request a worker when you build/).waitFor();
     assert.ok(await button('Build image').isEnabled());
-    assert.deepEqual(requests, Array(2).fill('editions/example/worker'));
+    assert.deepEqual(requests, Array(3).fill('editions/example/worker'));
     assert.deepEqual(errors, []);
     console.log('Passed predictive review, readiness, no premature build and on-demand fallback.');
   } finally { await browser.close(); }
