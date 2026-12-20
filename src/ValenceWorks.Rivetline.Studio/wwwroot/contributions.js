@@ -1,4 +1,4 @@
-import { app, targetName, primary } from './application.js';
+import { app, targetName, reviewHosts } from './application.js';
 export const contributionName = id => app.labels[id]?.title ?? id;
 const key = c => c.id + '@' + c.version;
 const home = '#/contributions';
@@ -29,6 +29,7 @@ export async function contributionsPage(ui, create, query) {
       primaryLink('Create contribution', home + '/new')]), page);
   const snapshot = await api('/composition-inspection');
   const items = await contributionList(api, snapshot);
+  const targetFor = mapping => snapshot.baseline.targets.find(t => t.host === mapping?.host)?.id ?? app.primary;
   if (!page.isConnected) return;
   if (!create) {
     const search = node('input', { type: 'search', placeholder: 'Search contributions, features or packages', 'aria-label': 'Search contributions' });
@@ -45,7 +46,7 @@ export async function contributionsPage(ui, create, query) {
         node('div', { class: 'actions' }, node('h2', {}, c.title), node('span', { class: 'status' }, c.builtin ? 'Catalog' : 'Local')),
         p(c.key, 'hint'), c.description ? p(c.description) : null,
         c.requires.length ? p('Requires ' + c.requires.map(id => titles.get(id) ?? id).join(', '), 'hint') : null,
-        m ? node('details', {}, node('summary', {}, `${app.name} · ${summary}`),
+        m ? node('details', {}, node('summary', {}, `${targetName(targetFor(m))} · ${summary}`),
           definitions([['Packages', packages.join(', ') || `Included in ${app.name}`], ['Features', m.features.join(', ') || 'None'],
             ['Settings', m.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value).join(', ') || 'None'],
             ['Package files', (m.assemblyPackages ?? m.assets.map(a => a.destination)).join(', ') || 'None']]))
@@ -68,7 +69,17 @@ export async function contributionsPage(ui, create, query) {
   const source = items.find(c => c.key === (existing || query.get('from')));
   if (existing && (!source || source.mapping)) throw new Error('Choose an unmapped contribution.');
   const original = source?.mapping;
-  let inventory = await api('/discovery' + (original?.reviewId ? '?reviewId=' + original.reviewId : ''));
+  const targets = [app.primary, ...Object.keys(app.additionalTargets ?? {})];
+  const hostPicker = node('select', {}, targets.map(t => new Option(targetName(t), t)));
+  hostPicker.value = targetFor(original);
+  const inventories = new Map(await Promise.all(targets.map(async target => [target, await api(
+    '/discovery?target=' + encodeURIComponent(target) + (target === app.primary && original?.reviewId ? '&reviewId=' + original.reviewId : ''))])));
+  let inventory = inventories.get(hostPicker.value);
+  hostPicker.onchange = () => {
+    inventory = inventories.get(hostPicker.value);
+    renderMapping();
+    refresh();
+  };
   if (!page.isConnected) return;
   const name = node('input', { value: source?.title ?? '', maxlength: 60, disabled: !!existing });
   const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -119,6 +130,8 @@ export async function contributionsPage(ui, create, query) {
   };
   const discover = sourceBrowser(ui, async (review, pkg) => {
     const next = await api('/discovery' + (review ? '?reviewId=' + review.id : ''));
+    hostPicker.value = app.primary;
+    inventories.set(app.primary, next);
     inventory = next;
     enabled.checked = true;
     renderMapping(pkg?.id);
@@ -140,12 +153,14 @@ export async function contributionsPage(ui, create, query) {
     existing ? null : node('details', {}, node('summary', {}, 'Import declaration'),
       p('Choose one JSON file from Export declaration. This fills in the fields above. You still choose how the host provides it.', 'hint'),
       node('div', { class: 'actions' }, declarationLink(node, example, 'Download example JSON'), file), fileError)),
-    panel('Host mapping', node('label', { class: 'mapping-feature' }, enabled, `Map to ${app.name} ${targetName(app.primary)}`), controls));
+    panel('Host mapping', node('label', { class: 'mapping-feature' }, enabled, 'Map to ' + app.name),
+      targets.length > 1 ? label('Target host', hostPicker) : null, controls));
   page.replaceChildren(form, node('aside', {}, panel('Preview', summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', home, 'button')))));
   let readMapping;
   function renderMapping(packageId) {
     const { features, packages, host, reviewId, graphSha256 } = inventory;
+    const original = source?.mapping?.host === host ? source.mapping : null;
     function row(value, title, detail, selected) {
       return node('label', { class: 'mapping-feature' }, node('input', { type: 'checkbox', value, checked: !!selected }),
         node('span', {}, node('code', {}, title), node('small', { class: 'hint' }, detail)));
@@ -189,7 +204,7 @@ export async function contributionsPage(ui, create, query) {
     controls.replaceChildren(p('Choose the features that provide this behavior. Studio includes their packages and required features.', 'hint'),
       existing ? discover : '', reviewId ? node('details', {}, node('summary', {}, 'Reviewed packages'),
         packages.filter(p => !p.staged).map(p => node('div', {}, p.package.id + ' ' + p.package.version))) : '',
-      node('h3', {}, `${targetName(app.primary)} features`), filter(rows, 'Filter by feature or package', packageId),
+      node('h3', {}, `${targetName(hostPicker.value)} features`), filter(rows, 'Filter by feature or package', packageId),
       node('details', {}, node('summary', {}, 'Additional packages'), ...extra),
       node('details', {}, node('summary', {}, 'Boolean settings'), filter(settings.map(s => s.row), 'Filter settings')),
       node('details', {}, node('summary', {}, 'Package assemblies'), ...assemblyPackages));
@@ -208,6 +223,8 @@ export async function contributionsPage(ui, create, query) {
     clearTimeout(timer);
     const current = ++turn;
     controls.hidden = !enabled.checked;
+    hostPicker.disabled = !enabled.checked;
+    discover.hidden = hostPicker.value !== app.primary;
     reviewed = null;
     save.disabled = true;
     error.textContent = '';
@@ -223,13 +240,8 @@ export async function contributionsPage(ui, create, query) {
       try {
         const result = await api('/contributions/preview', draft);
         if (turn !== current || !page.isConnected) return;
-        const target = primary(result.plan), base = primary(snapshot.baseline);
-        const added = target?.packages.filter(pkg => !base.packages.some(p => p.id === pkg.id));
-        summary.replaceChildren(p(target ? `Keelchart validated the ${targetName(app.primary)} plan.` : 'Save the declaration now and map it to a host later.', 'notice'),
-          target ? definitions([['Features', draft.mapping.features.join(', ') || 'None'],
-            ['Added packages', added.map(p => p.id + ' ' + p.version).join(', ') || 'None'],
-            ['Settings', target.settings.map(s => s.name + ' = ' + s.value).join(', ') || 'None'],
-            ['Package files', target.assets.map(a => a.destination).join(', ') || 'None']]) : '',
+        summary.replaceChildren(p(result.plan ? 'Keelchart validated the host plan.' : 'Save the declaration now and map it to a host later.', 'notice'),
+          ...(result.plan ? reviewHosts(ui, result.plan, snapshot.baseline) : []),
           node('details', {}, node('summary', {}, 'View declaration'), node('pre', {}, JSON.stringify(result.definition, null, 2))));
         reviewed = result.definition;
         save.disabled = false;

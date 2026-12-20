@@ -24,7 +24,7 @@ export async function hostPairsPage(ui, current) {
         definitions([
           ...Object.entries(pair.targets).map(([id, image]) => [targetName(id), node('code', {}, image)]),
           ['Target platform', pair.platform],
-          ['Source revision', node('code', {}, pair.revision)]
+          ...(pair.revision ? [['Git commit', node('code', {}, pair.revision)]] : [])
         ]),
         node('div', { class: 'actions action-foot' },
           pair.registered ? primaryLink('Create recipe', open) : register,

@@ -23,6 +23,10 @@ const { chromium } = require('playwright');
   const review = include => ({
     digest: include ? 'with-schedules' : 'baseline', addedFeatures: include ? ['Scheduler'] : [],
     removedFeatures: [], addedDependencies: [], contexts: { server: 'server-context', studio: 'studio-context' },
+    changes: Object.fromEntries(Object.keys(app.targets).map(id => [id, {
+      addedFeatures: id === 'server' && include ? ['Scheduler'] : [],
+      addedDependencies: [], removedFeatures: [], addedPackages: []
+    }])),
     plan: { reasons: [], targets: Object.keys(app.targets).map(id => ({
       id, platform, baseImage: app.images[id], packageSource: 'packages', settings: [], assets: [],
       packages: [{ id: id + '.Lib', version: '1.0.0' }], closure: id === 'server' && include ? [{ id: 'Scheduler', requires: [] }] : []

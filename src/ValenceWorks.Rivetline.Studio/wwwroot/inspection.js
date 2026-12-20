@@ -1,4 +1,4 @@
-import { app, targetName, primary } from './application.js';
+import { app, targetName, hostChanges } from './application.js';
 // Both the drawer and the standalone page inspect a fixed reference composition.
 // Only the contextual impact preview takes the editor's unsaved choices into account.
 
@@ -149,26 +149,23 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
   }
 
   function showCapability() {
-    const target = primary(plan);
-    const stock = primary(data.baseline);
-    const added = target.packages.filter(pkg => !stock.packages.some(p => p.id === pkg.id));
-    const direct = target.enabled.filter(id => !stock.enabled.includes(id));
-    const required = target.closure.filter(f => !direct.includes(f.id) && !stock.closure.some(b => b.id === f.id));
+    const changes = hostChanges(plan, data.baseline).filter(c => c.changed || rules.some(r => r.target === c.target.id));
     const impact = node('div', { class: 'inspect-impact' });
     content.replaceChildren(title(rootName), p(authored ? authored.contributions.map(contributionName).join(' · ') : app.descriptionOfCapability),
-      hint(`${app.name} · ${targetName(app.primary)} only · ` + (authored ? key : 'Catalog ' + plan.intent.catalog.revision)),
-      draft ? impact : null,
-      node('div', { class: 'inspect-group' }, node('h3', {}, authored ? `What this adds to ${app.name}` : `What ${app.capability} adds to ${app.name}`),
-        hint(added.length + ' package' + (added.length === 1 ? '' : 's') + ' · ' + direct.length + ' direct feature' + (direct.length === 1 ? '' : 's') + ' · ' + required.length + ' dependencies'),
+      hint(`${app.name} · ${changes.map(c => targetName(c.target.id)).join(' + ')} · ` + (authored ? key : 'Catalog ' + plan.intent.catalog.revision)),
+      ...(draft ? [impact] : []),
+      ...changes.map(({ target, added, direct, required }) =>
+        node('div', { class: 'inspect-group' }, node('h3', {}, 'What this adds to ' + targetName(target.id)),
+        hint(added.length + ' package' + (added.length === 1 ? '' : 's') + ' · ' + direct.length + ' direct feature' + (direct.length === 1 ? '' : 's') + ' · ' + required.length + (required.length === 1 ? ' dependency' : ' dependencies')),
         added.map(pkg => archive(target, pkg)),
-        rules.map(rule => section(contributionName(rule.contribution),
+        rules.filter(rule => rule.target === target.id).map(rule => section(contributionName(rule.contribution),
           rule.features.map(id => feature(target, id)),
           rule.settings.map(s => hint(s.name + ' = ' + s.value)),
           rule.assets.map(a => hint(a.destination)))),
-        section('Required dependencies (' + required.length + ')', required.map(f => feature(target, f.id))),
+        required.length ? section('Required dependencies (' + required.length + ')', required.map(f => feature(target, f.id))) : null,
         section('Configuration and files', p(authored ? 'Review the settings and files supplied by the mapped contributions.' : app.configuration),
           definitions([...target.settings.map(s => [s.feature, s.name + ' = ' + s.value]),
-            ...target.assets.map(a => [a.entry, a.destination])]))),
+            ...target.assets.map(a => [a.entry, a.destination])])))),
       definitions([['Capability', plan.intent.capabilities[0]], ['Mapping', mappingKey || plan.intent.mappings.id]]),
       source('View capability declaration', authored
         ? JSON.parse(data.catalog).capabilities.find(c => c.id === key) : data.catalog), source('View host mapping', data.mappings));
@@ -183,13 +180,14 @@ export async function inspectComposition(ui, scope, { draft, review, params, sna
     try {
       const custom = mappingKey || authored || draft.capabilities?.length || Object.keys(draft.features).length || draft.package != null || draft.settingOverride != null;
       const lookup = async included => {
-        if (!custom) return primary(included ? data.reference : data.baseline);
-        if (included === selected && review) return primary(review.plan);
+        if (!custom) return included ? data.reference : data.baseline;
+        if (included === selected && review) return review.plan;
         const proposed = authored ? { ...draft, capabilities: included ? [...other, authored] : other } : { ...draft, includeReference: included };
-        return primary((await api('/composition-reviews', proposed)).plan);
+        return (await api('/composition-reviews', proposed)).plan;
       };
       const [withCapability, without] = await Promise.all([lookup(true), lookup(false)]);
-      const count = key => Math.abs(withCapability[key].length - without[key].length);
+      const count = key => withCapability.targets.reduce((sum, t) =>
+        sum + Math.abs(t[key].length - without.targets.find(other => other.id === t.id)[key].length), 0);
       message.textContent = [ ['packages', 'package'], ['closure', 'feature'], ['settings', 'setting'], ['assets', 'package file'] ]
         .map(([key, name]) => count(key) + ' ' + name + (count(key) === 1 ? '' : 's')).join(' · ') +
         (custom ? '. Includes your other choices.' : '.');

@@ -7,13 +7,15 @@ namespace ValenceWorks.Rivetline;
 
 internal static partial class DockerLoader
 {
-    internal static Dictionary<string, string> Tags(DistributionBuildRequest request, DistributionRecipe recipe)
+    internal static Dictionary<string, string> Tags(DistributionBuildRequest request, DistributionRecipe recipe, string? tagSeed)
     {
         var result = new Dictionary<string, string>();
         if (request.Load)
             foreach (var target in recipe.Targets)
             {
-                var tag = request.Tags?.GetValueOrDefault(target.Name) ?? $"{target.Name}:{recipe.Source.Revision[..12]}";
+                // Git-free defaults are available only after resolving the application content.
+                if (tagSeed is null && request.Tags?.ContainsKey(target.Name) != true) continue;
+                var tag = request.Tags?.GetValueOrDefault(target.Name) ?? $"{target.Name}:{tagSeed![..12]}";
                 if (string.IsNullOrEmpty(tag) || !ImageTag().IsMatch(tag) || result.ContainsValue(tag))
                     throw InvalidTags();
                 result.Add(target.Name, tag);

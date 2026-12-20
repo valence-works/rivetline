@@ -82,6 +82,25 @@ Set the web application secret in Key Vault under `studio-oidc`. Publish the hos
 
 Deploy `storage.bicep` and `platform.bicep` in the dedicated resource group. If PostgreSQL has no local capacity, set `postgresLocation` to an available EU region. The template supplies private DNS and VNet peering. Pass `databasePassword` through a secure parameter. Copy the platform output values into the `app.bicep` deployment parameters. Provide the Auth0 issuer, client ID, exact web image digest, and the blob name of the matching worker image archive. The platform template stores the database connection in Key Vault and assigns permissions to the application managed identity.
 
+## Upgrade or roll back the hosted worker
+
+The dispatcher selects the configured worker when it submits a job. Version 1.2 can accept Git-free recipes that a 1.1 worker cannot read. Pause new submissions and predictive reviews, drain existing jobs, then upgrade the worker archive and any gallery image before enabling the 1.2 web app. Use a new immutable blob name and a matching gallery version. Keep both versions available during rollout.
+
+Before downgrading, pause submissions and reviews again. Keep the compatible dispatcher and worker running until the following query returns no rows and idle reservations have expired. Confirm the associated Batch jobs have finished before switching the web app and worker back together.
+
+```sql
+SELECT workspace_id, id, state FROM rivetline.builds WHERE state IN ('Queued', 'Running');
+```
+
+If an older worker already rejected an accepted build, restore the compatible deployment first. An operator can retry that exact input with [retry-worker-build.sql](../deploy/azure/retry-worker-build.sql). Confirm the failure was a worker mismatch, the original Batch task has stopped, the original `input.zip` still exists and there is no `output.zip`. Verify the SHA-256 of the archived recipe bytes against `document.hostedInput.recipeSha256`. Keep submissions paused during recovery.
+
+```sh
+psql -X -v workspace="$WORKSPACE_ID" -v build="$BUILD_ID" -v recipe="$RECIPE_SHA256" \
+  -f deploy/azure/retry-worker-build.sql
+```
+
+Supply the full hash including `sha256:`. The script requires a matching failed, unarchived build and an idle workspace. It reuses the saved input, build ID and history. The dispatcher uses a fresh Batch job, which can incur compute costs. It verifies output against the original staged targets and recipe hash. Check the original build in Studio for the verified receipt. If the script reports no matching row, recheck the record before retrying.
+
 ## Install a hosted application profile
 
 The web operator can supply one trusted, read-only application profile alongside the stock host. Workspace members can select its capabilities. The web service runs the operator's Keelchart CLI and verifies the reviewed composition again before queuing the immutable inputs. A workspace backup cannot install or change that planner. Keep the profile and its executable files out of public images and source control.

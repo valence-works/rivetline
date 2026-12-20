@@ -65,8 +65,13 @@ internal sealed class BatchLauncherCheck : HttpMessageHandler
             throw new InvalidOperationException("Build output must start at queue time and deduplicate consecutive events.");
         for (var i = 0; i < 80; i++) record = record.Record(BuildStep.Assembly, $"target-{i}");
         record = record.Record(BuildStep.Verified);
+        var attempt = Guid.NewGuid();
+        record = record with { RecoveryJobId = attempt };
         var saved = JsonSerializer.Serialize(record, CloudBuildJobs.Json);
-        if (JsonSerializer.Deserialize<StudioBuild>(saved, CloudBuildJobs.Json)?.Output is not { Count: 64 } restored ||
+        var recovered = JsonSerializer.Deserialize<StudioBuild>(saved, CloudBuildJobs.Json);
+        if (recovered?.RecoveryJobId != attempt || recovered.Id != handler.build)
+            throw new InvalidOperationException("Keep the recovery job separate from the immutable build across redelivery.");
+        if (recovered.Output is not { Count: 64 } restored ||
             restored[^1].Step != BuildStep.Verified || restored[0].Target != "target-17")
             throw new InvalidOperationException("Keep the last 64 build events across reloads.");
         if (!handler.submitted || !handler.terminated)

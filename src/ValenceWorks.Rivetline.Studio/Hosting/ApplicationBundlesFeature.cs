@@ -1,4 +1,5 @@
 using CShells.Features;
+using Microsoft.AspNetCore.Mvc;
 
 namespace ValenceWorks.Rivetline.Studio.Hosting;
 
@@ -14,8 +15,8 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
             workspace.MatchHosts(request.Reference));
         api.MapPost("/application-bundles/discover", (HostSelection request, Workspace workspace, CancellationToken token) =>
             workspace.DiscoverHostsAsync(request, token));
-        api.MapPost("/application-bundles/create", (ApplicationDesign request, Workspace workspace, CancellationToken token) =>
-            workspace.CreateApplicationAsync(request, token));
+        api.MapPost("/application-bundles/create", (ApplicationDesign request, Workspace workspace,
+            [FromServices] GitRecipes? git, CancellationToken token) => workspace.CreateApplicationAsync(request, token, git));
         api.MapPost("/application-bundles/review-export/{id:guid}", (Guid id, Workspace workspace, CancellationToken token) =>
             workspace.ReviewExportAsync(id, token));
         api.MapGet("/application-bundles/authoring", (Workspace workspace) => workspace.BundleAuthoring());

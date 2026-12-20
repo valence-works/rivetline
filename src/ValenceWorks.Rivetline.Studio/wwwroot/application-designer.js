@@ -1,6 +1,8 @@
+import { customHosts } from './custom-hosts.js';
+
 // Only the user's choices cross the authoring boundary. The worker reopens the verified
 // sources and compiles the declarations when the user asks for an export.
-export function applicationDesigner(ui, current, page, describe, review) {
+export function applicationDesigner(ui, current, page, describe, review, custom) {
   const { node, api, heading, label, link, primaryLink, button, p, panel, state } = ui;
   const path = '/application-bundles/';
   const zero = '00000000-0000-0000-0000-000000000000';
@@ -25,7 +27,9 @@ export function applicationDesigner(ui, current, page, describe, review) {
   }
   const error = node('p', { class: 'form-error', role: 'alert' });
   let reference = '', match, selection, inventory, design;
-  const steps = ['Hosts', 'Feeds', 'Features', 'Presets', 'Review'];
+  let goBack = feeds;
+  const steps = custom ? ['Application', 'Hosts', 'Inputs', 'Baseline', 'Mappings', 'Presets', 'Review']
+    : ['Hosts', 'Feeds', 'Features', 'Presets', 'Review'];
   function show(step, title, intro, content, back, action, next, busy = 'Checking your choices…') {
     error.textContent = '';
     const progress = node('p', { role: 'status', class: 'hint' });
@@ -58,7 +62,7 @@ export function applicationDesigner(ui, current, page, describe, review) {
       panel('Foundation image', stack(label('Pinned base image', input, 'Paste a reference or choose a saved image.'),
         node('datalist', { id: 'known-hosts' }, bases.map(b => node('option', { value: b.reference }, b.name))),
         hint('The worker needs a compatible host definition. You can still build a manual recipe with any other image.'),
-        link('Browse registries and pin an image', '#/explore'))), null, 'Find compatible hosts', async () => {
+        actions(link('Browse registries and pin an image', '#/explore'), link('Design from scratch', '#/applications/design')))), null, 'Find compatible hosts', async () => {
         const result = await api(path + 'hosts', { reference });
         if (!current()) return;
         if (result.revision !== match?.revision || selection?.reference !== reference) {
@@ -97,19 +101,35 @@ export function applicationDesigner(ui, current, page, describe, review) {
       }, 'Downloading pinned packages and inspecting feature manifests. This can take a few minutes…');
   }
 
-  function newPart() { return { title: '', target: match.primary, features: [], assets: [], settings: [] }; }
+  function newPart(group = 0) {
+    const choices = inventory.filter(h => h.features.some(f => !h.enabled.includes(f.id)));
+    const target = choices.find(h => h.id === match.primary) ?? choices[0];
+    return { group, title: '', target: target?.id ?? match.primary, features: [], assets: [], settings: [] };
+  }
   function hostSummary(host) {
     const name = selection.targets[host.id];
     const pins = host.packages;
     const optional = pins.filter(pin => pin.optional).length;
-    return more(name + ' · ' + host.enabled.length + ' enabled features · ' + (pins.length - optional) +
-      ' baseline packages' + (optional ? ' · ' + optional + ' optional' : ''),
-      hint('Enabled at startup'), p(host.enabled.join(' · ')),
+    return more(name + ' · ' + host.enabled.length + ' enabled feature' + (host.enabled.length === 1 ? '' : 's') +
+      ' · ' + (pins.length - optional) + ' baseline package' + (pins.length - optional === 1 ? '' : 's') + (optional ? ' · ' + optional + ' optional' : ''),
+      hint('Enabled at startup'), p(host.enabled.join(' · ') || 'No features enabled by this preset.'),
       more('Package versions and sources', pins.map(pin => node('div', {}, pin.id + ' ' + pin.version,
         hint(pin.source + (pin.optional ? ' · Optional' : ''))))));
   }
 
+  let editing;
+  function editMapping(part) {
+    editing = part;
+    features();
+    page.querySelector('.design-editing input')?.focus();
+  }
+
   function contribution(part, index) {
+    if (part !== editing && part.title.trim() && part.features.length) {
+      return node('div', { class: 'design-complete' },
+        node('div', {}, p(part.title), hint(selection.targets[part.target] + ' · ' + part.features.join(', '))),
+        button('Edit mapping', () => editMapping(part)));
+    }
     const box = stack();
     function redraw() {
       const host = inventory.find(h => h.id === part.target);
@@ -123,18 +143,19 @@ export function applicationDesigner(ui, current, page, describe, review) {
       }
       function details() {
         const picked = host.features.filter(f => part.features.includes(f.id));
-        const optional = host.packages.filter(p => p.optional && picked.some(f => f.packageId === p.id));
+        const ids = host.requiredPins?.(part.features) ?? new Set(picked.map(f => f.packageId));
+        const optional = host.packages.filter(p => p.optional && ids.has(p.id));
         const assets = host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || part.features.includes(a.requiredBy)));
         part.assets = part.assets.filter(entry => assets.some(a => a.entry === entry));
         selected.replaceChildren(part.features.length ? p(part.features.join(' · '), 'author-picked') : hint('Choose at least one feature.'));
         extra.replaceChildren(...optional.map(a => hint('Adds ' + a.id + ' ' + a.version)),
-          ...picked.filter(f => match.guidance[f.id]).map(f => p(match.guidance[f.id], 'author-tip')),
+          ...picked.filter(f => Object.hasOwn(match.guidance, f.id)).map(f => p(match.guidance[f.id], 'author-tip')),
           ...assets.map(a => check('Include ' + a.entry, part.assets.includes(a.entry), yes => toggle(part.assets, a.entry, yes))));
       }
       function filter() {
         const search = query.value.toLowerCase().trim();
         const rows = candidates.filter(f => [f.id, f.packageId, f.displayName].join(' ').toLowerCase().includes(search));
-        results.replaceChildren(...rows.map(f => check(node('span', {}, f.id, hint(f.packageId +
+        results.replaceChildren(...rows.map(f => check(node('span', {}, f.id, hint((f.packageId || 'Built into the image') +
           (f.requires.length ? ' · Requires ' + f.requires.join(', ') : ''))), part.features.includes(f.id), yes => {
           toggle(part.features, f.id, yes); details();
         })));
@@ -151,7 +172,7 @@ export function applicationDesigner(ui, current, page, describe, review) {
       }));
       results.classList.add('author-results');
       box.replaceChildren(columns(field(part, 'title', 'Contribution name'), choice(part, 'target', 'Run on',
-        inventory.map(h => [h.id, selection.targets[h.id]]), () => {
+        inventory.filter(h => h.id === part.target || h.features.some(f => !h.enabled.includes(f.id))).map(h => [h.id, selection.targets[h.id]]), () => {
           Object.assign(part, { features: [], assets: [], settings: [] }); redraw();
         })), label('Optional features', query), selected, results, extra);
       if (settings.length) box.append(settingsBox);
@@ -159,26 +180,70 @@ export function applicationDesigner(ui, current, page, describe, review) {
     }
     redraw();
     const card = panel('Contribution ' + (index + 1), box);
-    if (design.contributions.length > 1) card.append(actions(button('Remove contribution', () => {
-      design.contributions.splice(index, 1); features();
+    if (part === editing) card.classList.add('design-editing');
+    if (design.contributions.filter(c => c.group === part.group).length > 1) card.append(actions(button('Remove contribution', () => {
+      design.contributions.splice(index, 1); editMapping(design.contributions.find(c => c.group === part.group));
     })));
     return card;
   }
 
+  const capabilityNames = () => [design.capability, ...design.otherCapabilities];
+  function capability(group) {
+    const parts = design.contributions.filter(c => c.group === group);
+    if (editing?.group !== group && capabilityNames()[group].trim() && parts.every(c => c.title.trim() && c.features.length)) {
+      return node('section', { class: 'panel' }, node('div', { class: 'bundle-title' },
+        node('h2', {}, capabilityNames()[group]), button('Edit capability', () => editMapping(parts[0]))),
+        stack(parts.map(part => hint(selection.targets[part.target] + ' · ' + part.title + ' · ' + part.features.join(', ')))));
+    }
+    const name = group === 0 ? field(design, 'capability', 'Capability name')
+      : field(design.otherCapabilities, group - 1, 'Capability name');
+    const remove = button('Remove capability', () => {
+      design.otherCapabilities.splice(group - 1, 1);
+      design.contributions = design.contributions.filter(c => c.group !== group);
+      for (const c of design.contributions) if (c.group > group) c.group--;
+      for (const p of design.otherPresets) p.capabilities = p.capabilities.filter(i => i !== group).map(i => i > group ? i - 1 : i);
+      editMapping(design.contributions[0]);
+    });
+    const mappings = design.contributions.flatMap((part, i) => part.group === group ? [contribution(part, i)] : []);
+    return node('section', { class: 'stack design-capability' },
+      panel('Capability ' + (group + 1), stack(name, group === 0
+        ? field(design, 'description', 'What does it do?', { required: false, maxlength: 300 })
+        : actions(remove))),
+      mappings, actions(button('Add contribution', () => {
+        const part = newPart(group);
+        const other = custom && inventory.find(h => !design.contributions.some(c => c.group === group && c.target === h.id) &&
+          h.features.some(f => !h.enabled.includes(f.id)));
+        if (other) part.target = other.id;
+        design.contributions.push(part);
+        editMapping(part);
+      })));
+  }
+
   function features() {
-    show(2, 'Compose a capability', 'Group features by what they let a user do. Each contribution runs on one host.',
+    if (!design.contributions.includes(editing)) editing = design.contributions[0];
+    design.otherCapabilities ??= [];
+    design.otherPresets ??= [];
+    show(steps.length - 3, 'Map capabilities to hosts', 'A capability is one choice for the user. Add a contribution for each host that needs to change.',
       stack(panel('What’s already included', ...inventory.map(hostSummary)),
-        panel('Capability', stack(field(design, 'capability', 'Capability name'),
-          field(design, 'description', 'What does it do?', { required: false, maxlength: 300 }))),
-        design.contributions.map(contribution), actions(button('Add contribution', () => {
-          design.contributions.push(newPart()); features();
-          page.querySelectorAll('input[required]')[design.contributions.length].focus();
-        }))), feeds, 'Define presets', () => {
+        capabilityNames().map((_, group) => capability(group)),
+        actions(button('Add capability', () => {
+          design.otherCapabilities.push('');
+          editing = newPart(design.otherCapabilities.length);
+          design.contributions.push(editing);
+          features();
+          [...page.querySelectorAll('.design-capability')].at(-1).querySelector('input').focus();
+        }))), goBack, 'Define presets', () => {
+        const unique = names => new Set(names.map(s => s.trim().toLowerCase())).size === names.length;
+        if (!unique(capabilityNames()) || !unique(design.contributions.map(part => part.title)))
+          throw Error('Give each capability and each contribution a distinct name.');
         for (const part of design.contributions) {
           if (!part.features.length) throw new Error('Choose a feature for each contribution.');
           const host = inventory.find(h => h.id === part.target);
           const missing = host.assets.find(a => part.features.includes(a.requiredBy) && !part.assets.includes(a.entry));
-          if (missing) throw new Error('Include ' + missing.entry + ' for ' + part.title + '.');
+          if (missing) {
+            editMapping(part);
+            throw new Error('Include ' + missing.entry + ' for ' + part.title + '.');
+          }
         }
         presets();
       });
@@ -189,32 +254,77 @@ export function applicationDesigner(ui, current, page, describe, review) {
     design.extended ??= design.baseline + ' + ' + design.capability;
     design.baselineTemplate ??= design.baseline;
     design.extendedTemplate ??= design.extended;
-    show(3, 'Name the starting points', 'Presets define what to build. Recipe templates are the choices your team sees.',
-      stack(panel('Application', stack(field(design, 'name', 'Application name'),
+    const choices = capabilityNames();
+    function extra(item, index) {
+      return panel('Additional preset ' + (index + 1), stack(field(item, 'name', 'Preset name'),
+        hint('Include these capabilities with the baseline. This name also appears in Create recipe.'),
+        choices.map((name, i) => check(name, item.capabilities.includes(i), on => {
+          if (on) item.capabilities.push(i);
+          else item.capabilities = item.capabilities.filter(x => x !== i);
+        })), actions(button('Remove preset', () => { design.otherPresets.splice(index, 1); presets(); }))));
+    }
+    show(steps.length - 2, 'Name the starting points', 'Presets define what to build. Recipe templates are the choices your team sees.',
+      stack(custom ? null : panel('Application', stack(field(design, 'name', 'Application name'),
         columns(field(design, 'id', 'Application ID', { maxlength: 50 }), field(design, 'version', 'Version')))),
         panel('Base features', columns(field(design, 'baseline', 'Baseline preset'), field(design, 'baselineTemplate', 'Baseline template'))),
         panel('With ' + design.capability, columns(field(design, 'extended', 'Extended preset'), field(design, 'extendedTemplate', 'Extended template'))),
+        design.otherPresets.map(extra),
+        choices.length > 1 ? actions(button('Add preset', () => {
+          design.otherPresets.push({ name: '', capabilities: [] });
+          presets();
+          [...page.querySelectorAll('input[required]')].at(-1).focus();
+        })) : null,
         match.readiness ? check('Offer a runtime readiness check at ' + match.readiness, design.readiness, yes => { design.readiness = yes; }) : null),
-      features, 'Review application', summary);
+      features, 'Review application', () => {
+        if (design.otherPresets.some(item => !item.capabilities.length)) throw Error('Choose a capability for each additional preset.');
+        return summary();
+      });
   }
 
-  function summary() {
+  // A workspace can have unrelated repositories. Pin only the one associated with this design.
+  let repositoryId = '';
+  async function summary() {
+    let repositories = [], warning;
+    if (state.settings.gitRecipes) {
+      try { repositories = await api('/git-repositories'); }
+      catch { warning = hint('Could not load Git connections. You can still build without Git.'); }
+      if (!current()) return;
+    }
+    const repository = node('select', { onchange: e => { repositoryId = e.target.value; } },
+      new Option(match.source ? 'Keep the source provided by the host' : 'No Git repository', ''),
+      repositories.map(r => new Option(r.remote + ' · ' + r.branch, r.id)));
+    if (repositoryId && !repositories.some(r => r.id === repositoryId)) {
+      warning = hint('The previously selected repository is unavailable. Review the build record before exporting.');
+      repositoryId = '';
+    }
+    repository.value = repositoryId;
     const template = (title, preset) => title === preset ? title : title + ' → ' + preset;
-    show(4, 'Review ' + design.name, design.id + ' · v' + design.version + ' · ' + selection.platform,
+    show(steps.length - 1, 'Review ' + design.name, design.id + ' · v' + design.version + ' · ' + selection.platform,
       stack(panel('Recipe templates', stack(p(template(design.baselineTemplate, design.baseline) + ' · Baseline'),
-        p(template(design.extendedTemplate, design.extended) + ' · Adds ' + design.capability))),
+        p(template(design.extendedTemplate, design.extended) + ' · Adds ' + design.capability),
+        ...design.otherPresets.map(item => p(item.name + ' · Adds ' + item.capabilities.map(i => capabilityNames()[i]).join(', '))))),
+      panel('Build record', stack(
+        p('Each build records ' + design.id + ' v' + design.version + ' and a fingerprint of the inputs used for all its images.'),
+        repositories.length ? label('Git repository (optional)', repository) : null,
+        repositories.length ? hint('Choose a linked branch to record its current commit when you export. Studio won’t push your changes.') : null,
+        warning)),
+      selection.custom?.probe ? panel('Readiness check', p(selection.targets[selection.custom.probe.target] + ' · HTTP ' +
+        selection.custom.probe.port + selection.custom.probe.path)) : null,
       inventory.map(host => panel(selection.targets[host.id], stack(
-        node('code', {}, match.hosts.find(h => h.id === host.id).image), hostSummary(host),
-        ...host.packages.filter(pin => pin.optional && host.features.some(f => f.packageId === pin.id &&
-          design.contributions.some(c => c.target === host.id && c.features.includes(f.id))))
-          .map(pin => hint('Adds ' + pin.id + ' ' + pin.version + ' from ' + pin.source)),
-        ...design.contributions.filter(c => c.target === host.id).map(c => stack(node('h3', {}, c.title),
+        node('code', {}, match.hosts.find(h => h.id === host.id).image),
+        custom ? hint((host.id === match.primary ? 'Primary · ' : '') + host.id + ' · ' +
+          match.hosts.find(h => h.id === host.id).options.runtimeKind) : null,
+        hostSummary(host),
+        ...design.contributions.filter(c => c.target === host.id).map(c => stack(node('h3', {}, capabilityNames()[c.group] + ' · ' + c.title),
           p(c.features.join(' · ')),
+          ...host.packages.filter(pin => pin.optional && (host.requiredPins?.(c.features).has(pin.id) ??
+            host.features.some(f => f.packageId === pin.id && c.features.includes(f.id))))
+            .map(pin => hint('Adds ' + pin.id + ' ' + pin.version + ' from ' + pin.source)),
           ...c.settings.map(s => hint(s.feature + ' · ' + s.name + ' enabled')),
           ...c.assets.map(entry => hint('Include ' + entry)))),
-        !design.contributions.some(c => c.target === host.id) ? hint('Unchanged in both presets.') : null)))),
+        !design.contributions.some(c => c.target === host.id) ? hint('Unchanged in every preset.') : null)))),
       presets, 'Check and export', async () => {
-        const result = await api(path + 'create', { ...design, selection });
+        const result = await api(path + 'create', { ...design, selection, gitRepositoryId: repositoryId || null });
         if (!current()) return;
         const install = button('Review installation', async () => {
           install.disabled = true;
@@ -223,11 +333,17 @@ export function applicationDesigner(ui, current, page, describe, review) {
             if (current()) review(pending);
           } catch (e) { error.textContent = e.message; install.disabled = false; }
         });
-        page.replaceChildren(heading('Your application is ready', 'Both presets passed composition checks. Install the application to create a recipe and build its images.'),
+        page.replaceChildren(heading('Your application is ready', 'All presets passed composition checks. Install the application to create a recipe and build its images.'),
           describe(result.summary, false), panel('Portable bundle', stack(hint(result.name + ' · ' + (result.bytes / 1048576).toFixed(1) + ' MiB'),
             actions(primaryLink('Download bundle', '/api' + path + 'download/' + result.id), install, button('Edit choices', summary)), error)));
         window.scrollTo(0, 0);
-      }, 'Checking both presets, package hashes and the portable ZIP with the receiving planner…');
+      }, 'Checking all presets, package hashes and the portable ZIP with the receiving planner…');
   }
-  hosts();
+  if (custom) {
+    customHosts(ui, { stack, columns, actions, more, show, choice, field, check, hint, current }, result => {
+      ({ design, selection, inventory, match, back: goBack } = result);
+      if (!design.contributions.length) design.contributions.push(newPart());
+      features();
+    });
+  } else hosts();
 }

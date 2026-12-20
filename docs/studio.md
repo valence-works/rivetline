@@ -136,9 +136,29 @@ Use **Administration → Application** to add an application to a generic local 
 
 ### Create an application from base images and feeds
 
-Choose **Create application** when you have base images and package feeds. Choose **Create bundle** when you already have an installed application or a prepared folder. Both produce a portable ZIP that a second local Studio can review and install.
+Use an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). A workspace can have one installed application. You can check and download a design without installing it. If you already have an installed application or a prepared folder, use **Create bundle**.
 
-Start with an empty [local worker with a trusted planner](#prepare-a-generic-local-worker). The worker looks up the exact image digest in an operator-supplied host definition. This supplies the compatible images, package pins and hashes, startup files, allowed assembly destinations and build instructions. Studio reads feature declarations directly from the verified packages. It never infers how to start an arbitrary image or executes a package to discover its features.
+#### Design from scratch
+
+Open **Administration → Application → Design from scratch**. The designer writes the application profile, Keelchart declarations, host contexts and recipe for you. It works with images that read CShells configuration and a baked Nuplane directory. You need to know which paths and runtime kinds the images use. Generated hosts load whole packages through Nuplane. If a host needs a DLL copied separately, supply a profile with a primary host context that copies those assets.
+
+1. **Application** — Name the application, confirm its suggested ID and version, and select a Linux platform. You can complete the entire wizard without Git.
+2. **Hosts** — Add up to 16 hosts. Each host produces one image. Select a saved base or paste its pinned registry reference. Set the runtime kind to match the package metadata and choose the primary host. Under **Shell and package locations**, match the shell name, directories, baked feed name, package folder and desired file to the image. Paths start at the image root and omit the leading slash.
+3. **Inputs** — Set the manifest filename used by your packages. Choose a source per host, browse packages and select exact versions. Use **Manage package sources** in a separate tab and **Refresh sources** to add connections without leaving the designer. Configure trusted rules for transitive packages. You can also list features already present in an image by their exact CShells names. The optional readiness check targets one HTTP endpoint. **Discover features** registers new image pins and resolves packages for .NET 10. Connections and pins remain if you cancel.
+4. **Baseline** — Select features to enable in every preset. Leave at least one feature available for a capability. Review package versions and sources by host. A listed built-in feature is your declaration about the image. Verify its behavior at runtime.
+5. **Mappings** — Name a capability, such as **Order processing**. Add one contribution for **Accept orders** on the API host and another for **View orders** on the web host. Select the corresponding features on each host. Each mapping includes the reviewed transitive packages it needs. Use **Add capability** for independent choices such as **Auditing**.
+6. **Presets** — Name the baseline and the preset that adds the first capability. Both become recipe templates. If you defined more capabilities, use **Add preset** to offer combinations such as **Orders with auditing**.
+7. **Review** — Check the hosts, image digests, package changes and mappings. If you have [linked repositories](#work-with-recipes-in-git), you can select a branch for this application under **Build record**. **Check and export** records the selected branch’s current commit, runs the planner and verifies the ZIP. A disconnected branch or a failed lookup stops export until you choose another branch or clear the selection. A host definition can also supply its own source. **Download bundle** saves a portable copy. **Review installation** installs those same bytes after confirmation. Create a recipe from a template and approve its host changes before building.
+
+Open a completed build and look under **Build record** for the application ID, version, [content hash](recipe-and-lock.md#application-and-git) and any Git reference. The Git selection records a snapshot at export. It does not publish the design or follow later changes to the branch. A portable bundle keeps the URL and commit without storing Git credentials. Manual recipes outside an application use their recipe ID and a version derived from the content hash. An older installed bundle may require a new composition review when Studio adds its identity to the build recipe.
+
+The wizard keeps your choices while you use **Back**. Download the bundle before reloading or leaving. The ZIP contains the selected package inventory, including optional packages. It excludes feed credentials. Share it only where you have permission to redistribute those packages. Keep registry access available to pull the digest-pinned bases.
+
+For a disposable local check, run `python3 tests/test_studio_custom_application.py http://127.0.0.1:5187` with Playwright available to Node. It creates a private test feed, installs an application and checks a shared dependency across two hosts. Add `--build` to build both Linux ARM64 image pairs. The test packages contain synthetic metadata for assembly checks.
+
+#### Start with a known image
+
+Choose **Create application** under **Start with a known image** when the application needs specialized startup files, assembly destinations or build instructions. The worker matches an image digest to an operator-supplied host definition. Studio reads feature declarations directly from verified packages. It never executes a package to discover its features.
 
 #### Walkthrough for Elsa 4
 
@@ -154,11 +174,11 @@ Start with an empty [local worker with a trusted planner](#prepare-a-generic-loc
 5. Choose **Define presets**. Use **Elsa 4**, `elsa-4` and `1.0.0`. Name the baseline preset and template **Elsa Core** and the extended ones **Elsa Core + Scheduling**. Review both hosts. Server starts with 156 packages and adds one for Scheduling. Studio has two. Both presets use the same Foundation pair.
 6. Select **Check and export**, then **Download bundle**. Studio verifies both plans and the ZIP through its import checks. **Review installation** lets you install those same bytes on the current worker. To test portability, open another generic Studio with the same planner revision and [import the ZIP](#import-and-try-a-bundle). The destination needs registry access for the pinned bases. It needs no package feeds or authoring definition to build the included presets.
 
-This first flow authors a baseline, one capability with one or more contributions, and a derived preset. To extend the library, install the result, add more capabilities and presets, then choose **Create bundle**. The ZIP includes the selected packages and host settings. Review redistribution rights and the readiness settings before sharing it. Feed credentials remain on the worker.
+This example creates a baseline and a derived preset. You can add further capabilities and preset combinations in the designer. After installation, choose **Create bundle** to include later library changes. The ZIP includes the selected packages and host settings. Review redistribution rights and the readiness settings before sharing it. Feed credentials remain on the worker.
 
 #### Host definitions for other applications
 
-The local worker image contains [the reference compatibility data](../examples/elsa-core/host-contracts/foundation). The UI remains generic until an exact digest matches. Operators can replace the built-in directory with a read-only mount at `/host-contracts` or set the worker's `RIVETLINE_HOST_CONTRACTS` to a different mounted directory. Use one subdirectory per definition. Treat the definition and its host files as trusted build inputs. If no definition matches, use a manual recipe or ask your operator to supply one. Changing the definition or planner during authoring requires a new lookup.
+The local worker image contains [the reference compatibility data](../examples/elsa-core/host-contracts/foundation). The UI remains generic until an exact digest matches. Operators can replace the built-in directory with a read-only mount at `/host-contracts` or set the worker's `RIVETLINE_HOST_CONTRACTS` to a different mounted directory. Use one subdirectory per definition. Treat the definition and its host files as trusted build inputs. If no definition matches, choose **Design from scratch** for a conventional host, use a manual recipe or ask your operator to supply a definition. Additional hosts can accept mappings when the definition supplies their runtime, shell, baked feed name and desired filename in the host’s `options`. Changing the definition or planner during authoring requires a new lookup.
 
 ### Create a bundle in Studio
 
@@ -177,7 +197,7 @@ Check the contexts, packages and configuration for private material before shari
 ### Import and try a bundle
 
 1. Choose an application ZIP from a trusted publisher and select **Review bundle**. A new workspace also has an import link under **Recipes → Create recipe**.
-2. Check the templates and contributions. Expand each host group to see the platforms, package counts, base digests and source revision. **Bases included** means that the bundle contains local OCI layouts. **Registry access needed** means that the builder will fetch the pinned bases at build time.
+2. Check the templates and contributions. Expand each host group to see the platforms, package counts, base digests and any recorded Git revision. **Bases included** means that the bundle contains local OCI layouts. **Registry access needed** means that the builder will fetch the pinned bases at build time.
 3. Compare the ZIP digest in **Bundle details** with the digest you received from the publisher. A checksum detects changes to the archive. It cannot authenticate the publisher. The bundle can contain Dockerfiles, packages, startup configuration and readiness settings. Only install inputs you trust.
 4. Choose **Discard** to leave the workspace unchanged, or confirm that you trust the publisher and choose **Install application**. You can reopen a pending review until the worker restarts. Installation activates the whole application in one step. It does not start a build or publish an image.
 5. Choose **Create recipe**, select a template, customize it, review each host and save. Choose **Review build → Approve and build** to produce the OCI archives, distribution lock and receipt. **Recipe templates** lets you change labels, order and visibility. An explicit host template list takes precedence over bundle defaults.
@@ -233,13 +253,39 @@ node tests/test_studio_application_bundle.cjs http://127.0.0.1:5187 .artifacts/s
 
 Studio loads one optional `application.json` from an [installed bundle](#application-bundles) or from the operator’s mounted Keelchart inputs. Without a profile the worker supports manual recipes, the Hello sample, build downloads and registry publishing. The SDK and CLI consume ordinary recipes and locks.
 
-The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the editable target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Additional targets are matched by ID and must remain unchanged. This first adapter supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
+The [example profile](../examples/elsa-core/application.json) names a baseline intent and one reference intent, the primary target, display names, contribution descriptions, package manifest conventions, and an optional readiness check. The pinned planner inputs supply the capability, feature graph, settings, package versions and asset pins. The recipe supplies platform and package paths. Targets other than the primary stay fixed unless the profile explicitly allows [multi-host capabilities](#multi-host-capabilities). Studio supports CShells contexts and Nuplane package inventories. It does not run code from shared catalogs.
 
-Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. Only presentation data and the readiness target are sent to the browser. Recreate the worker after changing the profile.
+Readiness is opt-in. The worker starts the specified target with networking disabled and uses the image’s curl to check a loopback HTTP endpoint. The worker generates temporary values for `{random}` and `{rsa}`. Never store real credentials in a profile. The browser receives target conventions and the readiness target. Probe environment values stay on the worker. Recreate the worker after changing the profile.
 
 The editor API uses `includeReference`, `settingOverride`, `includeSettings`, `includeAssets` and `assemblyPackages`. The v1 serializer preserves the original field names in saved files, backups and shared declarations so that existing approval hashes and catalog digests remain valid.
 
 For a separate review-only test, run `python3 tests/stage_sample_profile.py .artifacts/keelchart/cli .artifacts/reports`. Use the resulting directory as `RIVETLINE_KEELCHART` in a fresh workspace. This fixture uses one AMD64 target with a host-provided CSV feature and a placeholder base index. Run `node tests/test_studio_profiles.cjs <reports-studio-url> <unconfigured-studio-url>` with Playwright available.
+
+### Multi-host capabilities
+
+A capability can group contributions for different hosts. Each contribution maps to one host in the application preset. For example, a single **User Tasks** checkbox can add a workflow activity and an API to the Backend and an inbox to Studio. See [Create a capability for two hosts](studio-discovery.md#create-a-capability-for-two-hosts) for the authoring steps.
+
+Application publishers opt in by adding the following field to `application.json`. This example uses a target named `studio` in `targets`, the preset and the recipe. Use the exact shell name and Nuplane feed name from the target.
+
+```json
+{
+  "additionalTargets": {
+    "studio": {
+      "runtimeKind": "elsa.studio",
+      "shell": "Default",
+      "feedName": "studio-core-packages",
+      "desiredFile": "desired.json"
+    }
+  }
+}
+```
+
+- Give each mapped target a distinct host ID. Stage its baseline packages and approved optional archives under the target's recipe feed. Put optional pins in that host's `available` inventory and include their feature declarations. Keep optional features and packages out of the starting shell, desired list and lock.
+- Use the profile's manifest convention and the matching runtime kind. Verify the package dependency closure against the intended host. Additional targets accept staged archives only. Separate package reviews and assembly extraction are available on the primary target.
+- Keep the target's `shells.json` in its context. Studio writes the selected shell features, the Nuplane lock and either `desired.json` or `profile-desired.json` next to the target package directory. If an additional host has no changes, Studio retains its original context bytes.
+- Regenerate the planner input pins when updating the inventory. Changing the extra target conventions changes the application pin. Existing profiles that omit the field keep their previous pins. A separately registered host pair continues to use its own reviewed mappings.
+
+Each selection goes through one Keelchart plan and a single approval covering all contexts. The build returns one distribution lock and receipt with a separate OCI archive for every target. A readiness probe checks its configured target. Test cross-host behavior against both running images.
 
 ## Build the published Elsa Foundation hosts together
 
@@ -605,7 +651,7 @@ For a single-platform build, open **Replay in CI → Set up a build pipeline** o
 
 1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. A recipe saved from Studio's Git editor still needs the other files from the bundle.
 2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
-3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.1.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
+3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.2.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
 
 Build-only pipelines do not publish. To promote the original Studio build, download its archives, receipt and lock into one directory and use [the publishing script](../examples/RecipePipeline/ci/publish.sh) with a signed-in Docker client on your own runner. A replay may have a different manifest digest.
 
@@ -613,10 +659,10 @@ Build-only pipelines do not publish. To promote the original Studio build, downl
 
 Use **Download CI bundle** on a verified build. **Copy replay command** copies the locked build command for runners that have `rivetline` on their path.
 
-Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.1.0) into a dedicated directory and run it from the extracted bundle.
+Extract the entire bundle. On a runner with .NET 10, Docker and an OCI-capable Buildx builder, install the [CLI from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.2.0) into a dedicated directory and run it from the extracted bundle.
 
 ```bash
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.1.0 --tool-path ./tools
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.2.0 --tool-path ./tools
 ./tools/rivetline build --recipe recipe.json \
   --lock distribution.lock.json --locked \
   --output replay

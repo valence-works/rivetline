@@ -1,10 +1,12 @@
 import { app } from './application.js';
 
 // Inspect the latest listed version per package. This never changes the mounted host inventory.
-export function feedFeatures(ui, page, back, review, params) {
+export function feedFeatures(ui, page, back, review, params, candidates, selectionSize) {
   const { node, p, api, button, link, label, definitions } = ui;
   const sources = ui.state.sources.filter(s => !s.archived && !s.builtIn);
   const close = button('Back to host', () => { request?.abort(); back(); });
+  const selectionLabel = n => { close.textContent = n ? 'View selection (' + n + ')' : 'Back to host'; };
+  selectionLabel(selectionSize);
   let request, offset = 0;
   if (!sources.length) return page.replaceChildren(ui.panel('Connect a package source',
     p('Choose a NuGet feed, a mounted folder or uploaded packages to browse their features.'),
@@ -50,6 +52,12 @@ export function feedFeatures(ui, page, back, review, params) {
     count.textContent = matches.length + ' of ' + rows.length + ' features';
     list.replaceChildren(...matches.slice(offset, offset + size).map(({ feature: f, pkg }) => {
       const compatible = f.runtimeKinds.includes(app.runtimeKind);
+      const options = candidates(f, pkg);
+      const choose = options.map(option => {
+        const input = node('input', { type: 'checkbox', checked: option.selected });
+        input.onchange = () => selectionLabel(option.toggle(input.checked));
+        return node('label', { class: 'check' }, input, 'Include on ' + option.name);
+      });
       const open = button('Review package', () => review({ sourceId: source.value, packages: [pkg] }));
       return node('details', { class: 'feed-feature' },
         node('summary', {}, node('span', {}, node('span', { class: 'feature-title' }, f.displayName || f.id),
@@ -60,7 +68,10 @@ export function feedFeatures(ui, page, back, review, params) {
           ['Categories', f.categories.join(' · ') || 'Unspecified'], ['Requires', f.requires.join(', ') || 'None declared'],
           ['Public Boolean settings', f.publicBooleanSettings.join(', ') || 'None declared'],
           ['Package SHA-512', node('code', {}, pkg.sha512)]]),
-        compatible ? open : p('This package does not declare this feature for ' + app.runtimeKind + '.', 'hint'));
+        choose.length ? node('div', { class: 'actions' }, choose) : compatible ? open :
+          p(Object.values(app.additionalTargets ?? {}).some(t => f.runtimeKinds.includes(t.runtimeKind))
+            ? 'This version is outside the pinned packages for this host.'
+            : 'No configured host declares this runtime.', 'hint'));
     }));
     if (!matches.length) list.append(p('No matches. Try a different search or runtime.', 'hint'));
     function move(step) {

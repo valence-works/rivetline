@@ -81,9 +81,10 @@ internal sealed class CloudBuildDispatcher(ServiceBusClient bus, AzureBatchBuild
             if (!(await output.ExistsAsync(token)).Value)
             {
                 var locations = await jobs.TaskLocationsAsync(job, token);
-                var reservation = await jobs.ReservationAsync(job, token);
+                // A failed Batch task cannot be submitted again under its completed job or reservation.
+                var reservation = running.RecoveryJobId is null ? await jobs.ReservationAsync(job, token) : null;
                 if (reservation is null) await jobs.RetireIdleReviewAsync(runner, token);
-                await runner.ExecuteAsync(job.Build, locations.Image, locations.Input, locations.Output, token, async line =>
+                await runner.ExecuteAsync(running.RecoveryJobId ?? job.Build, locations.Image, locations.Input, locations.Output, token, async line =>
                 {
                     var updated = running.Append(line);
                     if (updated == running) return;

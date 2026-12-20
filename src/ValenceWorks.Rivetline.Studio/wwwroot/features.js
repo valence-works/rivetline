@@ -1,4 +1,4 @@
-import { app, primary, targetName } from './application.js';
+import { app, featureKey, targetName } from './application.js';
 import { contributionList } from './contributions.js';
 import { featureReview } from './feature-review.js';
 import { feedFeatures } from './feed-features.js';
@@ -21,20 +21,19 @@ export async function features(ui, page, params) {
   const [base, snapshot] = await Promise.all([api('/discovery'), api('/composition-inspection')]);
   const contributions = await contributionList(api, snapshot);
   if (!page.isConnected) return;
-  const baseline = primary(snapshot.baseline);
-  const included = new Set(baseline.closure.map(f => f.id));
-  const related = new Map();
-  for (const contribution of contributions) {
-    if (contribution.mapping?.host !== base.host) continue;
-    for (const id of contribution.mapping.features) {
-      if (!related.has(id)) related.set(id, []);
-      related.get(id).push(contribution);
-    }
-  }
+  const targets = [app.primary, ...Object.keys(app.additionalTargets ?? {})];
+  const inventories = new Map(await Promise.all(targets.map(async id => [id, id === app.primary
+    ? base : await api('/discovery?target=' + encodeURIComponent(id))])));
+  if (!page.isConnected) return;
+  const included = new Set(snapshot.baseline.targets.flatMap(t => t.closure.map(f => featureKey(t.id, f.id))));
   const selected = new Map();
   const identity = {};
-  const hostTitle = app.name + ' · ' + targetName(app.primary);
+  const hostTitle = targets.length > 1 ? app.name : app.name + ' · ' + targetName(app.primary);
   let inventory = base, reviewed = null, offset = 0;
+  const hosts = node('select', { 'aria-label': 'Filter by host' }, new Option('All hosts', ''),
+    targets.map(id => new Option(targetName(id), id)));
+  const allFeatures = () => [...inventories].flatMap(([target, data]) =>
+    data.features.map(f => ({ ...f, target, key: featureKey(target, f.id) })));
   const search = node('input', { type: 'search', placeholder: 'Search features, packages or settings', 'aria-label': 'Search features' });
   const filter = node('select', { 'aria-label': 'Feature status' }, new Option('All features', ''),
     new Option('Available to add', 'available'), new Option('Already enabled', 'enabled'),
@@ -50,17 +49,17 @@ export async function features(ui, page, params) {
   }, 'primary');
   const note = node('div');
   const add = button('Add packages', () => browse());
-  const catalog = button('Browse feed', () => feedFeatures(ui, page, show, browse, params));
-  const controls = node('div', { class: 'feature-tools' }, search, filter);
+  const catalog = button('Browse feed', scanFeed);
+  const controls = node('div', { class: 'feature-tools' }, search, targets.length > 1 ? hosts : null, filter);
   const list = node('section', { class: 'explore-surface feature-browser' },
     node('div', { class: 'explore-bar' }, node('div', {}, node('h2', {}, hostTitle),
-      p('Choose features from one or more packages.', 'hint')), node('div', { class: 'actions' },
+      p(targets.length > 1 ? 'Combine features from several hosts in one capability.' : 'Choose features from one or more packages.', 'hint')), node('div', { class: 'actions' },
         app.runtimeKind ? catalog : null, add)), note, controls, count, results, footer);
   const sidebar = node('aside', { class: 'explore-surface feature-basket' }, selectionTitle,
     p('Review the contributions and host mappings before saving a capability.', 'hint'),
     chosen, node('div', { class: 'actions' }, review, clear));
   const layout = node('div', { class: 'feature-layout' }, list, sidebar);
-  const owner = feature => inventory.packages.find(p => p.package.id === feature.packageId);
+  const owner = feature => inventories.get(feature.target).packages.find(p => p.package.id === feature.packageId);
 
   function show() {
     const returning = !!page.querySelector('section, .feature-review');
@@ -79,45 +78,49 @@ export async function features(ui, page, params) {
     review.disabled = !selected.size || selected.size > 128;
     review.textContent = selected.size > 128 ? 'Choose up to 128 features' : 'Review selection →';
     chosen.replaceChildren(...[...selected.values()].map(({ feature }) => {
-      const remove = button('×', () => { selected.delete(feature.id); update(); }, 'text-action');
+      const remove = button('×', () => { selected.delete(feature.key); update(); }, 'text-action');
       remove.setAttribute('aria-label', 'Remove ' + display(feature));
-      return node('div', { class: 'feature-picked' }, node('div', {}, display(feature), p(feature.packageId, 'hint')), remove);
+      return node('div', { class: 'feature-picked' }, node('div', {}, display(feature), p(targetName(feature.target) + ' · ' + feature.packageId, 'hint')), remove);
     }));
     render();
   }
 
   function mappings(feature) {
-    return (related.get(feature.id) ?? []).filter(c => !c.mapping.reviewId || c.mapping.graphSha256 === inventory.graphSha256)
+    const host = inventories.get(feature.target).host;
+    return contributions.filter(c => c.mapping?.host === host && c.mapping.features.includes(feature.id) &&
+      (!c.mapping.reviewId || c.mapping.graphSha256 === inventory.graphSha256))
       .sort((a, b) => a.mapping.features.length - b.mapping.features.length);
   }
 
   function render() {
     const term = searchable(search.value);
-    const matches = inventory.features.filter(f => {
-      if (filter.value === 'enabled' && !included.has(f.id) ||
-          filter.value === 'available' && included.has(f.id) ||
-          filter.value === 'selected' && !selected.has(f.id) ||
-          filter.value === 'review' && !reviewed?.packages.some(pkg => pkg.id === f.packageId)) return false;
+    const matches = allFeatures().filter(f => {
+      if (hosts.value && f.target !== hosts.value) return false;
+      if (filter.value === 'enabled' && !included.has(f.key) ||
+          filter.value === 'available' && included.has(f.key) ||
+          filter.value === 'selected' && !selected.has(f.key) ||
+          filter.value === 'review' && (f.target !== app.primary || !reviewed?.packages.some(pkg => pkg.id === f.packageId))) return false;
       return !term || [f.displayName, f.id, f.packageId, f.description, ...f.publicBooleanSettings,
         ...mappings(f).map(c => c.title)]
         .some(value => value && searchable(value).includes(term));
-    }).sort((a, b) => Number(included.has(a.id)) - Number(included.has(b.id)) || display(a).localeCompare(display(b)));
+    }).sort((a, b) => Number(included.has(a.key)) - Number(included.has(b.key)) || display(a).localeCompare(display(b)));
     count.textContent = quantity(matches.length, 'feature') + ' · ' + quantity(new Set(matches.map(f => f.packageId)).size, 'package');
     const size = 10;
     if (offset >= matches.length) offset = 0;
     results.replaceChildren(...matches.slice(offset, offset + size).map(feature => {
       const pkg = owner(feature);
-      const toggle = node('input', { type: 'checkbox', checked: selected.has(feature.id),
+      const toggle = node('input', { type: 'checkbox', checked: selected.has(feature.key),
         disabled: !pkg, 'aria-label': display(feature) });
       toggle.onchange = () => {
-        if (toggle.checked) selected.set(feature.id, { feature, pkg });
-        else selected.delete(feature.id);
+        if (toggle.checked) selected.set(feature.key, { feature, pkg });
+        else selected.delete(feature.key);
         update();
         results.querySelectorAll('input')[matches.indexOf(feature) - offset]?.focus({ preventScroll: true });
       };
       return node('article', { class: 'feature-row' },
         node('label', {}, toggle, node('span', {}, node('span', { class: 'feature-title' }, display(feature)),
-          included.has(feature.id) ? node('span', { class: 'feature-tag' }, 'Enabled') :
+          targets.length > 1 ? node('span', { class: 'feature-tag' }, targetName(feature.target)) : null,
+          included.has(feature.key) ? node('span', { class: 'feature-tag' }, 'Enabled') :
             !pkg?.staged ? node('span', { class: 'feature-tag' }, 'Reviewed package') : null,
           feature.description ? p(feature.description, 'hint') : null)),
         node('details', {}, node('summary', {}, feature.packageId + ' · ' + (pkg?.package.version ?? 'Unavailable')),
@@ -128,7 +131,7 @@ export async function features(ui, page, params) {
             ['Package SHA-512', node('code', {}, pkg?.package.sha512)]])));
     }));
     if (!matches.length) results.append(p('No matching features. Clear the filters or add packages from a trusted source.', 'hint'),
-      button('Clear filters', () => { search.value = filter.value = ''; render(); }));
+      button('Clear filters', () => { search.value = hosts.value = filter.value = ''; render(); }));
     function move(delta) {
       offset += delta;
       render();
@@ -143,16 +146,19 @@ export async function features(ui, page, params) {
     footer.replaceChildren(p('Page ' + (offset / size + 1) + ' of ' + Math.ceil(matches.length / size), 'hint'),
       node('div', { class: 'actions' }, previous, next));
   }
-  search.oninput = filter.onchange = () => { offset = 0; render(); };
+  search.oninput = hosts.onchange = filter.onchange = () => { offset = 0; render(); };
 
   function browse(initial) {
     packagePicker(ui, page, initial ?? reviewed?.request, show, (graph, next) => {
       for (const { feature, pkg } of selected.values()) {
+        if (feature.target !== app.primary) continue;
         const match = next.packages.find(p => p.package.id === pkg.package.id);
         if (match?.package.sha512 !== pkg.package.sha512 || !next.features.some(f => f.id === feature.id && f.packageId === feature.packageId))
           throw new Error('Include ' + pkg.package.id + ' at its selected version, or remove ' + display(feature) + ' from your selection first.');
       }
       inventory = next;
+      inventories.set(app.primary, next);
+      hosts.value = app.primary;
       reviewed = graph;
       search.value = '';
       if (!filter.querySelector('[value=review]')) filter.add(new Option('From package review', 'review'));
@@ -161,10 +167,28 @@ export async function features(ui, page, params) {
       show();
     });
   }
+  function scanFeed() {
+    // A feed declaration is selectable only when the host trusts these exact bytes.
+    const candidates = allFeatures().filter(f => owner(f)?.staged);
+    return feedFeatures(ui, page, show, browse, params, (remote, pkg) => candidates
+      .filter(f => (!remote.runtimeKinds?.length ||
+          remote.runtimeKinds.includes(f.target === app.primary ? app.runtimeKind : app.additionalTargets[f.target].runtimeKind)) &&
+        f.manifestId === remote.manifestId && f.id === remote.id && f.packageId === pkg.id &&
+        owner(f).package.version === pkg.version && owner(f).package.sha512 === pkg.sha512)
+      .map(feature => ({
+        name: targetName(feature.target), selected: selected.has(feature.key),
+        toggle: checked => {
+          if (checked) selected.set(feature.key, { feature, pkg: owner(feature) });
+          else selected.delete(feature.key);
+          return selected.size;
+        }
+      })), selected.size);
+  }
   const id = params.get('package'), version = params.get('version');
-  if (app.runtimeKind && params.get('scope') === 'feed') return feedFeatures(ui, page, show, browse, params);
+  if (app.runtimeKind && params.get('scope') === 'feed') return scanFeed();
   if (id && version && params.get('source')) {
-    if (base.packages.some(p => p.package.id === id && p.package.version === version && p.package.sha512 === params.get('sha512')))
+    if ([...inventories.values()].some(i => i.packages.some(p => p.package.id === id &&
+      p.package.version === version && p.package.sha512 === params.get('sha512'))))
       search.value = id;
     else return browse({ sourceId: params.get('source'), packages: [{ id, version, sha512: params.get('sha512') }] });
   }

@@ -59,7 +59,7 @@ If a profile pins different bytes for the same package version, check the select
 
 ## Create a capability from features
 
-Open **Explore → Features** on a local worker with an [application profile](studio.md#application-profiles). Studio starts with the primary host’s inventory. It reads package metadata without loading assemblies. Browsing does not scan every archive on your connected feeds.
+Open **Explore → Features** on a local worker with an [application profile](studio.md#application-profiles). Studio lists the primary host and any additional hosts enabled by the application. Use **Filter by host** to narrow the list. It reads package metadata without loading assemblies. Browsing does not scan every archive on your connected feeds.
 
 1. Search for a behavior, package, setting or mapped contribution. Expand a package name to see the host feature ID, requirements and package hash. **Enabled** means the baseline already includes the feature.
 2. Select features across searches and pages. **Selected only** shows the full selection. For example, with the [Elsa Core starter](../examples/elsa-core/README.md), select **Kernel Activities Scheduling** and **Workflows Runtime User Tasks and Forms API**.
@@ -67,6 +67,25 @@ Open **Explore → Features** on a local worker with an [application profile](st
 4. Review the suggested contributions. Studio prefers a mapping whose direct features are all selected. Check **View existing mapping** for additional settings and files. A wider mapping explicitly lists the extra features. Without a match, Studio suggests a new contribution for that feature. Open **Edit declaration and mapping** to adjust the identifier, description, public Boolean settings and eligible assembly. New declarations share the capability version.
 5. Check the combined host plan, including dependencies, packages, settings and files. **Back to features** lets you adjust the selection. Resolve identifier conflicts or planner errors before saving. For custom requirements between contributions, use the contribution editor first.
 6. Choose **Create capability**. Studio validates the same plan again and saves the capability and new contributions together. Select **Create recipe** or **Create preset** to use it immediately. Existing recipes stay unchanged. Review and test application behavior before release.
+
+### Create a capability for two hosts
+
+With a [multi-host profile](studio.md#multi-host-capabilities), **Explore → Features** lets you select features from several hosts in the same review. This example assumes a compatible Elsa Core application with the optional User Tasks packages available and support for the Create User Task activity. The older server-only starter has a different inventory.
+
+1. Search for `UserTask`. Select the following three features. You can also use **Browse feed**, enable prereleases and choose **Scan packages**. Expand each matching result and check **Include on Backend** or **Include on Elsa Studio**.
+
+   | Target | Feature | Purpose |
+   | --- | --- | --- |
+   | Backend | `UserTasksRuntime` | Pause a workflow and resume it after a response |
+   | Backend | `WorkflowsRuntimeKernelUserTasksApi` | Serve tasks and forms |
+   | Elsa Studio | `UserTasksStudio` | Show the inbox, reusable forms and task editor |
+
+2. From the feed, choose **View selection**. Choose **Review selection** and name the capability **User Tasks**. Reuse matching contributions when available. When creating the runtime contribution for a Backend that loads separate activity assemblies, open **Edit declaration and mapping** and stage `Elsa.UserTasks.dll`. The host must recognize the activity version.
+3. Check both host plans. On the paired Core example, Keelchart adds the archive persistence feature as a dependency. The Backend gains `Elsa.UserTasks` and Studio gains `Elsa.Studio.UserTasks`. The API and persistence packages are already part of Core.
+4. Choose **Create capability**. In **Presets → Create preset**, select **Elsa Core** and check **User Tasks**. Clear it to compare the original hosts, then select it again and save the preset. Create a recipe, review both hosts and approve the build.
+5. Start both images with the Backend configured for sign-in and Studio pointed at it. Open **User tasks**, submit a response and verify the corresponding workflow branch ran once.
+
+After a publisher saves this mapping, recipe authors only need the **User Tasks** checkbox. A server feature name alone cannot identify its intended client.
 
 ### Browse features across a feed
 
@@ -77,7 +96,7 @@ Choose **Scan packages** to inspect and cache the latest listed version of each 
 Search the results by feature, category or package and filter by runtime. Expand a row to compare its full manifest ID,
 host feature name, requirements, package version and hash. Different packages can reuse a host feature name.
 
-**Review package** takes a matching runtime to dependency review and checks the inspected package hash.
+**Include on** appears when the feature, runtime, manifest ID, package ID, version and SHA-512 match a staged host package. For other primary-host packages, **Review package** opens dependency review and checks the inspected hash. An additional host needs an updated application inventory before it can use a new package version.
 Runtime support alone does not establish compatibility with the pinned host. Browsing leaves the host’s inventory
 and your existing selection intact. **Back to host** returns to the current selection.
 

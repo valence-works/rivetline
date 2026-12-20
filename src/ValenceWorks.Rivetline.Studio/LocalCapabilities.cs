@@ -52,14 +52,15 @@ internal sealed partial class Workspace
     }
 
     // Resolve the catalog and mapping independently, then pin their final bytes together.
-    private void BindDeclarations(Composition intent, JsonNode host, string docs, JsonNode request)
+    private void BindDeclarations(Composition intent, JsonNode inventory, JsonNode baseline, string docs, JsonNode request)
     {
         var catalogFile = Path.Combine(docs, "catalog.json");
         var mappingFile = Path.Combine(docs, "mappings.json");
         var catalog = JsonNode.Parse(File.ReadAllBytes(catalogFile))!;
         var mappings = JsonNode.Parse(File.ReadAllBytes(mappingFile))!;
-        if (intent.HostMapping is { } mapping) BindMapping(mapping, host, mappings);
-        AddContributions(intent, catalog, mappings, host);
+        if (intent.HostMapping is { } mapping)
+            BindMapping(mapping, inventory, baseline, mappings);
+        AddContributions(intent, catalog, mappings, inventory, baseline);
         var available = catalog["contributions"]!.AsArray().Select(c => (string)c!["id"]!).ToHashSet();
         var pin = PilotPin();
         foreach (var item in (intent.Capabilities ?? []).OrderBy(c => c.Key, StringComparer.Ordinal))

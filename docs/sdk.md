@@ -1,9 +1,9 @@
 # Use the C# SDK
 
-Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.1.0) in your .NET 10 project.
+Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.2.0) in your .NET 10 project.
 
 ```sh
-dotnet add package ValenceWorks.Rivetline --version 1.1.0
+dotnet add package ValenceWorks.Rivetline --version 1.2.0
 ```
 
 To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
@@ -13,7 +13,7 @@ dotnet pack src/ValenceWorks.Rivetline \
   -c Release -p:RestoreLockedMode=true -o /path/to/local-feed
 ```
 
-Reference version `1.1.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
+Reference version `1.2.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
 
 ## Build a distribution
 
@@ -35,6 +35,22 @@ foreach (var image in built.Receipt.Targets)
 ```
 
 Both returned paths are absolute. Retain the lock, receipt, and original OCI archives with the producer’s build record. Resolve the archive paths relative to the receipt directory. Verify their hashes against `Receipt.Targets` when moving them.
+
+## Application and Git
+
+Read `built.Receipt.Application` for the ID, version and [input content hash](recipe-and-lock.md#application-and-git). Older receipts can lack this field. `built.Receipt.Source` is nullable. A recipe can omit Git entirely.
+
+When your CI integration knows the actual checkout, pass it directly without editing the recipe or changing its lock.
+
+```csharp
+var request = new DistributionBuildRequest(recipePath, outputDirectory)
+{
+    Source = new SourceProvenance(repositoryHttpsUrl, fullCommitHash)
+};
+var result = await builder.BuildAsync(request, cancellationToken);
+```
+
+The SDK validates the URL and revision format. If the recipe also declares a source, the two must match. A request-only source applies to that build. Pass it again on replay if needed. The SDK never infers a repository from the working directory.
 
 ## Replay a retained lock
 

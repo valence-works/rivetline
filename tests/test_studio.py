@@ -206,6 +206,10 @@ def verify(origin, cli, proof):
     assert api(origin, "/package-sources") == [], "The Hello package is private to the sample workflow."
     hello = api(origin, "/editions", {"name": "Hello", "platform": settings["defaultPlatform"], "helloEnabled": True})
     original = build(origin, hello)
+    assert original["receipt"].get("source") is None
+    identity = original["receipt"]["application"]
+    assert identity["id"] == hello["id"]
+    assert identity["version"] == "0.0.0+sha256." + identity["contentSha256"][7:19]
     assert not api(origin, "/builds")[0].get("output")
     events = original["output"]
     assert events[0]["step"] == "Queued"

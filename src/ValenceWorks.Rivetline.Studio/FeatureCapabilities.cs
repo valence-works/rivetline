@@ -6,7 +6,7 @@ namespace ValenceWorks.Rivetline.Studio;
 // Drafts describe edits to the suggestions. Package ownership, target and graph pins come from the worker.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FeatureDraft(string Feature, string Id, string Title, string? Description,
-    bool IncludeAssembly = false, Dictionary<string, bool>? Settings = null);
+    bool IncludeAssembly = false, Dictionary<string, bool>? Settings = null, string? Target = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record FeatureSelection(string Id, string Version, string Title, string[] Existing, FeatureDraft[] Drafts,
@@ -19,15 +19,18 @@ internal sealed partial class Workspace
         if (selection.Existing is null || selection.Drafts is null ||
             selection.Existing.Length + selection.Drafts.Length is < 1 or > 128 ||
             selection.Drafts.Any(d => d is null || string.IsNullOrWhiteSpace(d.Feature)) ||
-            selection.Drafts.DistinctBy(d => d.Feature).Count() != selection.Drafts.Length)
+            selection.Drafts.DistinctBy(d => (d.Target ?? App.Primary, d.Feature)).Count() != selection.Drafts.Length)
             throw new ArgumentException("Choose up to 128 distinct features or existing contributions.");
         CheckIdentity(selection.Id, selection.Version);
         var pin = PilotPin();
-        var inventory = Discovery(selection.ReviewId);
-        if (selection.GraphSha256 != inventory.GraphSha256)
+        var targets = selection.Drafts.Select(d => d.Target ?? App.Primary).Distinct();
+        if (selection.ReviewId.HasValue) targets = targets.Append(App.Primary).Distinct();
+        var inventories = targets.ToDictionary(id => id, id => Discovery(id == App.Primary ? selection.ReviewId : null, id));
+        if (selection.GraphSha256 != inventories.GetValueOrDefault(App.Primary)?.GraphSha256)
             throw new ArgumentException("The selected package graph changed. Review the packages again.");
         var drafts = selection.Drafts.Select(draft =>
         {
+            var inventory = inventories[draft.Target ?? App.Primary];
             var feature = inventory.Features.SingleOrDefault(f => (string?)f!["id"] == draft.Feature)
                 ?? throw new ArgumentException($"Feature {draft.Feature} is unavailable on this host.");
             var owner = inventory.Packages.SingleOrDefault(p => p.Package.Id == (string?)feature["packageId"])

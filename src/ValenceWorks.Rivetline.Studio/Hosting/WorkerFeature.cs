@@ -59,7 +59,7 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
             workspace.ContributionAsync(input, false, token));
         api.MapPost("/contributions", (LocalContribution input, Workspace workspace, CancellationToken token) =>
             workspace.ContributionAsync(input, true, token));
-        api.MapGet("/discovery", (Guid? reviewId, Workspace workspace) => workspace.Discovery(reviewId));
+        api.MapGet("/discovery", (Guid? reviewId, string? target, Workspace workspace) => workspace.Discovery(reviewId, target));
         api.MapPost("/discovery/inspect", (DiscoveryRequest input, Workspace workspace, CancellationToken token) =>
             workspace.DiscoverPackageAsync(input, token));
         api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings());

@@ -206,6 +206,26 @@ class TestDistribution(unittest.TestCase):
         self.assertEqual(self.build("replay", "--locked", "--revision", head).returncode, 0)
         self.assertNotEqual(self.build("drift", "--locked", "--revision", "f"*40).returncode, 0)
 
+    def test_legacy_git_whitespace_is_accepted_only_for_exact_replay(self):
+        self.write_recipe(self.target("web"))
+        first = self.build("fresh")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        path, lock = self.root / "recipe.json", self.root / "lock.json"
+        recipe, snapshot = json.loads(path.read_bytes()), json.loads(lock.read_bytes())
+        for i, suffix in enumerate(["team/app ", "team app"]):
+            recipe["source"]["repository"] = "https://example.invalid/" + suffix
+            path.write_text(json.dumps(recipe))
+            self.assertIn("InvalidInput", self.build("new", lock=None).stderr)
+            # Reproduce the 1.1 lock for these bytes. Only the repository string changed.
+            snapshot["recipeSha256"] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+            before = json.dumps(snapshot).encode()
+            lock.write_bytes(before)
+            output = f"legacy-{i}"
+            replay = self.build(output, "--locked")
+            self.assertEqual(replay.returncode, 0, replay.stderr)
+            self.assertEqual(json.loads((self.root / output / self.receipt).read_bytes())["source"], recipe["source"])
+            self.assertEqual(lock.read_bytes(), before)
+
     def test_load_failure_never_commits_a_receipt(self):
         self.write_recipe(self.target("api"))
         skopeo = self.root / "bin/skopeo"
@@ -214,6 +234,23 @@ class TestDistribution(unittest.TestCase):
         result = self.build("failed-import", "--load", "--tag", "api=localhost/demo:1")
         self.assertIn("DockerImport", result.stderr)
         self.assertFalse((self.root / "failed-import" / self.receipt).exists())
+
+    def test_default_load_tag_uses_revision_or_content(self):
+        skopeo = self.root / "bin/skopeo"
+        tag = self.root / "import-args"
+        self.env["IMPORT_ARGS"] = str(tag)
+        skopeo.write_text('#!/bin/sh\necho "$@" > "$IMPORT_ARGS"\nexit 14\n')
+        skopeo.chmod(0o700)
+        for name, source in [("standalone", {}), ("checkout", {"source": SOURCE})]:
+            (self.root / "recipe.json").write_text(json.dumps({
+                "schemaVersion": 1, **source, "targets": [self.target("api")]}))
+            self.assertEqual(self.build(name, lock=None).returncode, 0)
+            receipt = json.loads((self.root / name / self.receipt).read_bytes())
+            seed = SOURCE["revision"] if source else receipt["application"]["contentSha256"].split(":")[1]
+            result = self.build(name + "-load", "--load", "--locked", lock=name + "/distribution.lock.json")
+            self.assertIn("DockerImport", result.stderr)
+            self.assertIn("docker-archive:import.tar:api:" + seed[:12], tag.read_text())
+            self.assertFalse((self.root / (name + "-load") / self.receipt).exists())
 
     def test_tag_selection_requires_known_distinct_targets(self):
         self.write_recipe(self.target("api"), self.target("web"))
@@ -369,13 +406,68 @@ class TestDistribution(unittest.TestCase):
         preview = self.build("preview", lock=None)
         self.assertEqual(preview.returncode, 0, preview.stderr)
 
+    def test_local_and_git_application_identity(self):
+        path = self.root / "recipe.json"
+        recipe = dict(schemaVersion=1, application=dict(id="team.orders", version="2.1.0-preview.3"),
+                      targets=[self.target("web"), self.target("server")])
+
+        def run(name):
+            path.write_text(json.dumps(recipe))
+            result = self.build(name, lock=None)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads((self.root / name / self.receipt).read_text())
+
+        local = run("local")
+        self.assertNotIn("source", local)
+        identity = local["application"]
+        self.assertEqual(identity["id"], "team.orders")
+        self.assertEqual(identity["version"], "2.1.0-preview.3")
+        self.assertRegex(identity["contentSha256"], r"^sha256:[0-9a-f]{64}$")
+        recipe["source"] = SOURCE
+        recipe["targets"].reverse()
+        linked = run("linked")
+        self.assertEqual(linked["source"], SOURCE)
+        self.assertEqual(linked["application"], identity)
+        self.assertNotEqual(linked["recipeSha256"], local["recipeSha256"])
+        stale = self.build("stale", "--locked", lock="local/distribution.lock.json")
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertFalse((self.root / "stale" / self.receipt).exists())
+        (self.context / "extra").write_text("different")
+        edited = run("edited")
+        self.assertNotEqual(edited["application"]["contentSha256"], identity["contentSha256"])
+        del recipe["application"], recipe["source"]
+        anonymous = run("anonymous")["application"]
+        self.assertEqual(anonymous["id"], "server.web")
+        self.assertEqual(anonymous["version"], "0.0.0+sha256." + anonymous["contentSha256"][7:19])
+        self.assertEqual(anonymous["contentSha256"], edited["application"]["contentSha256"])
+
+    def test_invalid_optional_metadata_fails_before_build(self):
+        for field, value in [("source", {}), ("source", {"repository": SOURCE["repository"]}),
+                             ("source", dict(SOURCE, revision="main")),
+                             ("source", dict(SOURCE, repository="https://sensitive@example.invalid/team")),
+                             ("source", dict(SOURCE, repository="https://example.invalid/team?sensitive=1")),
+                             ("application", {"version": "1.0.0"}),
+                             ("application", {"id": "test", "version": "latest"})]:
+            with self.subTest(field=field, value=value):
+                (self.root / "recipe.json").write_text(json.dumps(
+                    {"schemaVersion": 1, field: value, "targets": [self.target("api")]}))
+                result = self.build("invalid", lock=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("InvalidInput", result.stderr)
+                self.assertNotIn("sensitive", result.stderr)
+                self.assertFalse((self.root / "invalid").exists())
+
     def test_sdk_contract_and_completion(self):
-        for scenario in ("fresh", "omitted-strict", "malformed", "marker-cleanup", "workspace-cleanup", "preserve-original"):
+        for scenario in ("fresh", "git-optional", "conflicting-source", "omitted-strict", "malformed",
+                         "marker-cleanup", "workspace-cleanup", "preserve-original"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory(dir=self.root) as directory:
                 case = Path(directory)
                 shutil.copytree(self.context, case / "context")
                 self.write_recipe(self.target("broken" if scenario == "preserve-original" else "server"))
-                if scenario == "malformed":
+                if scenario == "git-optional":
+                    (case / "recipe.json").write_text(json.dumps(dict(schemaVersion=1, targets=[self.target("server")],
+                                                                     application=dict(id="orders", version="1.2.3"))))
+                elif scenario == "malformed":
                     (case / "recipe.json").write_text('{"sensor":"https://sensitive.invalid"')
                 else:
                     shutil.copy(self.root / "recipe.json", case / "recipe.json")

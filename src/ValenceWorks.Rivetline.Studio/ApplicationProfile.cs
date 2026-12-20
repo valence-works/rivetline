@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace ValenceWorks.Rivetline.Studio;
 
@@ -7,10 +8,17 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record ReadinessProbe(string Target, int Port, string Path, string? FailureMarker,
     Dictionary<string, string> Environment);
 
+// Only targets whose CShells and Nuplane conventions are known can accept mappings.
+internal sealed record AdditionalTarget(string RuntimeKind, string Shell, string FeedName, string DesiredFile);
+
 internal sealed record ApplicationProfile(string Preset, string Name, string Description, string Primary,
     Dictionary<string, string> Targets, string Baseline, string Reference, string Capability,
     string DescriptionOfCapability, string Configuration, JsonObject Labels, string Manifest, string RuntimeKind,
-    string AssetDirectory, string LocalCatalog, ReadinessProbe? Readiness)
+    string AssetDirectory, string LocalCatalog, ReadinessProbe? Readiness,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    Dictionary<string, AdditionalTarget>? AdditionalTargets = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AdditionalTarget? PrimaryTarget = null)
 {
     internal static ApplicationProfile? Load(string root)
     {
@@ -26,6 +34,18 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
                 !probe.Path.StartsWith('/') || probe.Path.Any(char.IsControl) ||
                 probe.Environment.Any(p => p.Key.Contains('=') || p.Key.Any(char.IsControl) || p.Value.Any(char.IsControl))))
             throw new InvalidDataException("Invalid application targets or readiness probe.");
+        if (app.PrimaryTarget is { } primary && (primary.RuntimeKind != app.RuntimeKind ||
+            string.IsNullOrWhiteSpace(primary.Shell) || string.IsNullOrWhiteSpace(primary.FeedName) ||
+            primary.DesiredFile is not ("desired.json" or "profile-desired.json")))
+            throw new InvalidDataException("Invalid primary application target.");
+        foreach (var (key, target) in app.AdditionalTargets ?? [])
+        {
+            if (key == app.Primary || !app.Targets.ContainsKey(key) || target is null ||
+                string.IsNullOrWhiteSpace(target.RuntimeKind) || string.IsNullOrWhiteSpace(target.Shell) ||
+                string.IsNullOrWhiteSpace(target.FeedName) ||
+                target.DesiredFile is not ("desired.json" or "profile-desired.json"))
+                throw new InvalidDataException("Invalid additional application target.");
+        }
         Relative(app.AssetDirectory);
         return app;
     }
@@ -47,7 +67,11 @@ internal sealed partial class Workspace
     private DistributionRecipe? foundationRecipe;
     private DistributionRecipe FoundationRecipe => foundationRecipe ??= DistributionFiles.ReadSnapshot<DistributionRecipe>(
         File.ReadAllBytes(Path.Combine(pilot, "recipe.json"))).Model;
-    private TargetRecipe PrimaryRecipe => FoundationRecipe.Targets.Single(t => t.Name == App.Primary);
+    private TargetRecipe TargetSpec(string target) => FoundationRecipe.Targets.Single(t => t.Name == target);
+    private TargetRecipe PrimaryRecipe => TargetSpec(App.Primary);
+    private AdditionalTarget? TargetOptions(string target) => target == App.Primary ? null :
+        App.AdditionalTargets?.GetValueOrDefault(target) ??
+        throw new ArgumentException($"The application does not allow mappings for target {target}.");
     private string PrimaryFeed => ApplicationProfile.Relative(PrimaryRecipe.PackageFeed);
     private JsonNode Primary(JsonNode document) =>
         document["targets"]!.AsArray().Single(t => (string?)t!["id"] == App.Primary)!;
@@ -58,7 +82,7 @@ internal sealed partial class Workspace
         var primary = PrimaryRecipe;
         var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
         var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
-        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.Baseline, App.Reference,
+        return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.PrimaryTarget, App.Baseline, App.Reference,
             App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
             images = FoundationRecipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
             primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
@@ -68,6 +92,7 @@ internal sealed partial class Workspace
     private JsonNode? ReferenceSetting(string? compositionRoot = null)
     {
         var settings = PilotDocument("mappings", compositionRoot)["rules"]!.AsArray()
+            .Where(rule => (string?)rule!["target"] == App.Primary)
             .SelectMany(rule => rule!["settings"]!.AsArray()).ToArray();
         return settings.Length == 1 ? settings[0] : null;
     }

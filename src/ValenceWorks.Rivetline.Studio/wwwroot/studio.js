@@ -1568,6 +1568,7 @@ function buildPage(id, token, compareWith) {
   const phase = buildPhase(build);
   const output = buildOutput({ node, button, view }, build);
   const targets = build.receipt?.targets ?? [];
+  const { application, source } = build.receipt ?? {};
   const image = targets[0];
   const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
     ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
@@ -1596,6 +1597,11 @@ function buildPage(id, token, compareWith) {
     image ? receiptDetails({ ...registryUi, definitions }, build.receipt) : null,
     node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
       ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
+    application || source ? panel('Build record', definitions([
+      ...(application ? [['Application ID', application.id], ['Version', application.version],
+        ['Content hash', node('code', {}, application.contentSha256)]] : []),
+      ...(source ? [['Git repository', source.repository], ['Git commit', node('code', {}, source.revision)]] : [])
+    ]), application ? p('The content hash identifies the base images, build contexts and packages used across all images.', 'hint') : null) : null,
     build.push ? pushPanel(registryUi, build.push) : null,
     build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
       targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
@@ -1745,7 +1751,7 @@ async function route() {
     if (section === 'applications') {
       if (!settings.applicationBundles) return navigate('#/recipes');
       breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : null);
-      return await applicationBundles({ ...registryUi, link, primaryLink }, () => token === pageChange, id);
+      return await applicationBundles({ ...registryUi, link, primaryLink, browsePackages }, () => token === pageChange, id);
     }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');

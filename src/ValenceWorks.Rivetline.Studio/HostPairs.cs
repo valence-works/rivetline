@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record RegisterHostPair(string Id, string Fingerprint);
-internal sealed record HostPair(string Id, string Name, string Fingerprint, string Revision, string Platform,
+internal sealed record HostPair(string Id, string Name, string Fingerprint, string? Revision, string Platform,
     Dictionary<string, string> Targets, bool Registered);
 
 internal sealed partial class Workspace
@@ -35,7 +35,7 @@ internal sealed partial class Workspace
             var name = Label(File.ReadAllText(Path.Combine(folder, "name")), "host pair");
             var digest = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
                 CompositionDeclarations().Append("recipe").Select(file => Fingerprint(File.ReadAllBytes(Path.Combine(folder, file + ".json"))))));
-            return new(id, name, digest, recipe.Source.Revision, first.Platform, recipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
+            return new(id, name, digest, recipe.Source?.Revision, first.Platform, recipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
                 File.Exists(PairRegistration(id)) && Read<RegisterHostPair>(PairRegistration(id)).Fingerprint == digest);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)

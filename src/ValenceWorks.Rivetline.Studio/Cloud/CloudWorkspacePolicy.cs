@@ -95,4 +95,8 @@ internal sealed partial record StudioBuild
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HostedInput? HostedInput { get; init; }
+
+    // Only the operator recovery script sets this. The immutable input and output keys keep the original build ID.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? RecoveryJobId { get; init; }
 }

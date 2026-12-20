@@ -330,7 +330,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         Write(recipe, new
         {
             schemaVersion = 1,
-            source = new { repository = "https://github.com/valence-works/nuplane-image-builder", revision = "db86fadd92aea38d9d0711acade0e4205cb73fc2" },
+            application = new { id = edition.Id.ToString("D") },
             targets = new[]
             {
                 new

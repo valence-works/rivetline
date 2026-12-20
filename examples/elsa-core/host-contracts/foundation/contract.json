@@ -1494,6 +1494,12 @@
       "label": "Elsa Studio",
       "image": "docker.io/elsaworkflows/elsa-studio-foundation@sha256:15ae3dd1d2029883b9be0a5c4b276a6de2736266f888ee34e64ac545756b6565",
       "packageSource": "profile/packages",
+      "options": {
+        "runtimeKind": "elsa.studio",
+        "shell": "Default",
+        "feedName": "studio-core-packages",
+        "desiredFile": "desired.json"
+      },
       "pins": [
         {
           "id": "Elsa.Studio.ExpressionEditors.JavaScript",
