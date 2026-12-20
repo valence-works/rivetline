@@ -1,6 +1,7 @@
 import { dependencyReport } from './dependency-report.js';
 import { compareBuilds } from './comparison.js';
 import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
+import { hostDefinitions } from './host-definitions.js';
 import { applicationBundles } from './application-bundles.js';
 import { buildOutput, buildPhase } from './build-output.js';
 import { templatesPage, previewTemplates } from './templates.js';
@@ -22,7 +23,7 @@ import { repositoriesPage } from './repositories.js';
 const element = id => document.getElementById(id);
 const view = element('view');
 const zero = '00000000-0000-0000-0000-000000000000';
-const sections = { applications: 'Application', templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
+const sections = { hosts: 'Host definitions', applications: 'Application', templates: 'Recipe templates', explore: 'Explore', registries: 'Container registries', catalogs: 'Shared catalogs', recipes: 'Recipes', presets: 'Application presets', capabilities: 'Capabilities', contributions: 'Contributions', mappings: 'Host mappings',
   repositories: 'Git repositories', pairs: 'Host pairs', bases: 'Base images', sources: 'Package sources', builds: 'Builds', backups: 'Backups', trash: 'Trash' };
 const validating = build => ['Queued', 'Running'].includes(build.runtimeValidation?.status);
 const activeBuild = build => ['Queued', 'Running'].includes(build.status) || validating(build) || publishing(build);
@@ -346,6 +347,7 @@ function duplicate(recipe) {
 }
 
 const trashTypes = {
+  hosts: ['host definition', '/host-definitions', 'Installed applications and exported bundles keep their own copies. You can restore the definition from Trash.'],
   recipes: ['recipe', '/editions', 'Build history stays available. Restore deleted recipes to edit them or start a new build.'],
   bases: ['base image', '/bases', 'Existing recipes keep access to their pinned base images. Restore deleted base images to use them in new recipes.'],
   sources: ['package source', '/package-sources', 'Existing recipes retain their saved inputs. Restore any trusted sources or update the source rules before resolving dependencies again.'],
@@ -404,7 +406,7 @@ async function showTrashDeletion(control, all, rows = []) {
     if (listState !== saved || element('task-dialog').open) return;
     const ready = preview.entries.filter(entry => !entry.blockedBy);
     const blocked = preview.entries.filter(entry => entry.blockedBy);
-    const types = { Recipe: 'Recipe', BaseImage: 'Base image', PackageSource: 'Package source', Build: 'Build', PackageVersion: 'Package version' };
+    const types = { HostDefinition: 'Host definition', Recipe: 'Recipe', BaseImage: 'Base image', PackageSource: 'Package source', Build: 'Build', PackageVersion: 'Package version' };
     const itemList = entries => node('ul', { class: 'purge-list' }, entries.map(entry => node('li', {},
       node('div', {}, entry.name, node('small', { class: 'hint' }, ' · ' + types[entry.item.kind])),
       entry.blockedBy ? p(entry.blockedBy, 'hint') : node('ul', { class: 'hint' }, entry.details.map(detail => node('li', {}, detail))))));
@@ -464,9 +466,9 @@ function archiveTask(section, id, name, isArchived, packageVersion) {
   if (!isArchived) confirmTrash();
 }
 
-function trashPage() {
+function trashPage(hosts) {
   const rows = [];
-  const kinds = { recipes: 'Recipe', bases: 'BaseImage', sources: 'PackageSource', builds: 'Build', packages: 'PackageVersion' };
+  const kinds = { hosts: 'HostDefinition', recipes: 'Recipe', bases: 'BaseImage', sources: 'PackageSource', builds: 'Build', packages: 'PackageVersion' };
   function add(section, id, name, detail, packageVersion) {
     const type = trashTypes[section][0];
     const item = { kind: kinds[section], id, package: packageVersion };
@@ -481,6 +483,7 @@ function trashPage() {
       ]
     });
   }
+  for (const item of hosts.filter(h => h.archived)) add('hosts', item.id, item.name, item.platform);
   for (const recipe of state.recipes.filter(item => item.archived)) add('recipes', recipe.id, recipe.name);
   for (const base of state.bases.filter(item => item.archived)) add('bases', base.id, base.name);
   for (const source of state.sources) {
@@ -1718,7 +1721,7 @@ function backupsPage() {
   });
 
   view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, host definitions, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
       node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', apiRoot + '/workspace-backup'))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
@@ -1740,7 +1743,7 @@ async function route() {
     ]);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
-    for (const [section, enabled] of [['applications', settings.applicationBundles], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+    for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
@@ -1748,10 +1751,16 @@ async function route() {
         (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
     useApplication(settings.application);
     connection(true);
+    if (section === 'hosts') {
+      if (!settings.applicationBundles) return navigate('#/recipes');
+      return await hostDefinitions({ ...registryUi, link, primaryLink, table, definitions, breadcrumbs, archiveTask, browsePackages },
+        () => token === pageChange, id, locationUrl.searchParams);
+    }
     if (section === 'applications') {
       if (!settings.applicationBundles) return navigate('#/recipes');
-      breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : null);
-      return await applicationBundles({ ...registryUi, link, primaryLink, browsePackages }, () => token === pageChange, id);
+      breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : id === 'design' ? 'Design application' : null);
+      return await applicationBundles({ ...registryUi, link, primaryLink, browsePackages, definitions,
+        requestedHost: locationUrl.searchParams.get('host') }, () => token === pageChange, id);
     }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');
@@ -1840,7 +1849,10 @@ async function route() {
     else if (section === 'registries') await registryPage(registryUi);
     else if (section === 'sources') sourcesPage(id);
     else if (section === 'backups') backupsPage();
-    else if (section === 'trash') trashPage();
+    else if (section === 'trash') {
+      const hosts = settings.applicationBundles ? await api('/host-definitions') : [];
+      if (token === pageChange) trashPage(hosts);
+    }
     else buildPage(id, token, locationUrl.searchParams.get('compare'));
   } catch (error) {
     if (pageChange !== token) return;

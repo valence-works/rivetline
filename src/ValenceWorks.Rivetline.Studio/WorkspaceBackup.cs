@@ -8,7 +8,7 @@ internal sealed record WorkspaceBackup(int SchemaVersion, string StockImage, Pac
     BaseImageEntry[] Bases, PackageSourceEntry[] Sources, Edition[] Recipes, SourceRule[] SourceRules,
     DependencyReview[] Reviews, BackupArchive[] Archives, bool? StockBaseArchived = null, bool? SampleSourceArchived = null,
     LocalPreset[]? Presets = null, LocalCapability[]? Capabilities = null, LocalHostMapping[]? HostMappings = null, LocalContribution[]? Contributions = null,
-    RegisterHostPair[]? HostPairs = null, TemplatePreferences? RecipeTemplates = null);
+    RegisterHostPair[]? HostPairs = null, TemplatePreferences? RecipeTemplates = null, SavedHost[]? HostDefinitions = null);
 internal enum BackupArchiveKind { Source, Review }
 internal sealed record BackupArchive(BackupArchiveKind Kind, Guid OwnerId, PackageSelection Package, string Hash)
 {
@@ -62,7 +62,7 @@ internal sealed partial class Workspace
 
                 var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
                     archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray(),
-                    CanManageTemplates ? Preferences() : null);
+                    CanManageTemplates ? Preferences() : null, SavedHosts());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
                 if (document.Length > MaxManifestBytes || bytes > MaxBackupBytes - document.Length)
                     throw new ArgumentException("This workspace exceeds the 2 GiB backup limit.");
@@ -188,6 +188,13 @@ internal sealed partial class Workspace
 
         var bases = BackupRecords(backup.Bases, entry => entry.Id, entry => entry.Name, "base image");
         var sources = BackupRecords(backup.Sources, entry => entry.Id, entry => entry.Name, "package source");
+        if (backup.HostDefinitions is { Length: > 0 } definitions)
+        {
+            if (features?.ApplicationBundles != true)
+                throw new ArgumentException("Enable application bundles on a local worker to restore host definitions.");
+            foreach (var saved in BackupRecords(definitions, h => h.Id, h => h.Name, "host definition").Values)
+                CheckSavedHost(saved, sources.Keys);
+        }
         BackupRecords(backup.Recipes, entry => entry.Id, entry => entry.Name, "recipe");
         var reviews = BackupRecords(backup.Reviews, review => review.Id, null, "dependency review");
 

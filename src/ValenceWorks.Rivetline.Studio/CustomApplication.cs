@@ -7,9 +7,11 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record CustomApplication(SourceProvenance? Source, string Manifest, string Primary, DesignedHost[] Hosts,
     DesignedProbe? Probe = null);
 internal sealed record DesignedProbe(string Target, int Port, string Path);
+internal sealed record PackageFeatureNames(string PackageId, string[] Features);
 internal sealed record DesignedHost(string Id, string Label, string Image, AdditionalTarget Options,
     string ProfileDirectory, string ShellDirectory, string[] Provided, Guid SourceId, PackageSelection[] Packages,
-    Guid? ReviewId = null, string PackageFolder = "packages");
+    Guid? ReviewId = null, string PackageFolder = "packages", PackageFeatureNames[]? PackageFeatures = null,
+    PackageSelection[]? BaseDependencies = null);
 
 internal sealed partial class Workspace
 {
@@ -21,22 +23,27 @@ internal sealed partial class Workspace
             try { DistributionBuilder.ValidateSource(source); }
             catch (InvalidOperationException e) { throw new ArgumentException(e.Message); }
         }
-        if (!Platforms.Contains(platform) || app.Hosts is not { Length: > 0 and <= 16 } ||
-            app.Hosts.Any(h => h is null) || !app.Hosts.Any(h => h.Id == app.Primary) ||
-            app.Hosts.DistinctBy(h => h.Id).Count() != app.Hosts.Length ||
-            app.Hosts.DistinctBy(h => Label(h.Label, "host"), StringComparer.OrdinalIgnoreCase).Count() != app.Hosts.Length)
+        CheckHosts(app.Hosts, app.Primary, platform, app.Manifest, app.Probe);
+    }
+
+    private static void CheckHosts(DesignedHost[] hosts, string primary, string platform, string manifest, DesignedProbe? readiness)
+    {
+        if (!Platforms.Contains(platform) || hosts is not { Length: > 0 and <= 16 } ||
+            hosts.Any(h => h is null) || !hosts.Any(h => h.Id == primary) ||
+            hosts.DistinctBy(h => h.Id).Count() != hosts.Length ||
+            hosts.DistinctBy(h => Label(h.Label, "host"), StringComparer.OrdinalIgnoreCase).Count() != hosts.Length)
             throw new ArgumentException("Choose a primary host and give each host a distinct name and ID.");
-        if (app.Probe is { } probe && (!app.Hosts.Any(h => h.Id == probe.Target) || probe.Port is < 1 or > 65535 ||
+        if (readiness is { } probe && (!hosts.Any(h => h.Id == probe.Target) || probe.Port is < 1 or > 65535 ||
             !Regex.IsMatch(probe.Path ?? "", @"\A/[a-zA-Z0-9._/-]{0,255}\z")))
             throw new ArgumentException("Choose a readiness host, a valid HTTP port and a path such as /health/ready.");
-        if (!Regex.IsMatch(app.Manifest ?? "", @"\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}\.json\z"))
+        if (!Regex.IsMatch(manifest ?? "", @"\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}\.json\z"))
             throw new ArgumentException("Choose a package manifest file name ending in .json.");
 
         static bool Name(string? name) => Regex.IsMatch(name ?? "", @"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\z");
         static bool DirectoryName(string? path) => path is { Length: <= 160 } && path.Split('/') is { Length: <= 8 } parts &&
             parts.All(p => Name(p) && !p.Equals("cli", StringComparison.OrdinalIgnoreCase)) &&
             parts[0] is not ("Dockerfile" or "shells.json");
-        foreach (var host in app.Hosts)
+        foreach (var host in hosts)
         {
             if (!Regex.IsMatch(host.Id ?? "", @"\A[a-z0-9][a-z0-9_-]{0,62}\z") ||
                 host.Id is "composition" or "archives" or "bases" or "cli" or "pairs")
@@ -51,8 +58,24 @@ internal sealed partial class Workspace
                 throw new ArgumentException($"Check the runtime, shell, feed and relative directories for {host.Label}.");
             if (host.Provided is not { Length: <= 512 } || host.Provided.Any(f => !Name(f)) ||
                 host.Provided.Distinct(StringComparer.OrdinalIgnoreCase).Count() != host.Provided.Length ||
-                host.Packages is not { Length: <= 100 } || host.Packages.Any(p => !IsExactPackage(p)))
+                host.Packages is not { Length: <= 100 } || host.Packages.Any(p => !IsExactPackage(p)) ||
+                host.Packages.DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase).Count() != host.Packages.Length)
                 throw new ArgumentException($"Use distinct built-in feature names and exact package versions for {host.Label}.");
+            var supplied = host.BaseDependencies ?? [];
+            if (supplied.Length > 512 || (supplied.Length > 0 && host.Packages.Length == 0) ||
+                supplied.Any(p => !IsExactPackage(p) || host.Packages.Any(root =>
+                    string.Equals(root.Id, p.Id, StringComparison.OrdinalIgnoreCase))) ||
+                supplied.DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase).Count() != supplied.Length)
+                throw new ArgumentException($"Only distinct transitive package versions can be provided by the {host.Label} base image.");
+            var mappings = host.PackageFeatures ?? [];
+            if (mappings.Length > host.Packages.Length || mappings.Any(m => m is null ||
+                !host.Packages.Any(p => string.Equals(p.Id, m.PackageId, StringComparison.OrdinalIgnoreCase)) ||
+                m.Features is not { Length: > 0 and <= 128 } || m.Features.Any(f => !Name(f))) ||
+                mappings.DistinctBy(m => m.PackageId, StringComparer.OrdinalIgnoreCase).Count() != mappings.Length)
+                throw new ArgumentException($"Enter CShells feature names only for selected packages on {host.Label}.");
+            var names = mappings.SelectMany(m => m.Features).Concat(host.Provided).ToArray();
+            if (names.Length > 512 || names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length)
+                throw new ArgumentException($"Choose up to 512 distinct feature names for {host.Label}.");
         }
     }
 
@@ -116,6 +139,7 @@ internal sealed partial class Workspace
                     review.Request.TargetFramework != "net10.0" || !review.Request.Packages.SequenceEqual(host.Packages) ||
                     GetBase(review.Request.BaseId).Reference != host.Image)
                     throw new ArgumentException($"The package review no longer matches {host.Label}.");
+                var included = BakedPackages(host, review);
                 foreach (var p in review.Packages)
                 {
                     token.ThrowIfCancellationRequested();
@@ -125,10 +149,26 @@ internal sealed partial class Workspace
                     if (trusted != p.SourceId || !sources.TryGetValue(p.SourceId, out var source) ||
                         PackageInTrash(source, new(p.Id, p.Version)) || !File.Exists(path) || HashPackage(path) != "sha512:" + p.Sha512)
                         throw new ArgumentException($"The source or bytes for {p.Id} changed. Resolve packages again.");
-                    var pin = new HostPin(p.Id, p.Version, p.Sha512, source.Name, true, p.Dependencies.Keys.ToArray());
+                    if (!included.Contains(p.Id)) continue;
+                    var pin = new HostPin(p.Id, p.Version, p.Sha512, source.Name, true,
+                        p.Dependencies.Keys.Where(included.Contains).ToArray());
                     pins.Add(pin);
                     archives.Add(p.Id, path);
-                    features.AddRange(InspectArchive(pin.Archive, path, options: host.Options, contract: contract).Features);
+                    var metadata = InspectArchive(pin.Archive, path, options: host.Options, contract: contract);
+                    var namesForPackage = host.PackageFeatures?.SingleOrDefault(m =>
+                        string.Equals(p.Id, m.PackageId, StringComparison.OrdinalIgnoreCase));
+                    if (namesForPackage is null)
+                        features.AddRange(metadata.Features);
+                    else
+                    {
+                        // Only the reviewed root may supply these names. An existing manifest
+                        // remains authoritative, even if it has no compatible features.
+                        if (!p.Direct || !metadata.MissingManifest)
+                            throw new ArgumentException($"Remove the manual feature names for {p.Id}. Use its package manifest instead.");
+                        foreach (var name in namesForPackage.Features)
+                            features.Add(new(name, $"cshells:{host.Id}:{name}", p.Id, [], [], name,
+                                "Declared by the application author.", [host.Options.RuntimeKind], []));
+                    }
                 }
             }
             var names = features.Select(f => f.Id).Concat(host.Provided).ToArray();
@@ -142,6 +182,29 @@ internal sealed partial class Workspace
         var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(new { custom, selection.Platform, PlannerRevision,
             inputs = scans.Select(s => s.Host) }, Json));
         return (contract with { Hosts = scans.Select(s => s.Host).ToArray() }, scans.ToArray(), revision);
+    }
+
+    // Stop at exact dependencies supplied by the pinned base. A shared descendant
+    // remains baked if another path from a selected package still requires it.
+    internal static HashSet<string> BakedPackages(DesignedHost host, DependencyReview review)
+    {
+        var packages = review.Packages.ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+        var supplied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pin in host.BaseDependencies ?? [])
+        {
+            if (!packages.TryGetValue(pin.Id, out var package) || package.Direct || package.Version != pin.Version)
+                throw new ArgumentException($"Review dependencies for {host.Label} again. {pin.Id} {pin.Version} no longer matches.");
+            supplied.Add(pin.Id);
+        }
+        var remaining = new Stack<string>(review.Packages.Where(p => p.Direct).Select(p => p.Id));
+        var included = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (remaining.TryPop(out var id))
+        {
+            if (supplied.Contains(id) || !included.Add(id)) continue;
+            if (!packages.TryGetValue(id, out var pin)) throw new ArgumentException($"Missing reviewed dependency {id}.");
+            foreach (var dependency in pin.Dependencies.Keys) remaining.Push(dependency);
+        }
+        return included;
     }
 
     // Follow NuGet's reviewed edges only. No package is selected by a name supplied in a mapping.

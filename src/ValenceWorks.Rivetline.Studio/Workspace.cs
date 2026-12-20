@@ -198,6 +198,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 case TrashItemKind.Recipe:
                     ArchiveEdition(item.Id, false);
                     break;
+                case TrashItemKind.HostDefinition when features?.ApplicationBundles == true:
+                    ArchiveDefinition(item.Id, false);
+                    break;
                 case TrashItemKind.BaseImage:
                     ArchiveBase(item.Id, false);
                     break;

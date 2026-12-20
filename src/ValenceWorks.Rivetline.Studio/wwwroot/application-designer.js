@@ -6,53 +6,12 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
   const { node, api, heading, label, link, primaryLink, button, p, panel, state } = ui;
   const path = '/application-bundles/';
   const zero = '00000000-0000-0000-0000-000000000000';
-  const stack = (...items) => node('div', { class: 'stack' }, ...items);
-  const columns = (...items) => node('div', { class: 'bundle-columns' }, items);
-  const actions = (...items) => node('div', { class: 'actions' }, items);
-  const hint = text => p(text, 'hint');
-  const more = (title, ...items) => node('details', { class: 'bundle-hosts' }, node('summary', {}, title), stack(...items));
-  const check = (text, checked, onChange) => node('label', { class: 'check' },
-    node('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), text);
-  const field = (obj, key, title, opts = {}) => label(title, node('input', {
-    value: obj[key], required: true, maxlength: 60, pattern: '.*\\S.*', ...opts,
-    oninput: e => { obj[key] = e.target.value; }
-  }));
-  function choice(obj, key, title, items, change) {
-    const select = node('select', { required: true, onchange: e => {
-      obj[key] = e.target.value;
-      change?.();
-    } }, items.map(([value, name]) => new Option(name, value)));
-    select.value = obj[key];
-    return label(title, select);
-  }
-  const error = node('p', { class: 'form-error', role: 'alert' });
   let reference = '', match, selection, inventory, design;
   let goBack = feeds;
   const steps = custom ? ['Application', 'Hosts', 'Inputs', 'Baseline', 'Mappings', 'Presets', 'Review']
     : ['Hosts', 'Feeds', 'Features', 'Presets', 'Review'];
-  function show(step, title, intro, content, back, action, next, busy = 'Checking your choices…') {
-    error.textContent = '';
-    const progress = node('p', { role: 'status', class: 'hint' });
-    const controls = node('fieldset', { class: 'bundle-fields' }, content, progress, error,
-      node('div', { class: 'bundle-actions' }, back ? button('Back', back) : link('Cancel', '#/applications', 'button'),
-        node('button', { type: 'submit', class: 'primary' }, action)));
-    const form = node('form', { onsubmit: async event => {
-      event.preventDefault();
-      if (controls.disabled) return;
-      controls.disabled = true;
-      error.textContent = '';
-      progress.textContent = busy;
-      try { await next(); }
-      catch (e) { if (current()) { error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } }
-      finally { progress.textContent = ''; controls.disabled = false; }
-    } }, controls);
-    page.replaceChildren(node('ol', { class: 'steps author-steps', 'aria-label': 'Application progress' },
-      steps.map((text, i) => node('li', { class: i <= step ? 'reached' : '', 'aria-current': i === step ? 'step' : null },
-        node('span', {}, i + 1), text))), heading(title, intro), form);
-    page.querySelector('h1').tabIndex = -1;
-    page.querySelector('h1').focus();
-    window.scrollTo(0, 0);
-  }
+  const controls = authoringControls(ui, current, page, steps, '#/applications');
+  const { stack, columns, actions, more, show, choice, field, check, hint, error } = controls;
 
   function hosts() {
     const bases = state.bases.filter(b => !b.archived && !b.builtIn);
@@ -340,10 +299,59 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       }, 'Checking all presets, package hashes and the portable ZIP with the receiving planner…');
   }
   if (custom) {
-    customHosts(ui, { stack, columns, actions, more, show, choice, field, check, hint, current }, result => {
+    customHosts(ui, controls, result => {
       ({ design, selection, inventory, match, back: goBack } = result);
       if (!design.contributions.length) design.contributions.push(newPart());
       features();
     });
   } else hosts();
+}
+
+export function authoringControls(ui, current, page, steps, cancel) {
+  const { node, label, p, link, button, heading } = ui;
+  const stack = (...items) => node('div', { class: 'stack' }, ...items);
+  const columns = (...items) => node('div', { class: 'bundle-columns' }, items);
+  const actions = (...items) => node('div', { class: 'actions' }, items);
+  const hint = text => p(text, 'hint');
+  const more = (title, ...items) => node('details', { class: 'bundle-hosts' }, node('summary', {}, title), stack(...items));
+  const check = (text, checked, onChange) => node('label', { class: 'check' },
+    node('input', { type: 'checkbox', checked, onchange: e => onChange(e.target.checked) }), text);
+  const field = (obj, key, title, opts = {}) => label(title, node('input', {
+    value: obj[key], required: true, maxlength: 60, pattern: '.*\\S.*', ...opts,
+    oninput: e => { obj[key] = e.target.value; }
+  }));
+  function choice(obj, key, title, items, change) {
+    const select = node('select', { required: true, onchange: e => {
+      obj[key] = e.target.value;
+      change?.();
+    } }, items.map(([value, name]) => new Option(name, value)));
+    select.value = obj[key];
+    return label(title, select);
+  }
+  const error = node('p', { class: 'form-error', role: 'alert' });
+  function show(step, title, intro, content, back, action, next, busy = 'Checking your choices…') {
+    error.textContent = '';
+    const progress = node('p', { role: 'status', class: 'hint' });
+    const controls = node('fieldset', { class: 'bundle-fields' }, content, progress, error,
+      node('div', { class: 'bundle-actions' }, back ? button('Back', back) : link('Cancel', cancel, 'button'),
+        node('button', { type: 'submit', class: 'primary' }, action)));
+    const form = node('form', { onsubmit: async event => {
+      event.preventDefault();
+      if (controls.disabled) return;
+      controls.disabled = true;
+      error.textContent = '';
+      progress.textContent = busy;
+      try { await next(); }
+      catch (e) { if (current()) { error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } }
+      finally { progress.textContent = ''; controls.disabled = false; }
+    } }, controls);
+    page.replaceChildren(node('ol', { class: 'steps author-steps', 'aria-label': 'Application progress' },
+      steps.map((text, i) => node('li', { class: i <= step ? 'reached' : '', 'aria-current': i === step ? 'step' : null },
+        node('span', {}, i + 1), text))), heading(title, intro), form);
+    page.querySelector('h1').tabIndex = -1;
+    page.querySelector('h1').focus();
+    window.scrollTo(0, 0);
+  }
+
+  return { stack, columns, actions, more, show, choice, field, check, hint, current, error };
 }
