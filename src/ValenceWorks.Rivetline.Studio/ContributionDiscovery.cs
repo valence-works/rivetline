@@ -18,7 +18,7 @@ internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? R
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
-    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false)
+    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false, HostContract? contract = null)
     {
         using var archive = ZipFile.OpenRead(path);
         JsonNode? Metadata(string name)
@@ -32,7 +32,7 @@ internal sealed partial class Workspace
         }
         try
         {
-            var manifest = PilotReady ? Metadata(App.Manifest) : null;
+            var manifest = contract is not null ? Metadata(contract.Manifest) : PilotReady ? Metadata(App.Manifest) : null;
             var declarations = Metadata("acs-contributions.json")?.Deserialize<LocalContribution[]>(Json) ?? [];
             foreach (var item in declarations)
             {
@@ -41,7 +41,7 @@ internal sealed partial class Workspace
             }
             PackageMetadata Result(DiscoveredFeature[] features, string? diagnostic = null) =>
                 new(package, features, PilotReady && archive.GetEntry("lib/" + PrimaryRecipe.TargetFramework + "/" + package.Id + ".dll") is not null, declarations, diagnostic);
-            if (!PilotReady) return Result([], "Mount an application profile to discover host features.");
+            if (contract is null && !PilotReady) return Result([], "Mount an application profile to discover host features.");
             if (manifest is null) return Result([], "No host feature manifest.");
             if ((string?)manifest["schemaVersion"] != "1.0") return Result([], "Unsupported host manifest version.");
             if (!string.Equals((string?)manifest["package"]?["id"], package.Id, StringComparison.OrdinalIgnoreCase) ||
@@ -54,7 +54,7 @@ internal sealed partial class Workspace
                 var native = (string?)f?["id"];
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
                 var runtimes = f!["compatibility"]?["runtimeKinds"] is JsonArray kinds ? Names(kinds) : [];
-                if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(App.RuntimeKind)) continue;
+                if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(contract?.RuntimeKind ?? App.RuntimeKind)) continue;
                 var categories = f["categories"] is JsonArray names ? Names(names)
                     : (string?)f["category"] is { } category ? [category] : Array.Empty<string>();
                 var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
@@ -114,7 +114,7 @@ internal sealed partial class Workspace
         }
         var descriptions = packages.SelectMany(p => p.Features).ToDictionary(f => f.ManifestId);
         foreach (var f in host["features"]!.AsArray())
-            if (descriptions.TryGetValue((string)f!["manifestId"]!, out var metadata))
+            if ((string?)f!["manifestId"] is { } idFromPackage && descriptions.TryGetValue(idFromPackage, out var metadata))
             {
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
