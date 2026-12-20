@@ -53,6 +53,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   const author = button(presetAction ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, presetAction),
     presetAction ? 'primary' : '');
   author.disabled = true;
+  author.hidden = advanced.hidden = !!ui.hosted;
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
   function inspect(scope, authored) {
@@ -215,7 +216,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     try {
       const data = await api('/composition-reviews', draft);
       if (turn !== revision || !current()) return;
-      if (!initialized) { advancedFields(data); initialized = true; }
+      if (!ui.hosted && !initialized) { advancedFields(data); initialized = true; }
       review = data;
       const target = primary(data.plan);
       const closure = new Set(target.closure.map(f => f.id));
@@ -236,7 +237,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       error.textContent = failure.message;
       draftSave.hidden = false;
       if (editing) next.textContent = 'Review recipe';
-      if (!initialized) {
+      if (!ui.hosted && !initialized) {
         advancedFields(null);
         advanced.open = true;
       }
@@ -295,7 +296,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       editing ? 'One build will produce ' + count(targets.length, 'image') + ' with a single lock and receipt.' : name.value,
       hosts, changes, technical, error,
       p(editing ? 'Saving creates the recipe. You can review and start a build from its overview.'
-        : 'Approving saves this exact plan and starts a build.' +
+        : (ui.hosted ? 'Approving starts one Preview build for all images with one lock and receipt.' : 'Approving saves this exact plan and starts a build.') +
           (ui.state.settings.registryPublishing ? ' Publishing requires a separate choice.' : ''), 'hint'),
       node('div', { class: 'journey-actions' }, back, editing ? save : control));
   }

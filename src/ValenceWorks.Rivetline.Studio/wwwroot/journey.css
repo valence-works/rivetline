@@ -227,3 +227,20 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
 .replay-guide .button { justify-self: start; }
 .replay-steps { margin: 0; padding-inline-start: 1.4rem; font-size: .92rem; }
 .replay-steps li + li { margin-top: .5rem; }
+
+.foundation { display: grid; grid-template-columns: 6rem minmax(0, 1fr) auto; gap: 1.3rem; align-items: start; }
+.foundation .actions { justify-content: flex-end; }
+.foundation .pills { margin-block: .8rem; }
+.foundation details { font-size: .85rem; color: var(--muted); }
+.foundation details > div { margin-block-start: .65rem; }
+.foundation code { display: block; overflow-wrap: anywhere; }
+.explore-tabs { flex-wrap: wrap; row-gap: .35rem; }
+@media (max-width: 70rem) {
+  .foundation { grid-template-columns: 5rem minmax(0, 1fr); gap: .9rem; }
+  .foundation .actions { grid-column: 2; justify-content: start; }
+}
+@media (max-width: 38rem) {
+  .foundation { grid-template-columns: minmax(0, 1fr); }
+  .foundation .art { width: 4.5rem; }
+  .foundation .actions { grid-column: 1; }
+}

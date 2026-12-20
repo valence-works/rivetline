@@ -10,6 +10,16 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## Build Elsa Backend and Studio together
+
+1. Open **Explore → Foundations**. On **Elsa 4 Foundation**, expand **Pinned images** for the approved Docker Hub references or choose **Inspect preset** to see the composition. There is no need to register individual images or connect a feed first.
+2. Select **Create recipe** and name the recipe. Leave **Run on a schedule** off for Core or enable it for recurring starts and the Timer activity. **Explore → Capabilities** shows the effect of this choice.
+3. Choose **Review recipe**. The reviewed Core profile contains 156 Backend packages and 2 Studio packages. Scheduling adds one Backend package. Expand **Technical details** to inspect versions, hashes and features for each host.
+4. Choose **Save recipe → Review build → Approve and build**. Both Linux AMD64 images use one Preview build. If the plan has changed, review the new inputs before approving again.
+5. On the verified build, download **Backend OCI** (`server.oci.tar`) and **Studio OCI** (`studio.oci.tar`). One receipt and one lock cover both images. **Download CI bundle** includes the recipe, packaged inputs, contexts and lock for replay.
+
+Cloud registry publishing currently handles a single image. To promote the pair, use your own pipeline and verify both archives against the shared receipt first. The Preview build does not publish images or run the application.
+
 ## From a first build to CI
 
 Choose **Recipes → Customize Hello** for a first build without credentials. Once the build is verified, download its CI bundle and open **Replay in CI → Set up a build pipeline**. The [pipeline guide](studio.md#replay-a-studio-build-in-ci) covers GitHub Actions and Azure DevOps. Use a private repository that can hold the package files. Use the publishing instructions on the build to promote the original archives from your own runner.
@@ -71,6 +81,27 @@ Use the [Azure templates](../deploy/azure). Use the same Azure environment origi
 Set the web application secret in Key Vault under `studio-oidc`. Publish the hosted container image to the instance’s private registry, pin its digest in the deployment, and provide the per-job Docker worker image archive in the private artifact container. The worker archive uses the local image name `rivetline-cloud-task:worker`.
 
 Deploy `storage.bicep` and `platform.bicep` in the dedicated resource group. If PostgreSQL has no local capacity, set `postgresLocation` to an available EU region. The template supplies private DNS and VNet peering. Pass `databasePassword` through a secure parameter. Copy the platform output values into the `app.bicep` deployment parameters. Provide the Auth0 issuer, client ID, exact web image digest, and the blob name of the matching worker image archive. The platform template stores the database connection in Key Vault and assigns permissions to the application managed identity.
+
+## Install a hosted application profile
+
+The web operator can supply one trusted, read-only application profile alongside the stock host. Workspace members can select its capabilities. The web service runs the operator's Keelchart CLI and verifies the reviewed composition again before queuing the immutable inputs. A workspace backup cannot install or change that planner. Keep the profile and its executable files out of public images and source control.
+
+For the Elsa example, first [stage the reviewed Keelchart pilot](studio.md#elsa-core-pilot). Set `EXAMPLE` to the [Foundation example directory](https://github.com/elsa-workflows/elsa-recipes/tree/db9e6a7b68ef187e29119bf8cfa5d32533e695f7/examples/foundation-core-scheduling) in a trusted checkout. Run these steps from the Rivetline root, with a fresh output directory and a private registry tag in `WEB_IMAGE`.
+
+```bash
+python3 "$EXAMPLE/prepare.py"
+python3 examples/elsa-core/stage-foundation-pair.py \
+  .artifacts/keelchart "$EXAMPLE" .artifacts/profile --hosted
+cat src/ValenceWorks.Rivetline.Studio/Dockerfile deploy/azure/Dockerfile.profile | \
+  docker buildx build --platform linux/amd64 --build-context profile=.artifacts/profile \
+    -f - --tag "$WEB_IMAGE" --load .
+```
+
+Staging checks the Foundation source and both base pins against the [host contract](../examples/elsa-core/host-contracts/foundation/contract.json). The example prepares the pinned packages from the Elsa 4 Feedz index and NuGet.org. The private image sets `Cloud__ApplicationProfile=/opt/rivetline/profile`. Use the same profile step for subsequent web releases, or mount the trusted directory read-only and set this variable to its path. Omitting the setting keeps the standard cloud host without an application profile.
+
+The [Preview template](../deploy/azure/app.bicep) lists the exact `approvedBaseImages` and `approvedFeeds` values. They map to indexed `Cloud__ApprovedBaseImages__0` and `Cloud__ApprovedFeedEndpoints__0` settings and subsequent indexes. Each image requires the full registry path and digest. A new tag or digest needs a new review. The hosted profile must use approved Linux AMD64 images with baked inventories. Keep stock image and manual feed registration separate from the profile.
+
+For local verification, set `RIVETLINE_CHECK_PROFILE` to the staged directory and run `dotnet run --project tests/StudioChecks`. Set `RIVETLINE_CHECK_PROFILE_BUILD=1` to also assemble the pair with Buildx and verify the resulting archives and CI bundle.
 
 ## Configure faster Azure builds
 

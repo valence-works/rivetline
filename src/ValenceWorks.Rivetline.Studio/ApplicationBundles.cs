@@ -29,7 +29,8 @@ internal sealed partial class Workspace
     private volatile PendingApplication? pendingApplication;
     private string ApplicationDirectory => Path.Combine(root, "application");
     private string ReviewDirectoryPath => Path.Combine(root, ".application-review");
-    private static string PlannerRoot(IConfiguration config) => Path.GetFullPath(config["RIVETLINE_KEELCHART"] ?? "/keelchart");
+    private static string PlannerRoot(IConfiguration config) => Path.GetFullPath(
+        (config.GetValue("Cloud:Enabled", false) ? config["Cloud:ApplicationProfile"] : config["RIVETLINE_KEELCHART"]) ?? "/keelchart");
     private string? PlannerRevision => File.Exists(Path.Combine(planner, "cli", "keelchart.dll")) && File.Exists(Path.Combine(planner, "revision"))
         ? File.ReadAllText(Path.Combine(planner, "revision")).Trim() : null;
 
@@ -37,7 +38,12 @@ internal sealed partial class Workspace
     {
         var mount = PlannerRoot(config);
         var pairs = Path.GetFullPath(config["RIVETLINE_COMPOSITION_PAIRS"] ?? "/composition-pairs");
-        if (config.GetValue("Cloud:Enabled", false)) return new(mount, pairs, null, null);
+        if (config.GetValue("Cloud:Enabled", false))
+        {
+            // Hosted profiles come exclusively from the operator image. Never load a workspace bundle or its planner.
+            var hosted = config["Cloud:ApplicationProfile"] is { Length: > 0 } ? ApplicationProfile.Load(mount) : null;
+            return new(mount, pairs, hosted, null);
+        }
         var profile = ApplicationProfile.Load(mount);
         var folder = Path.Combine(Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace"), "application");
         var receipt = Path.Combine(folder, "installed.json");

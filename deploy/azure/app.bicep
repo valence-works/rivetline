@@ -15,7 +15,14 @@ param connectionWorkspaces string = ''
 param publicOrigin string
 param oidcIssuer string
 param oidcClientId string
-param approvedFeeds array = ['https://api.nuget.org/v3/index.json']
+param approvedFeeds array = [
+  'https://api.nuget.org/v3/index.json'
+  'https://f.feedz.io/elsa-workflows/elsa-4/nuget/index.json'
+]
+param approvedBaseImages array = [
+  'docker.io/elsaworkflows/elsa-foundation-host@sha256:ee76cc5d39274a05951f27869e5a05efef380b20e667e2bb604e822e99e575af'
+  'docker.io/elsaworkflows/elsa-studio-foundation@sha256:15ae3dd1d2029883b9be0a5c4b276a6de2736266f888ee34e64ac545756b6565'
+]
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
   name: 'strivetlinepreview'
@@ -27,6 +34,11 @@ var vaultUri = vault.properties.vaultUri
 var hostedFeeds = [for (feed, index) in approvedFeeds: {
   name: 'Cloud__ApprovedFeedEndpoints__${index}'
   value: feed
+}]
+
+var hostedImages = [for (imageRef, index) in approvedBaseImages: {
+  name: 'Cloud__ApprovedBaseImages__${index}'
+  value: imageRef
 }]
 
 resource application 'Microsoft.App/containerApps@2025-01-01' = {
@@ -94,7 +106,7 @@ resource application 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'Cloud__GitSync', value: string(gitSync) }
             { name: 'Cloud__RegistryPublishing', value: string(registryPublishing) }
             { name: 'Cloud__ConnectionWorkspaces', value: connectionWorkspaces }
-          ], hostedFeeds)
+          ], hostedFeeds, hostedImages)
           resources: {
             cpu: json('1.0')
             memory: '2Gi'

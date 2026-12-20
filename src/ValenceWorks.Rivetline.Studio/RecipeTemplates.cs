@@ -115,7 +115,7 @@ internal sealed partial class Workspace
             foreach (var pair in pairs.Values)
                 yield return new("pair:" + pair.Id, pair.Name, $"Build both pinned hosts together on {pair.Platform}.",
                     pair.Targets.Keys.Select(id => App.Targets[id]).ToArray());
-            var presets = Definitions();
+            var presets = hostedWorkspace ? [] : Definitions();
             var baseline = presets.Length == 0 ? null : PilotPin();
             foreach (var preset in presets.OrderBy(p => p.Name).ThenByDescending(p => Version.Parse(p.Version)))
             {

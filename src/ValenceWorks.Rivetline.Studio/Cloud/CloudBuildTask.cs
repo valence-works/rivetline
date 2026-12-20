@@ -5,7 +5,7 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 internal static class CloudBuildTask
 {
-    // One target per hosted job. Send phase markers only, never paths, arguments or package data.
+    // One distribution per hosted job. Send phase markers only, never paths, arguments or package data.
     private sealed class PhaseReporter : IProgress<DistributionBuildProgress>
     {
         public void Report(DistributionBuildProgress value)
@@ -32,26 +32,10 @@ internal static class CloudBuildTask
             using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false });
             http.Timeout = Timeout.InfiniteTimeSpan;
             var inputArchive = Path.Combine(root, "input.zip");
-            var inputDirectory = Path.Combine(root, "input");
             await using (var stream = await http.GetStreamAsync(input, token))
             await using (var file = File.Create(inputArchive))
                 await stream.CopyToAsync(file, token);
-            ZipFile.ExtractToDirectory(inputArchive, inputDirectory);
-
-            var outputDirectory = Path.Combine(root, "output");
-            var result = await new DistributionBuilder().BuildAsync(new DistributionBuildRequest(
-                Path.Combine(inputDirectory, "recipe.json"), outputDirectory, Progress: new PhaseReporter()), token);
-            var bundle = Path.Combine(outputDirectory, "replay.zip");
-            using (var zip = ZipFile.Open(bundle, ZipArchiveMode.Create))
-            {
-                foreach (var file in Directory.EnumerateFiles(inputDirectory, "*", SearchOption.AllDirectories))
-                    zip.CreateEntryFromFile(file, Path.GetRelativePath(inputDirectory, file).Replace(Path.DirectorySeparatorChar, '/'),
-                        CompressionLevel.NoCompression);
-                zip.CreateEntryFromFile(result.LockPath, "distribution.lock.json");
-            }
-
-            var archive = Path.Combine(root, "output.zip");
-            ZipFile.CreateFromDirectory(outputDirectory, archive, CompressionLevel.NoCompression, includeBaseDirectory: false);
+            var archive = await BuildArchiveAsync(inputArchive, root, token);
             await using var completed = File.OpenRead(archive);
             using var request = new HttpRequestMessage(HttpMethod.Put, output)
             {
@@ -77,5 +61,27 @@ internal static class CloudBuildTask
         {
             DistributionFiles.TryCleanup(() => Directory.Delete(root, recursive: true));
         }
+    }
+
+    internal static async Task<string> BuildArchiveAsync(string inputArchive, string root, CancellationToken token)
+    {
+        var inputDirectory = Path.Combine(root, "input");
+        ZipFile.ExtractToDirectory(inputArchive, inputDirectory);
+
+        var outputDirectory = Path.Combine(root, "output");
+        var result = await new DistributionBuilder().BuildAsync(new DistributionBuildRequest(
+            Path.Combine(inputDirectory, "recipe.json"), outputDirectory, Progress: new PhaseReporter()), token);
+        var bundle = Path.Combine(outputDirectory, "replay.zip");
+        using (var zip = ZipFile.Open(bundle, ZipArchiveMode.Create))
+        {
+            foreach (var file in Directory.EnumerateFiles(inputDirectory, "*", SearchOption.AllDirectories))
+                zip.CreateEntryFromFile(file, Path.GetRelativePath(inputDirectory, file).Replace(Path.DirectorySeparatorChar, '/'),
+                    CompressionLevel.NoCompression);
+            zip.CreateEntryFromFile(result.LockPath, "distribution.lock.json");
+        }
+
+        var archive = Path.Combine(root, "output.zip");
+        ZipFile.CreateFromDirectory(outputDirectory, archive, CompressionLevel.NoCompression, includeBaseDirectory: false);
+        return archive;
     }
 }
