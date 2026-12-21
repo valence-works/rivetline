@@ -1,4 +1,5 @@
 import { gitRecipeEditor, newGitRecipe } from './git-recipe-editor.js';
+import { protectChanges } from './unsaved.js';
 import { recipeChanges, changeList } from './comparison.js';
 
 export async function repositoriesPage(ui, id, current, buildId) {
@@ -37,7 +38,8 @@ export async function repositoriesPage(ui, id, current, buildId) {
   const info = repository.branch + ' · ' + (repository.folder || 'Repository root');
   const name = decodeURIComponent(new URL(repository.remote).pathname.split('/').at(-1)).replace(/\.git$/, '');
   let hasDraft = () => false;
-  const discard = () => !hasDraft() || window.confirm('Discard your uncommitted recipe changes?');
+  const warning = 'Discard your uncommitted recipe changes?';
+  const discard = () => !hasDraft() || window.confirm(warning);
   const header = snapshot ? heading('Save recipe to Git', repository.remote + ' · ' + info,
     [link('Change repository', '#/repositories' + suffix, 'button'), link('Back to build', '#/builds/' + buildId, 'button')])
     : heading(name, info, [button('Reload branch', () => discard() && navigate(route)), button('Unlink', () => discard() && unlink())]);
@@ -55,6 +57,7 @@ export async function repositoriesPage(ui, id, current, buildId) {
     return;
   }
   if (!current()) return;
+  const release = protectChanges(() => hasDraft(), warning);
   let revision = folder.revision;
   let pageTurn = 0;
   let selectedPath;
@@ -115,7 +118,7 @@ export async function repositoriesPage(ui, id, current, buildId) {
     const filename = node('input', { required: true, value: file.path, maxlength: 240 });
     const draftEditor = snapshot ? null : gitRecipeEditor(ui, file.content, update);
     const contents = () => snapshot ? snapshot.content : draftEditor.content;
-    hasDraft = () => create ? contents() !== newGitRecipe() || filename.value !== file.path : file.content !== contents();
+    hasDraft = () => create ? (!snapshot && contents() !== newGitRecipe()) || filename.value !== file.path : file.content !== contents();
     const commit = button('Review and commit', review, 'primary');
     const changed = node('p', { class: 'hint', 'aria-live': 'polite' });
     const error = node('p', { class: 'form-error', role: 'alert' });
@@ -230,6 +233,7 @@ export async function repositoriesPage(ui, id, current, buildId) {
           return;
         }
         if (snapshot) {
+          release();
           if (current()) await navigate(route, 'Committed ' + saved.path + ' at ' + saved.revision.slice(0, 12) + '.');
           return;
         }
@@ -247,6 +251,7 @@ export async function repositoriesPage(ui, id, current, buildId) {
     task('Unlink repository', [p('Remove the Studio connection to ' + repository.branch + '? The remote branch and files remain in Git.')],
       'Unlink', async () => {
         await api(base + '/unlink', {});
+        release();
         await navigate('#/repositories', 'Repository unlinked.');
       });
   }

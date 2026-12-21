@@ -126,12 +126,58 @@ async function verifyApplications(page, origin) {
   assert.equal(await page.getByRole('link', { name: 'Create application', exact: true }).count(), 0);
 }
 
+async function verifySwitch(page, origin, width) {
+  await page.setViewportSize({ width, height: 844 });
+  page.setDefaultTimeout(5000);
+  const teams = [{ id: 'one', name: 'Team One', role: 'Owner' }, { id: 'two', name: 'Team Two', role: 'Member' }];
+  const zero = '00000000-0000-0000-0000-000000000000';
+  const base = { name: 'Stock host', id: zero, platforms: ['linux/amd64'], reference: 'stock' };
+  const settings = { templates: { manual: true, hello: true }, sampleSource: { id: zero, name: 'Hello', builtIn: true },
+    defaultPlatform: base.platforms[0], platforms: base.platforms, package: { id: 'Hello', version: '1.0.0' } };
+  await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
+  await page.route(origin + '/cloud/workspaces', route => route.fulfill({ json: teams }));
+  const requests = [];
+  await page.route(origin + '/api/w/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    return route.fulfill({ json: path.endsWith('/settings') ? settings : path.endsWith('/bases') ? [base] : [] });
+  });
+  await page.goto(origin + '/?workspace=one#/recipes/new?preset=hello');
+  const name = page.getByLabel('Recipe name');
+  await name.fill('Unsaved greeting');
+  const switcher = page.getByRole('button', { name: 'Workspaces' });
+  const dialogs = [];
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.message());
+    if (dialogs.length === 1) await dialog.dismiss();
+    else await dialog.accept();
+  });
+  await switcher.click();
+  assert.deepEqual(dialogs, ['Discard unsaved recipe changes?']);
+  assert.equal(await name.inputValue(), 'Unsaved greeting');
+  await page.route(origin + '/cloud/logout', route =>
+    route.fulfill({ status: 503, json: { error: 'Could not sign out.' } }));
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('Could not sign out.').waitFor();
+  assert.equal(await name.inputValue(), 'Unsaved greeting');
+  assert.equal(dialogs.length, 2);
+  await switcher.click();
+  await page.getByRole('link', { name: 'Team Two' }).click();
+  await page.waitForURL('**/?workspace=two#/recipes');
+  await page.getByRole('heading', { name: 'Recipes', exact: true }).waitFor();
+  assert.equal(dialogs.length, 3);
+  assert(requests.includes('/api/w/two/settings'));
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     await verify(await browser.newPage(), process.argv[2]);
+    for (const width of [1366, 390]) await verifySwitch(await browser.newPage(), process.argv[2], width);
     await verifyApplications(await browser.newPage(), process.argv[2]);
-    console.log('Workspace suggestions, returning users, owner connections and scoped CI downloads passed.');
+    console.log('Workspace suggestions, safe switching, returning users, owner connections and scoped CI downloads passed.');
   } finally {
     await browser.close();
   }

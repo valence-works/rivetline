@@ -26,19 +26,24 @@ internal sealed partial class Workspace
         var edition = GetEdition(id);
         if (edition.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
-        if (edition.Platform != "linux/amd64")
+        RequireBuildable(edition);
+        var images = Images(edition);
+        if (edition.Platform != "linux/amd64" || images.Any(image => image.Platform != "linux/amd64"))
             throw new ArgumentException("Studio Cloud Preview builds Linux AMD64 images.");
         if (edition.Composition is { } intent)
         {
             ValidateComposition(intent);
             return edition;
         }
-        CheckHostedBase(GetBase(edition.BaseId).Reference);
-        var source = GetSource(edition.SourceId);
-        if (source.Kind == FeedKind.Folder && edition.DependencyReviewId is null)
-            throw new ArgumentException("Add the package archives to an upload source or restore an approved dependency review.");
-        if (source.Kind == FeedKind.NuGet && edition.DependencyReviewId is null)
-            CheckHostedFeed(source.Location!);
+        foreach (var image in images)
+        {
+            CheckHostedBase(GetBase(image.BaseId).Reference);
+            var source = GetSource(image.SourceId);
+            if (source.Kind == FeedKind.Folder && image.DependencyReviewId is null)
+                throw new ArgumentException("Add the package archives to an upload source or restore an approved dependency review.");
+            if (source.Kind == FeedKind.NuGet && image.DependencyReviewId is null)
+                CheckHostedFeed(source.Location!);
+        }
         return edition;
     }
 

@@ -264,6 +264,41 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .host-facts dd + dt { margin-top: 0; }
 }
 
+/* Manual recipes keep one set of image inputs in view at a time. */
+.image-heading, .image-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+}
+.image-heading { margin: 1.5rem 0 1rem; }
+.image-heading h2, .image-heading p, .image-row p { margin: 0; }
+.image-heading > div, .image-row > div:first-child { flex: 1 1 17rem; min-width: 0; }
+.image-list { margin-bottom: 1.2rem; }
+.image-row {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: .7rem 1rem;
+  border-radius: .65rem;
+}
+.image-row + .image-row { margin-top: .5rem; }
+.image-row[aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.image-row .actions { margin: 0; }
+.image-editing { color: var(--accent-text); font-size: .88rem; font-weight: 550; }
+.image-review + .image-review { margin-top: 1.4rem; }
+.image-review .dependency-review:empty { display: none; }
+.image-review .dependency-review:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.image-review .dependency-review > .panel { padding: 0; border: 0; margin: 0; box-shadow: none; }
+.image-review .dependency-review .actions { margin-top: 1rem; }
+.recovery-feeds { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.recovery-feeds legend { padding: 0; font-size: .88rem; font-weight: 500; }
+.recovery-feeds .check, .recovery-feeds .hint { margin-top: .45rem; }
 .application-library { max-width: 56rem; }
 .application-library > h2 { margin: 2rem 0 .75rem; }
 .application-library > details { margin-top: 1.5rem; }
@@ -276,4 +311,29 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   font-size: .79rem;
   overflow-wrap: anywhere;
   opacity: .85;
+}
+
+/* A recipe owns the changes. Switch images without moving the editor or selecting text. */
+.editor-scope { display: grid; gap: .75rem; margin-bottom: .85rem; }
+.editor-scope > button { justify-self: start; padding: 0; }
+.editor-target { margin: 0; overflow-wrap: anywhere; }
+.image-switch { display: flex; flex-wrap: wrap; gap: .5rem; }
+.image-switch > :is(button, span) {
+  display: grid; align-content: center; gap: .15rem; text-align: left;
+  border: 1px solid var(--control-line); border-radius: .55rem;
+  padding: .55rem .85rem; overflow-wrap: anywhere; white-space: normal;
+  background: var(--paper); color: var(--ink); min-width: 0; max-width: 100%;
+}
+.image-switch > button:hover { border-color: var(--accent); }
+.image-switch > [aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.image-switch small, .change-note, .image-readiness, .image-facts summary { font-size: .83rem; color: var(--muted); font-weight: 400; }
+.change-note { margin: .6rem 0 1rem; }
+.image-readiness { display: block; color: var(--accent-text); }
+.image-facts { margin-top: .55rem; }
+.image-facts summary { cursor: pointer; }
+.image-facts dl { margin-top: .9rem; }
+.journey .image-heading h2 { overflow-wrap: anywhere; }
+@media (max-width: 530px) {
+  .image-switch > :is(button, span) { flex: 1 1 8rem; }
+  .image-heading > h2 { min-width: 0; flex: 1; }
 }

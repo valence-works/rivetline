@@ -74,6 +74,10 @@ async function verify(page, origin) {
   assert.match(await dialog.locator('.change-list').innerText(), /targets\[0\] › packages › Hello/);
   assert.deepEqual(await dialog.locator('.change-list code').allTextContents(), ['"1.0.0"', '"2.0.0"']);
   await page.keyboard.press('Escape');
+  page.once('dialog', async warning => {
+    assert.match(warning.message(), /uncommitted recipe changes/);
+    await warning.accept();
+  });
   await page.goto(origin + '/#/builds/new');
   await page.getByText('Compare builds', { exact: true }).click();
   await page.getByText('Different locks').waitFor();

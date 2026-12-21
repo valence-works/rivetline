@@ -1,3 +1,4 @@
+import { protectDraft } from './unsaved.js';
 import { app, targetName, reviewHosts } from './application.js';
 export const contributionName = id => app.labels[id]?.title ?? id;
 const key = c => c.id + '@' + c.version;
@@ -219,6 +220,10 @@ export async function contributionsPage(ui, create, query) {
     };
   }
   let timer, turn = 0, reviewed;
+  function readDraft() {
+    return { id: id.value.trim(), version: version.value.trim(), title: name.value.trim(),
+      description: existing ? source.description : description.value.trim(), requires: existing ? source.requires : checked(needs), mapping: enabled.checked ? readMapping() : null };
+  }
   function refresh() {
     clearTimeout(timer);
     const current = ++turn;
@@ -228,8 +233,7 @@ export async function contributionsPage(ui, create, query) {
     reviewed = null;
     save.disabled = true;
     error.textContent = '';
-    const draft = { id: id.value.trim(), version: version.value.trim(), title: name.value.trim(),
-      description: existing ? source.description : description.value.trim(), requires: existing ? source.requires : checked(needs), mapping: enabled.checked ? readMapping() : null };
+    const draft = readDraft();
     if (!draft.title || !draft.id || !draft.version) {
       summary.replaceChildren(p('Give the contribution a name and a version.', 'hint'));
       return;
@@ -256,6 +260,7 @@ export async function contributionsPage(ui, create, query) {
     form.inert = true;
     try {
       await api('/contributions', reviewed);
+      release();
       if (page.isConnected) await navigate(home, 'Saved ' + key(reviewed) + '.');
     } catch (e) {
       form.inert = false;
@@ -264,6 +269,7 @@ export async function contributionsPage(ui, create, query) {
     }
   }
   renderMapping();
+  const release = protectDraft(readDraft, 'contribution');
   form.addEventListener('input', e => { if (e.target !== file) refresh(); });
   refresh();
 }

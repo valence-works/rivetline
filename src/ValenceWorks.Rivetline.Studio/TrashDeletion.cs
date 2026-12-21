@@ -107,10 +107,11 @@ internal sealed partial class Workspace
 
         var survivors = recipes.Except(removedRecipes).ToArray();
         var retainedInputs = survivors.Concat(active.Select(build => build.Edition)).ToArray();
-        var survivingReviews = retainedInputs.Select(edition => edition.DependencyReviewId)
+        var survivingReviews = retainedInputs.SelectMany(Images).Select(image => image.DependencyReviewId)
             .Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
             .ToDictionary(id => id, GetDependencyReview);
-        foreach (var review in removedRecipes.Where(recipe => recipe.DependencyReviewId.HasValue)
+        foreach (var review in removedRecipes.SelectMany(recipe =>
+                     Images(recipe).Select(image => new { recipe.Id, image.DependencyReviewId })).Where(image => image.DependencyReviewId.HasValue)
                      .GroupBy(recipe => recipe.DependencyReviewId!.Value).Where(group => !survivingReviews.ContainsKey(group.Key)))
         {
             AddMove(ReviewDirectory(review.Key), directory: true);
@@ -233,9 +234,9 @@ internal sealed partial class Workspace
         }
     }
 
-    private static string? ReferenceBlock(IEnumerable<Edition> inputs, Func<Edition, bool> references)
+    private static string? ReferenceBlock(IEnumerable<Edition> inputs, Func<ManualImage, bool> references)
     {
-        var names = inputs.Where(references).Select(edition => edition.Name).Distinct().Order(StringComparer.Ordinal).ToArray();
+        var names = inputs.Where(recipe => Images(recipe).Any(references)).Select(edition => edition.Name).Distinct().Order(StringComparer.Ordinal).ToArray();
         return names.Length == 0 ? null : "Used by recipes or builds for " + string.Join(", ", names) + ".";
     }
 

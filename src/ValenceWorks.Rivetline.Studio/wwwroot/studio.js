@@ -1,3 +1,4 @@
+import { canLeave, confirmDeparture, protectChanges } from './unsaved.js';
 import { dependencyReport } from './dependency-report.js';
 import { compareBuilds } from './comparison.js';
 import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
@@ -88,7 +89,7 @@ async function api(path, body, signal) {
   } : { signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(error.error || 'Studio could not complete this request.'), { status: response.status });
+    throw Object.assign(new Error(error.error || 'Studio could not complete this request.'), { status: response.status, canSearch: error.canSearch });
   }
   return response.json();
 }
@@ -139,6 +140,13 @@ function definitions(rows, className = '') {
 
 function table(headers, rows, searchLabel, section) {
   const saved = section ? listState : { query: '', selected: new Set() };
+  if (!rows.length) {
+    saved.selected.clear();
+    saved.query = '';
+    if (section === 'builds') return panel('No builds yet', p('Open a saved recipe and choose Review build. You can download the images before deciding whether to publish.'));
+    if (section === 'sources') return panel('No package sources yet', p('Connect a NuGet feed or add a source for your package archives.'));
+    if (section === 'bases') return panel('No base images yet', p('Register a pinned image or restore a base from Trash.'));
+  }
   const restoringTrash = section === 'trash';
   const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel, value: saved.query });
   const body = node('tbody');
@@ -199,7 +207,7 @@ function table(headers, rows, searchLabel, section) {
         } else count.textContent += ' · Compare two verified builds of one recipe';
       }
     }
-    clear.hidden = saved.selected.size === 0;
+    actions.hidden = clear.hidden = saved.selected.size === 0;
     action.disabled = clear.hidden || restoring;
     if (purge) purge.disabled = action.disabled;
     if (restoringTrash) action.textContent = restoring ? 'Restoring…' : 'Restore selected';
@@ -234,7 +242,8 @@ function table(headers, rows, searchLabel, section) {
         }
         return node('tr', {}, cells);
       })
-      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No items match this view.'))]));
+      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No matching results. ',
+        button('Clear search', () => { search.value = ''; update(); search.focus(); }, 'text-action')))]));
     updateSelection();
   }
 
@@ -301,47 +310,42 @@ async function startBuild(recipe, push) {
   await navigate(directions('builds', job.id));
 }
 
-async function buildHello(event) {
-  event.currentTarget.disabled = true;
-  const control = event.currentTarget;
-  try {
-    const saved = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
-    if (saved) {
-      await navigate(directions('recipes', saved.id));
-      return;
-    }
-    const hello = await api('/editions', { name: 'Hello', platform: state.settings.defaultPlatform, helloEnabled: true });
-    await startBuild(hello);
-  } catch (error) {
-    showError(error);
-  } finally {
-    control.disabled = false;
-  }
+function recipeImages(recipe) {
+  return [recipe, ...(recipe.additionalImages ?? [])];
+}
+
+function recipePlatforms(recipe) {
+  return [...new Set(recipeImages(recipe).map(image => image.platform))].join(', ');
 }
 
 function recipesPage() {
   const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
-  const sample = hello ? 'Open Hello' : 'Build Hello sample';
+  const sample = hello ? link('Open Hello', directions('recipes', hello.id), 'button')
+    : link('Customize Hello', '#/recipes/new?preset=hello', 'button');
   const sampleAvailable = hello ? !hello.archived : state.bases.some(b => b.id === zero && !b.archived) && !sourceById(zero)?.archived;
-  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? sample : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
       (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +
       (recipe.composition.capabilities ?? []).map(c => ' + ' + c.title).join('') } : baseById(recipe.baseId);
+    const images = recipeImages(recipe);
+    const platforms = recipePlatforms(recipe);
+    const description = images.length > 1 ? images.length + ' images · ' +
+      images.map(image => image.imageName ?? image.name).join(', ') : base?.name ?? 'Unknown base';
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
-      search: [recipe.name, base?.name, recipe.platform].join(' '),
+      search: [recipe.name, recipe.isDraft ? 'Draft' : '', description, platforms, ...images.map(i => baseById(i.baseId)?.name)].join(' '),
       columns: [
-        link(recipe.name, directions('recipes', recipe.id)),
-        base?.name ?? 'Unknown base',
-        recipe.platform,
+        node('div', { class: 'pills' }, link(recipe.name, directions('recipes', recipe.id)), recipe.isDraft ? status('Draft') : null),
+        description,
+        platforms,
         build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'
       ]
     };
   });
   view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
-    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
+    rows.length ? table(['Recipe', 'Images', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
       : firstRecipe({ node, link, p, state }, state.settings.templates.hello && sampleAvailable));
 }
 
@@ -911,7 +915,9 @@ async function recipePage(id, query, token, presetAction = null) {
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
-      return view.replaceChildren(heading('Preset unavailable', 'Install the matching application profile to edit this recipe.'));
+      return view.replaceChildren(heading('Preset unavailable', 'Open the matching application to edit this recipe.',
+        [link('All recipes', '#/recipes', 'button'), state.settings.applicationBundles || state.settings.applicationLibrary
+          ? primaryLink('Applications', '#/applications') : null]));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
     if (cloudWorkspace && (key && key !== app.preset && !state.settings.customApplication || query.has('pair') || recipe?.composition?.hostPair))
       return view.replaceChildren(heading('Foundation unavailable', 'Choose a foundation available in this workspace.',
@@ -957,234 +963,29 @@ async function recipePage(id, query, token, presetAction = null) {
     return view.replaceChildren(heading('Hello unavailable', 'Restore the sample inputs or choose another starting point.',
       [link('Open Trash', '#/trash', 'button'), link('Choose another', '#/recipes/new', 'button')]));
   const name = node('input', { required: true, maxlength: 60, value: recipe?.name ?? '', placeholder: 'For example, My first recipe' });
-  const bases = state.bases.filter(entry => !entry.archived || entry.id === recipe?.baseId);
-  const sources = state.sources.filter(entry => !entry.archived || entry.id === recipe?.sourceId);
-  if (recipe?.sourceId === zero || (!recipe && offerHello && !state.settings.sampleSource.archived &&
-      (samplePreset || !sources.length))) sources.unshift(sourceById(zero));
-  if (!bases.length || !sources.length) {
-    view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
-      [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
-        link('Restore inputs from Trash', directions('trash'), 'button')]));
-    return;
-  }
-  const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
-  const source = node('select', { 'aria-label': 'Package source' },
-    sources.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
-  base.value = samplePreset ? zero : bases.some(entry => entry.id === query.get('base')) ? query.get('base') : recipe?.baseId ?? bases[0].id;
-  source.value = samplePreset ? zero : sources.some(entry => entry.id === query.get('source')) ? query.get('source') : recipe?.sourceId ?? sources[0].id;
-  const platform = node('select');
-  const packageList = node('div', { class: 'packages' });
-  const selectedVersions = new Map();
-  let review = recipe?.dependencyReviewId ? await api('/dependency-reviews/' + recipe.dependencyReviewId) : null;
-  if (pageChange !== token) return;
-  const startup = startupPackages(recipe);
-  let approved = review;
-  let resolving = false;
-  let resolutionError = '';
-  const sourceDrafts = new Map();
-  const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !recipe && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
-  const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
-    pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
-  const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
-  const resolutionHint = p('', 'hint');
-  const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
-  const hello = node('input', { type: 'checkbox', checked: recipe?.helloEnabled ?? true });
-  const showHello = offerHello || !!recipe && !recipe.shellsJson;
-  const mode = node('select', {}, showHello ? new Option('Hello preset', 'hello') : null, new Option('Custom shell settings', 'custom'));
-  mode.value = !showHello || recipe?.shellsJson || !recipe && source.value !== zero ? 'custom' : 'hello';
-  const shells = node('textarea', { rows: 12, spellcheck: false, required: true }, recipe?.shellsJson ?? JSON.stringify({
-    CShells: { Shells: { default: { Configuration: { WebRouting: { Path: 'demo' } }, Features: {} } } }
-  }, null, 2));
-  const helloField = node('label', { class: 'check' }, hello, 'Enable the Hello endpoint in the default shell');
-  const customField = label('Shell settings JSON', shells, 'Use the CShells schema expected by the selected host.');
   const error = node('p', { class: 'form-error', role: 'alert' });
   const save = node('button', { type: 'submit', value: 'save', class: 'primary' }, recipe ? 'Save changes' : 'Save recipe');
   const submit = node('button', { type: 'submit', value: 'build', class: 'primary' },
     recipe ? 'Save and build' : 'Create and build');
 
-  function showPlatforms() {
-    const previous = platform.value || recipe?.platform || state.settings.defaultPlatform;
-    const image = baseById(base.value);
-    const available = image.platforms;
-    startup.setBase(image);
-    platform.replaceChildren(...available.map(value => new Option(value)));
-    if (available.includes(previous)) platform.value = previous;
-  }
-
-  function dependencyRequest() {
-    return { baseId: base.value, sourceId: source.value, platform: platform.value, targetFramework: framework.value,
-      packages: [...selectedVersions.values()] };
-  }
-
-  function requestKey(request) {
-    const packages = request.packages.map(item => item.id.toLowerCase() + '@' + item.version.toLowerCase()).sort();
-    return JSON.stringify([request.baseId, request.sourceId, request.platform, request.targetFramework, packages]);
-  }
-
-  function updateReview() {
-    const request = dependencyRequest();
-    const matches = saved => saved && requestKey(saved.request) === requestKey(request);
-    const ready = resolve.checked && matches(approved);
-    const needsReview = resolve.checked && !ready;
-    const canBuild = request.packages.length > 0 && !resolving;
-    framework.disabled = !resolve.checked;
-    frameworkField.hidden = !resolve.checked;
-    resolutionHint.textContent = resolve.checked
-      ? 'Source rules tell NuGet where to find dependencies. Map private package IDs to their trusted feed before review.'
-      : 'Only the selected archives will be baked. Select any required dependencies yourself or enable NuGet resolution.';
-    cancel.disabled = back.disabled = resolving || saving;
-    reviewNext.disabled = !canBuild || saving;
-    packages.querySelector('#selection-count').textContent = request.packages.length ? request.packages.length + ' selected' : 'Select at least one package';
-    save.disabled = !canBuild || needsReview || saving;
-    save.hidden = needsReview || !reviewing && !recipe;
-    reviewNext.hidden = !!recipe && !needsReview;
-    control.hidden = editing && !needsReview;
-    if (needsReview && matches(review) && !resolving) control.hidden = true;
-    submit.disabled = !canBuild || saving || (buildBlocked && !needsReview);
-    submit.value = needsReview ? 'review' : 'build';
-    submit.textContent = resolving ? 'Resolving packages…' : needsReview ? 'Review dependencies'
-      : ready ? 'Build reviewed packages' : 'Build image';
-    if (!reviewing || !resolve.checked) {
-      dependencyReview.replaceChildren();
-    } else if (resolving) {
-      dependencyReview.replaceChildren(p('NuGet is resolving the selected packages against your trusted sources.', 'hint'));
-    } else if (ready) {
-      const count = approved.packages.length;
-      dependencyReview.replaceChildren(panel(count + (count === 1 ? ' package approved' : ' packages approved'),
-        p('Builds use this approved set of archives. Resolve again to check for updated dependencies.', 'hint'),
-        node('details', { class: 'approved-packages' }, node('summary', {}, 'See approved packages'), dependencyReport({ node, button, p, definitions }, approved)),
-        button('Resolve again', () => resolveDependencies(request))));
-    } else if (matches(review)) {
-      dependencyReview.replaceChildren(panel('Review resolved packages',
-        p('Open a package to see why it’s included and check its hash. Approval covers all packages, including those hidden by filters.', 'hint'),
-        dependencyReport({ node, button, p, definitions }, review), button('Approve resolution', () => {
-          approved = review;
-          updateReview();
-          (editing ? save : submit).focus();
-        }, 'primary')));
-      submit.disabled = true;
-    } else {
-      dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
-    }
-    if (reviewing && resolutionError) {
-      if (!ready) dependencyReview.replaceChildren();
-      dependencyReview.prepend(panel('Resolution failed',
-        node('p', { class: 'form-error', role: 'alert' }, resolutionError),
-        p('Check the source rules here or go back to change the package versions or target framework. Your selections are preserved.', 'hint'),
-        button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
-    }
-  }
-
-  function editSourceRules() {
-    return dependencyRules(() => {
-      // A pending graph may no longer follow the workspace mappings. Saved approvals stay pinned.
-      review = approved;
-      resolutionError = '';
-      updateReview();
-    });
-  }
-
-  async function resolveDependencies(request) {
-    if (resolving || saving || !form.reportValidity()) return;
-    error.textContent = '';
-    resolving = true;
-    resolutionError = '';
-    updateReview();
-    try {
-      review = await api('/dependency-reviews', request);
-      approved = null;
-    } catch (failure) {
-      resolutionError = failure.message;
-    } finally {
-      resolving = false;
-      updateReview();
-      const heading = dependencyReview.querySelector('h2');
-      if (heading) {
-        heading.tabIndex = -1;
-        heading.focus();
-      }
-    }
-  }
-
-  function showShells() {
-    helloField.hidden = mode.value === 'custom';
-    customField.hidden = mode.value !== 'custom';
-    shells.disabled = mode.value !== 'custom';
-  }
-
-  function showPackages(useSavedSelection) {
-    selectedVersions.clear();
-    const chosenSource = sourceById(source.value);
-    const sample = state.settings.package;
-    const initial = sourceDrafts.get(chosenSource.id)?.packages ?? (useSavedSelection && recipe?.sourceId === chosenSource.id
-      ? recipe.packages ?? (chosenSource.builtIn ? [sample] : [])
-      : useSavedSelection && picked === chosenSource.id ? ids.map((id, i) => ({ id, version: versions[i] }))
-      : chosenSource.builtIn ? [sample] : []);
-    for (const { id, version } of initial)
-      selectedVersions.set(id.toLowerCase(), { id, version });
-    if (chosenSource.archived) {
-      packageList.replaceChildren(p('This source is in Trash. Restore it to change the package selection.', 'hint'),
-        node('ul', {}, Array.from(selectedVersions.values(), item => node('li', {}, item.id, ' ', node('code', {}, item.version)))));
-    } else {
-      packageList.replaceChildren(browsePackages(chosenSource, selectedVersions, updateReview));
-    }
-    updateReview();
-  }
-
-  base.addEventListener('change', () => { showPlatforms(); updateReview(); });
-  platform.addEventListener('change', updateReview);
-  resolve.addEventListener('change', updateReview);
-  framework.addEventListener('input', updateReview);
-  let previousSource = source.value;
-  source.addEventListener('change', () => {
-    sourceDrafts.set(previousSource, { packages: [...selectedVersions.values()], resolve: resolve.checked });
-    previousSource = source.value;
-    if (source.value !== zero) mode.value = 'custom';
-    if (!resolve.disabled) resolve.checked = sourceDrafts.get(source.value)?.resolve ?? (sourceById(source.value).kind === 'NuGet');
-    showShells();
-    packages.open = true;
-    showPackages(false);
-  });
-  mode.addEventListener('change', showShells);
-  showPlatforms();
-  showShells();
-
   let pendingPush;
   const control = buildControl(registryUi, submit, () => {
     if (!form.reportValidity() || submit.disabled || submit.value !== 'build') return;
-    choosePush(registryUi, name.value, null, push => {
+    choosePush(registryUi, name.value, named ? drafts.map(d => d.imageName.value) : null, push => {
       pendingPush = push;
       try { form.requestSubmit(submit); } finally { pendingPush = null; }
     });
   });
   const ui = { node, heading, view, panel, state, link, formatTime, directions, status, p, button, duplicate, archiveTask };
-  const advanced = node('details', { class: 'panel pilot-advanced' },
-    node('summary', {}, 'Startup and shell settings'),
-    startup.panel,
-    panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)));
-  const packages = node('details', { class: 'panel pilot-advanced', open: source.value !== zero },
-    node('summary', {}, 'Packages to bake', node('span', { class: 'hint', id: 'selection-count' })),
-    node('div', { class: 'stack' }, packageList,
-      node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), resolutionHint, frameworkField,
-      button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
   const nameField = label('Recipe name', name);
   nameField.classList.add('recipe-name');
-  const inputs = node('div', { class: 'fields' },
-    label('Pinned base image', base), label('Target platform', platform), label('Package source', source));
-  const imageLabel = node('span', { class: 'hint input-summary' });
-  function describeImage() {
-    imageLabel.textContent = baseById(base.value).name + ' · ' + platform.value;
-  }
-  describeImage();
-  base.addEventListener('change', describeImage);
-  platform.addEventListener('change', describeImage);
-  const customize = node('div', {}, nameField,
-    samplePreset ? node('details', { class: 'panel' }, node('summary', {}, 'Image inputs', imageLabel), inputs)
-      : panel('Image inputs', inputs),
-    packages, advanced);
   const reviewNext = node('button', { type: 'submit', class: 'primary', value: 'next' }, 'Review recipe');
-  const back = button('Back', () => editing ? edit() : overview(), 'text-action');
-  const cancel = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
+  const retry = button('Review dependencies', resolvePending, 'primary');
+  const reviewDescription = node('span');
+  const back = button('Back', () => editing ? edit() : navigate(directions('recipes', recipe.id)), 'text-action');
+  const cancel = recipe ? button('Cancel', () => {
+    if (canLeave()) navigate(directions('recipes', recipe.id));
+  }, 'text-action')
     : button('Back', () => chooseStart(edit).catch(showError), 'text-action');
   const form = node('form');
   name.addEventListener('keydown', event => {
@@ -1194,47 +995,556 @@ async function recipePage(id, query, token, presetAction = null) {
       if (!action.disabled) form.requestSubmit(action);
     }
   });
-  let editing = false, reviewing = false, initialized = false, saving = false, buildBlocked = false;
+  let editing = false, reviewing = false, saving = false, buildBlocked = false;
 
-  function imageSummary() {
-    const startupInput = startup.input();
-    const direct = Array.from(selectedVersions.values(), item => item.id + ' ' + item.version);
-    return panel('One image', definitions([
-      ['Base image', baseById(base.value).name + ' · ' + platform.value],
-      ['Package source', sourceById(source.value).name],
-      ['Selected packages', direct.length > 4 ? node('details', {}, node('summary', {}, direct.length + ' packages'),
-        node('ul', {}, direct.map(item => node('li', {}, item)))) : direct.join(', ') || 'None'],
-      ['Dependencies', resolve.checked ? 'Resolve with NuGet · ' + framework.value : 'Use only the selected archives'],
-      ['Startup', startupInput.enabled ? 'Additional packages from ' +
-        startupInput.feeds.map(feed => feed.name ?? sourceById(feed.sourceId)?.name).join(', ') : 'Baked packages only'],
-      ['Shell', mode.value === 'custom' ? node('details', {}, node('summary', {}, 'Custom settings'), node('pre', {}, shells.value))
-        : hello.checked ? 'Hello endpoint enabled' : 'Hello endpoint disabled']
-    ]));
+  const slug = value => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || (recipe ? 'recipe' : 'image-1');
+  const originals = recipe ? recipeImages(recipe) : [null];
+  const approvals = await Promise.all(originals.map(image => image?.dependencyReviewId
+    ? api('/dependency-reviews/' + image.dependencyReviewId) : null));
+  if (pageChange !== token) return;
+  let rulesRevision = 0;
+  let named = !!recipe?.imageName;
+  const drafts = originals.map((image, index) => createImage(image,
+    index ? image.name : recipe?.imageName ?? slug(name.value), index === 0 ? query : null, approvals[index]));
+  if (!drafts[0]) return;
+
+  const imageList = node('div', { class: 'image-list' });
+  const imageEditor = node('div');
+  const addImage = button('Add image', () => {
+    try {
+      let number = drafts.length + 1;
+      if (!named) drafts[0].imageName.value = slug(name.value);
+      while (drafts.some(d => d.imageName.value === 'image-' + number)) number++;
+      const next = createImage(null, 'image-' + number, null, null, current.sourceId);
+      named = true;
+      drafts.push(next);
+      selectImage(next);
+    } catch (failure) { error.textContent = failure.message; }
+  });
+  const imagesHeader = node('div', { class: 'image-heading' },
+    node('div', {}, node('h2', {}, 'Images'), p('Each image has its own base and packages. One build produces them all.', 'hint')), addImage);
+  let current = drafts[0];
+  let focused = false;
+  const imageTitle = node('h2', { tabindex: '-1', class: 'editor-target' });
+  const editState = node('p', { class: 'change-note', role: 'status' });
+  const reviewState = node('p', { class: 'change-note', role: 'status' });
+  const switcher = node('div', { class: 'image-switch', role: 'group', 'aria-label': 'Switch image' });
+  const backToRecipe = button('Back to recipe', () => edit(null), 'text-action');
+  const scope = node('section', { class: 'editor-scope' }, backToRecipe, imageTitle, switcher);
+  const originalInputs = new Map(drafts.map(draft => [draft, JSON.stringify(draft.input())]));
+  const modified = draft => originalInputs.get(draft) !== JSON.stringify(draft.input());
+  const dirty = () => name.value !== (recipe?.name ?? '') || drafts.length !== originals.length ||
+    drafts.some(modified);
+  const release = protectChanges(() => (editing || reviewing) && dirty());
+  function updateState() {
+    const message = dirty() ? 'Unsaved changes · Saving updates the whole recipe.' :
+      recipe ? (recipe.isDraft ? 'Saved draft' : 'Saved recipe') : 'New recipe';
+    if (editState.textContent !== message) editState.textContent = message;
+    if (reviewState.textContent !== message) reviewState.textContent = message;
+  }
+  form.addEventListener('input', updateState);
+  form.addEventListener('change', updateState);
+
+  function selectImage(next, focus = true) {
+    current = next;
+    if (named && !focused) return edit(next);
+    error.textContent = '';
+    imageEditor.replaceChildren(current.customize);
+    current.edit();
+    changed();
+    if (focus && named) imageTitle.focus();
+  }
+
+  function removeImage(draft) {
+    const title = draft.imageName.value || 'this image';
+    task('Remove ' + title + '?', p('This removes the image and its settings from this draft. Saved builds are unaffected.'),
+      'Remove image', () => {
+        drafts.splice(drafts.indexOf(draft), 1);
+        if (current === draft) current = drafts[0];
+        edit(null);
+      });
+  }
+
+  function changed() {
+    updateState();
+    const busy = saving || drafts.some(d => d.busy);
+    const needsReview = drafts.some(d => d.needsReview);
+    const pending = drafts.some(d => d.unresolved);
+    const missing = drafts.some(d => !d.count);
+    backToRecipe.disabled = cancel.disabled = back.disabled = addImage.disabled = busy;
+    reviewNext.disabled = missing || busy;
+    save.disabled = missing || busy;
+    save.hidden = !needsReview && (!editing || !reviewing && (!recipe || named));
+    save.textContent = needsReview ? 'Save draft' : recipe ? 'Save changes' : 'Save recipe';
+    save.classList.toggle('primary', !needsReview);
+    if (reviewing) reviewDescription.textContent = needsReview
+      ? 'Save a draft to keep your selections. Approve dependencies for each image using NuGet before building.'
+      : editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value + ' · Build creates downloadable OCI archives.' + (state.settings.registryPublishing ? ' Publishing requires a separate choice.' : '');
+    reviewNext.hidden = !!recipe && !needsReview && !named;
+    // A failed image has its own recovery action. Avoid a second primary action that
+    // would just repeat the same strict review without the selected feeds.
+    const recoverHere = pending && drafts.every(d => !d.unresolved || d.canSearch);
+    retry.hidden = !pending || recoverHere;
+    retry.disabled = missing || busy;
+    retry.textContent = busy && !saving ? 'Resolving packages…' : 'Review dependencies';
+    control.hidden = editing || needsReview;
+    submit.disabled = missing || busy || buildBlocked || needsReview;
+    submit.textContent = drafts.length > 1 ? 'Build ' + drafts.length + ' images' : drafts[0].resolved ? 'Build reviewed packages' : 'Build image';
+    if (!editing || reviewing) return;
+    if (!named) return;
+    const names = drafts.map(d => d.imageName.value);
+    const labelFor = draft => !draft.count ? 'Choose packages' : draft.needsReview ? 'Needs review'
+      : draft.resolved ? 'Approved' : 'Selected archives';
+    if (focused) {
+      const title = current.imageName.value || 'New image';
+      imageTitle.textContent = 'Editing ' + title;
+      switcher.replaceChildren(...drafts.map((draft, index) => {
+        const image = names[index] || 'Image ' + (index + 1);
+        const item = draft === current
+          ? node('span', { 'aria-current': 'true' }, image)
+          : button(image, () => selectImage(draft), 'text-action');
+        if (draft !== current) item.setAttribute('aria-label', 'Edit ' + image);
+        item.append(node('small', {}, (modified(draft) ? 'Unsaved · ' : '') + labelFor(draft)));
+        return item;
+      }));
+    }
+    imageList.replaceChildren(...drafts.map((draft, index) => {
+      const title = names[index] || 'Image ' + (index + 1);
+      const duplicate = names[index] && names.indexOf(names[index]) !== names.lastIndexOf(names[index]);
+      draft.imageName.setCustomValidity(duplicate ? 'Choose a different name for each image.' : '');
+      draft.duplicateHint.hidden = !duplicate;
+      const active = focused && draft === current;
+      const edit = button('Edit', () => selectImage(draft));
+      edit.setAttribute('aria-label', 'Edit ' + title);
+      const remove = button('Remove', () => removeImage(draft), 'text-action');
+      remove.setAttribute('aria-label', 'Remove ' + title);
+      const count = draft.count === 1 ? '1 package' : draft.count + ' packages';
+      return node('div', { class: 'image-row', 'aria-current': active ? 'true' : null },
+        node('div', {}, node('strong', {}, title), p(draft.description + ' · ' + count, 'hint'),
+          p((modified(draft) ? 'Unsaved · ' : '') + labelFor(draft), 'image-readiness'),
+          duplicate || !draft.count ? p(duplicate ? 'Choose a unique image name.' : 'Select at least one package.', 'form-error') : null),
+        node('div', { class: 'actions' }, active ? node('span', { class: 'image-editing' }, 'Editing') : edit,
+          drafts.length > 1 ? remove : null));
+    }));
+  }
+
+  function validateImages() {
+    for (const draft of drafts) {
+      const invalid = draft.invalidField();
+      if (invalid) {
+        selectImage(draft, false);
+        for (const details of draft.customize.querySelectorAll('details')) {
+          if (details.contains(invalid)) details.open = true;
+        }
+        invalid.reportValidity();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function focusNext() {
+    const next = drafts.find(d => d.needsReview)?.dependencyReview.querySelector('button.primary');
+    (next ?? (editing && !save.hidden ? save : submit)).focus();
+  }
+
+  async function resolvePending() {
+    for (const draft of drafts) {
+      if (pageChange !== token || !reviewing) return;
+      if (draft.unresolved) await draft.resolve();
+    }
   }
 
   function overview() {
     buildBlocked = false;
     editing = reviewing = false;
-    journey(ui, 0, recipe.name, 'Saved recipe',
-      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit),
-        button('Review build', showReview, 'primary')),
-      imageSummary(), historyPanel(ui, recipe), recipeActions(ui, recipe));
+    const pending = drafts.filter(d => d.needsReview);
+    const subject = named ? ' for ' + pending.map(d => d.imageName.value).join(', ') : '';
+    const description = pending.length
+      ? 'Draft · Approve dependencies' + subject + ' before building' + (drafts.length > 1 ? ' any images.' : '.')
+      : drafts.length === 1 ? 'Saved recipe' : 'Saved recipe · ' + drafts.length + ' images';
+    journey(ui, 0, recipe.name, description,
+      node('div', { class: 'actions overview-actions' }, button('Edit recipe', () => edit(null)),
+        pending.length ? button('Review dependencies', () => { editing = true; return showReview(); }, 'primary')
+          : button('Review build', showReview, 'primary')),
+      ...drafts.map(d => {
+        const card = d.imageSummary();
+        if (named) {
+          const title = d.imageName.value;
+          const action = button('Edit ' + title, () => edit(d));
+          const header = card.querySelector('h2');
+          const row = node('div', { class: 'image-heading' });
+          header.replaceWith(row);
+          row.append(header, action);
+          if (!d.needsReview) header.append(node('small', { class: 'image-readiness' }, d.resolved ? 'Approved' : 'Selected archives'));
+          const facts = card.querySelector('dl');
+          const summary = node('summary', {}, d.description + ' · ' + d.count + (d.count === 1 ? ' package' : ' packages'));
+          card.append(node('details', { class: 'image-facts' }, summary, facts));
+        }
+        return card;
+      }), historyPanel(ui, recipe), recipeActions(ui, recipe));
   }
 
-  function edit() {
+  function edit(target = focused ? current : null) {
+    notice();
     editing = true;
     reviewing = false;
-    resolutionError = '';
-    error.textContent = '';
-    form.replaceChildren(customize, error, node('div', { class: 'journey-actions' }, cancel, save, reviewNext));
-    journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe',
-      samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
+    focused = named && !!target;
+    if (focused) current = target;
+    const actions = node('div', { class: 'journey-actions' }, cancel, save, reviewNext);
+    form.replaceChildren(...(focused ? [scope, editState, imageEditor] :
+      [nameField, editState, imagesHeader, named ? imageList : imageEditor]), error, actions);
+    const title = focused ? name.value || 'New recipe' : recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe';
+    journey(ui, recipe ? 0 : 2, title,
+      focused ? null : named ? 'Change the shared name or choose an image to edit.'
+        : samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
         : 'Choose a base image, then select packages from a trusted source.', form);
-    if (!initialized) {
-      initialized = true;
-      showPackages(true);
+    if (!named || focused) selectImage(current, false);
+    else changed();
+    if (focused) imageTitle.focus({ preventScroll: true });
+  }
+
+  function createImage(saved, initialName, seed, review, preferredSource) {
+    const useHello = seed && samplePreset;
+    const preferredBase = seed?.get('base');
+    preferredSource ??= seed?.get('source');
+    const bases = state.bases.filter(entry => !entry.archived || entry.id === saved?.baseId);
+    const sources = state.sources.filter(entry => !entry.archived || entry.id === saved?.sourceId);
+    if (saved?.sourceId === zero || (!saved && offerHello && !state.settings.sampleSource.archived &&
+        (useHello || !seed || !sources.length))) sources.unshift(sourceById(zero));
+    if (!bases.length || !sources.length) {
+      if (!seed) throw new Error('Add an active base image and package source before adding an image.');
+      view.replaceChildren(heading('Create a recipe', 'A recipe needs an available base image and package source.',
+        [link('Base images', directions('bases'), 'button'), link('Package sources', directions('sources'), 'button'),
+          link('Restore inputs from Trash', directions('trash'), 'button')]));
+      return;
     }
-    updateReview();
+    const base = node('select', {}, bases.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
+    const source = node('select', { 'aria-label': 'Package source' },
+      sources.map(entry => new Option(entry.name + (entry.archived ? ' (in Trash)' : ''), entry.id)));
+    base.value = useHello ? zero : bases.some(entry => entry.id === preferredBase) ? preferredBase : saved?.baseId ?? bases[0].id;
+    source.value = useHello ? zero : sources.some(entry => entry.id === preferredSource) ? preferredSource : saved?.sourceId ?? sources[0].id;
+    const platform = node('select');
+    const packageList = node('div', { class: 'packages' });
+    const selectedVersions = new Map();
+    const startup = startupPackages(saved);
+    let approved = review;
+    let resolving = false;
+    let resolutionError = null;
+    const searchSources = new Set();
+    const sourceDrafts = new Map();
+    const resolve = node('input', { type: 'checkbox', disabled: Boolean(review),
+      checked: Boolean(review || saved?.pendingTargetFramework) || !saved && sourceById(source.value).kind === 'NuGet' });
+    const framework = node('input', { value: saved?.pendingTargetFramework ?? review?.request.targetFramework ?? 'net10.0', required: true,
+      pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
+    const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
+    const resolutionHint = p('', 'hint');
+    const frameworkField = label('Target framework', framework, 'Use the framework expected by the pinned host.');
+    const hello = node('input', { type: 'checkbox', checked: saved?.helloEnabled ?? true });
+    const showHello = offerHello || !!saved && !saved.shellsJson;
+    const mode = node('select', {}, showHello ? new Option('Hello preset', 'hello') : null, new Option('Custom shell settings', 'custom'));
+    mode.value = !showHello || saved?.shellsJson || !saved && source.value !== zero ? 'custom' : 'hello';
+    const shells = node('textarea', { rows: 12, spellcheck: false, required: true }, saved?.shellsJson ?? JSON.stringify({
+      CShells: { Shells: { default: { Configuration: { WebRouting: { Path: 'demo' } }, Features: {} } } }
+    }, null, 2));
+    const helloField = node('label', { class: 'check' }, hello, 'Enable the Hello endpoint in the default shell');
+    const customField = label('Shell settings JSON', shells, 'Use the CShells schema expected by the selected host.');
+    shells.addEventListener('input', () => shells.setCustomValidity(''));
+    function showPlatforms() {
+      const previous = platform.value || saved?.platform || state.settings.defaultPlatform;
+      const image = baseById(base.value);
+      const available = image.platforms;
+      startup.setBase(image);
+      platform.replaceChildren(...available.map(value => new Option(value)));
+      if (available.includes(previous)) platform.value = previous;
+    }
+
+    function dependencyRequest() {
+      return { baseId: base.value, sourceId: source.value, platform: platform.value, targetFramework: framework.value,
+        packages: [...selectedVersions.values()] };
+    }
+
+    function requestKey(request) {
+      const packages = request.packages.map(item => item.id.toLowerCase() + '@' + item.version.toLowerCase()).sort();
+      return JSON.stringify([request.baseId, request.sourceId, request.platform, request.targetFramework, packages]);
+    }
+
+    function forImage(title) {
+      return named ? title + ' for ' + imageName.value : title;
+    }
+
+    function failedReview(request) {
+      const title = forImage('Resolution failed');
+      const rules = button('Set trusted dependency sources', () => editSourceRules().catch(showError));
+      const alert = node('p', { class: 'form-error', role: 'alert', 'aria-label': title }, resolutionError.message);
+      if (!resolutionError.canSearch)
+        return panel(title, alert, p('Check source rules or go back to change the package versions or target framework. Your selections are preserved.', 'hint'), rules);
+
+      const choices = state.sources.filter(item => !item.archived && item.id !== request.sourceId);
+      const nuget = 'https://api.nuget.org/v3/index.json';
+      const offerNuGet = (!cloudWorkspace || state.settings.approvedFeeds?.includes(nuget)) &&
+        !state.sources.some(item => item.location === nuget || item.name.toLowerCase() === 'nuget.org');
+      const connect = node('input', { type: 'checkbox' });
+      const feeds = choices.map(item => {
+        const input = node('input', { type: 'checkbox', checked: searchSources.has(item.id) });
+        input.onchange = () => input.checked ? searchSources.add(item.id) : searchSources.delete(item.id);
+        return node('label', { class: 'check' }, input, item.name);
+      });
+      if (offerNuGet) feeds.push(node('label', { class: 'check' }, connect, 'Connect NuGet.org to this workspace and include it in the search'));
+      const find = button('Find missing packages', () => resolveDependencies(request, {
+        ids: choices.filter(item => searchSources.has(item.id)).map(item => item.id),
+        connect: connect.checked ? nuget : null
+      }), 'primary');
+      return panel(title, alert,
+        p('Search ' + sourceById(request.sourceId).name + ' first, then review the packages before approving. Existing source rules take priority.', 'hint'),
+        feeds.length ? node('fieldset', { class: 'recovery-feeds' },
+          node('legend', {}, feeds.length > 1 ? 'Additional feeds in search order (optional)' : 'Additional feed (optional)'),
+          feeds, p('Selected feeds can see missing package IDs. Set rules for private packages first.', 'hint')) : null,
+        node('div', { class: 'actions' }, find, rules));
+    }
+
+    function updateReview() {
+      const request = dependencyRequest();
+      const ready = resolve.checked && matches(approved);
+      changed();
+      framework.disabled = !resolve.checked;
+      frameworkField.hidden = !resolve.checked;
+      resolutionHint.textContent = resolve.checked
+        ? 'Source rules tell NuGet where to find dependencies. Map private package IDs to their trusted feed before review.'
+        : 'Only the selected archives will be baked. Select any required dependencies yourself or enable NuGet resolution.';
+      countLabel.textContent = request.packages.length ? request.packages.length + ' selected' : 'Select at least one package';
+      if (!reviewing || !resolve.checked) {
+        dependencyReview.replaceChildren();
+      } else if (resolving) {
+        dependencyReview.replaceChildren(node('p', { class: 'hint', role: 'status' }, forImage('Resolving dependencies') + ' · ' + sourceById(source.value).name + '…'));
+      } else if (ready) {
+        const count = approved.packages.length;
+        dependencyReview.replaceChildren(panel(forImage(count + (count === 1 ? ' package approved' : ' packages approved')),
+          p('Builds use this approved set of archives. Resolve again to check for updated dependencies.', 'hint'),
+          node('details', { class: 'approved-packages' }, node('summary', {}, 'See approved packages'), dependencyReport({ node, button, p, definitions }, approved)),
+          button('Resolve again', () => {
+            if (editing) return resolveDependencies(request);
+            // Refreshing a saved approval edits the recipe. Only build after an explicit save.
+            editing = true;
+            approved = review = null;
+            return showReview();
+          })));
+      } else if (matches(review)) {
+        dependencyReview.replaceChildren(panel(forImage('Review resolved packages'),
+          p('Open a package to see why it’s included and check its hash. Approval covers all packages, including those hidden by filters.', 'hint'),
+          dependencyReport({ node, button, p, definitions }, review), button('Approve resolution', () => {
+            approved = review;
+            updateReview();
+            focusNext();
+          }, 'primary')));
+      } else {
+        dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
+      }
+      if (reviewing && resolve.checked && resolutionError) {
+        if (!ready) dependencyReview.replaceChildren();
+        dependencyReview.prepend(failedReview(request));
+      }
+    }
+
+    function editSourceRules() {
+      return dependencyRules(() => {
+        // A pending graph may no longer follow the workspace mappings. Saved approvals stay pinned.
+        rulesRevision++;
+        drafts.forEach(draft => draft.resetPending());
+      });
+    }
+
+    async function resolveDependencies(request, search) {
+      if (resolving || saving) return;
+      error.textContent = '';
+      resolving = true;
+      const revision = rulesRevision;
+      // A fresh attempt replaces the in-progress approval. The saved recipe stays intact until Save.
+      if (matches(approved)) approved = review = null;
+      resolutionError = null;
+      updateReview();
+      try {
+        if (search?.connect) {
+          try {
+            const feed = state.sources.find(item => item.location === search.connect && !item.archived) ??
+              await api('/package-sources', { name: 'NuGet.org', kind: 'NuGet', location: search.connect, protocol: 3 });
+            if (!sourceById(feed.id)) state.sources.push(feed);
+            searchSources.add(feed.id);
+            search.ids.push(feed.id);
+          } catch (failure) {
+            failure.canSearch = true;
+            throw failure;
+          }
+        }
+        if (revision !== rulesRevision) return;
+        const result = search
+          ? await api('/dependency-reviews/search', { request, additionalSourceIds: search.ids })
+          : await api('/dependency-reviews', request);
+        if (revision !== rulesRevision) return;
+        review = result;
+        approved = null;
+      } catch (failure) {
+        if (revision === rulesRevision) resolutionError = failure;
+      } finally {
+        resolving = false;
+        updateReview();
+        const heading = dependencyReview.querySelector('h2');
+        if (heading) {
+          heading.tabIndex = -1;
+          heading.focus();
+        }
+      }
+    }
+
+    function showShells() {
+      helloField.hidden = mode.value === 'custom';
+      customField.hidden = mode.value !== 'custom';
+      shells.disabled = mode.value !== 'custom';
+    }
+
+    function showPackages(useSavedSelection) {
+      selectedVersions.clear();
+      const chosenSource = sourceById(source.value);
+      const sample = state.settings.package;
+      const pins = sourceDrafts.get(chosenSource.id)?.packages ?? (useSavedSelection && saved?.sourceId === chosenSource.id
+        ? saved.packages ?? (chosenSource.builtIn ? [sample] : [])
+        : useSavedSelection && seed && picked === chosenSource.id ? ids.map((id, i) => ({ id, version: versions[i] }))
+        : chosenSource.builtIn ? [sample] : []);
+      for (const { id, version } of pins)
+        selectedVersions.set(id.toLowerCase(), { id, version });
+      if (chosenSource.archived) {
+        packageList.replaceChildren(p('This source is in Trash. Restore it to change the package selection.', 'hint'),
+          node('ul', {}, Array.from(selectedVersions.values(), item => node('li', {}, item.id, ' ', node('code', {}, item.version)))));
+      } else {
+        packageList.replaceChildren(browsePackages(chosenSource, selectedVersions, updateReview));
+      }
+      updateReview();
+    }
+
+    base.addEventListener('change', () => { showPlatforms(); updateReview(); });
+    platform.addEventListener('change', updateReview);
+    resolve.addEventListener('change', updateReview);
+    framework.addEventListener('input', updateReview);
+    let previousSource = source.value;
+    source.addEventListener('change', () => {
+      searchSources.clear();
+      sourceDrafts.set(previousSource, { packages: [...selectedVersions.values()], resolve: resolve.checked });
+      previousSource = source.value;
+      if (source.value !== zero) mode.value = 'custom';
+      if (!resolve.disabled) resolve.checked = sourceDrafts.get(source.value)?.resolve ??
+        (saved?.pendingTargetFramework ? resolve.checked : sourceById(source.value).kind === 'NuGet');
+      showShells();
+      packages.open = true;
+      showPackages(false);
+    });
+    mode.addEventListener('change', showShells);
+    showPlatforms();
+    showShells();
+
+    const advanced = node('details', { class: 'panel pilot-advanced' },
+      node('summary', {}, 'Startup and shell settings'),
+      startup.panel,
+      panel('Configure shell features', node('div', { class: 'stack' }, label('Shell configuration', mode), helloField, customField)));
+    const countLabel = node('span', { class: 'hint' });
+    const packages = node('details', { class: 'panel pilot-advanced', open: source.value !== zero },
+      node('summary', {}, 'Packages to bake', countLabel),
+      node('div', { class: 'stack' }, packageList,
+        node('label', { class: 'check' }, resolve, 'Resolve dependencies with NuGet'), resolutionHint, frameworkField,
+        button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
+    const inputs = node('div', { class: 'fields' },
+      label('Pinned base image', base), label('Target platform', platform), label('Package source', source));
+    const imageLabel = node('span', { class: 'hint input-summary' });
+    function describeImage() {
+      imageLabel.textContent = baseById(base.value).name + ' · ' + platform.value;
+    }
+    describeImage();
+    base.addEventListener('change', describeImage);
+    platform.addEventListener('change', describeImage);
+    const imageName = node('input', { required: true, maxlength: 63, spellcheck: false, value: initialName,
+      pattern: '[a-z0-9][a-z0-9_\\-]{0,62}', placeholder: 'For example, backend' });
+    imageName.addEventListener('input', changed);
+    const nameField = label('Image name', imageName, 'Use lowercase letters, numbers, hyphens or underscores. Start with a letter or number.');
+    nameField.classList.add('recipe-name');
+    const duplicateHint = p('Choose a unique image name.', 'form-error');
+    duplicateHint.hidden = true;
+    const customize = node('div', {}, nameField, duplicateHint,
+      useHello ? node('details', { class: 'panel' }, node('summary', {}, 'Image inputs', imageLabel), inputs)
+        : panel('Image inputs', inputs),
+      packages, advanced);
+    function imageSummary() {
+      const startupInput = startup.input();
+      const direct = Array.from(selectedVersions.values(), item => item.id + ' ' + item.version);
+      const title = named ? imageName.value : 'One image';
+      const pending = !reviewing && resolve.checked && !matches(approved);
+      return panel(pending ? node('span', { class: 'pills' }, title, node('span', { class: 'status waiting' }, 'Needs review')) : title, definitions([
+        ['Base image', baseById(base.value).name + ' · ' + platform.value],
+        ['Package source', sourceById(source.value).name],
+        ['Selected packages', direct.length > 4 ? node('details', {}, node('summary', {}, direct.length + ' packages'),
+          node('ul', {}, direct.map(item => node('li', {}, item)))) : direct.join(', ') || 'None'],
+        ['Dependencies', resolve.checked ? 'Resolve with NuGet · ' + framework.value : 'Use only the selected archives'],
+        ['Startup', startupInput.enabled ? 'Additional packages from ' +
+          startupInput.feeds.map(feed => feed.name ?? sourceById(feed.sourceId)?.name).join(', ') : 'Baked packages only'],
+        ['Shell', mode.value === 'custom' ? node('details', {}, node('summary', {}, 'Custom settings'), node('pre', {}, shells.value))
+          : hello.checked ? 'Hello endpoint enabled' : 'Hello endpoint disabled']
+      ]), reviewing ? dependencyReview : null);
+    }
+
+    if (saved) {
+      for (const item of saved.packages ?? (source.value === zero ? [state.settings.package] : []))
+        selectedVersions.set(item.id.toLowerCase(), { id: item.id, version: item.version });
+    }
+    let initialized = false;
+    function matches(result) {
+      return result && requestKey(result.request) === requestKey(dependencyRequest());
+    }
+    return {
+      imageName, duplicateHint, customize, dependencyReview, imageSummary,
+      get description() { return baseById(base.value).name + ' · ' + platform.value; },
+      get sourceId() { return source.value; },
+      get count() { return selectedVersions.size; },
+      get busy() { return resolving; },
+      get needsReview() { return resolve.checked && !matches(approved); },
+      get unresolved() { return this.needsReview && !matches(review); },
+      get canSearch() { return resolutionError?.canSearch; },
+      get resolved() { return resolve.checked; },
+      invalidField() {
+        if (mode.value === 'custom') {
+          let settings;
+          try { settings = JSON.parse(shells.value); } catch { /* Report the problem on this image. */ }
+          shells.setCustomValidity(settings && typeof settings === 'object' && !Array.isArray(settings)
+            ? '' : 'Enter a JSON object for this image’s shell settings.');
+        }
+        return [...customize.querySelectorAll('input, select, textarea')].find(field => field.willValidate && !field.validity.valid);
+      },
+      resolve: () => resolveDependencies(dependencyRequest()),
+      review() { resolutionError = null; updateReview(); },
+      resetPending() { review = approved; resolutionError = null; updateReview(); },
+      edit() {
+        resolutionError = null;
+        imageName.disabled = nameField.hidden = !named;
+        if (!initialized) {
+          initialized = true;
+          showPackages(true);
+        }
+        updateReview();
+      },
+      input() {
+        return {
+          name: imageName.value,
+          previousImageName: saved ? initialName : '',
+          platform: platform.value,
+          helloEnabled: hello.checked,
+          baseId: base.value,
+          sourceId: source.value,
+          packages: [...selectedVersions.values()],
+          dependencyReviewId: resolve.checked && matches(approved) ? approved.id : null,
+          pendingTargetFramework: this.needsReview ? framework.value : undefined,
+          selectedArchivesOnly: !resolve.checked && saved?.pendingTargetFramework ? true : undefined,
+          startup: startup.input(),
+          shellsJson: mode.value === 'custom' ? shells.value : null
+        };
+      }
+    };
   }
 
   async function prepareWorker(hint) {
@@ -1262,7 +1572,7 @@ async function recipePage(id, query, token, presetAction = null) {
         buildBlocked = true;
         hint.remove();
         error.textContent = failure.message + ' Go back and reopen Review build to check again.';
-        updateReview();
+        changed();
         return;
       }
     }
@@ -1270,19 +1580,20 @@ async function recipePage(id, query, token, presetAction = null) {
   }
 
   async function showReview() {
+    notice();
     reviewing = true;
-    resolutionError = '';
     buildBlocked = false;
     error.textContent = '';
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
-    const prepare = cloudWorkspace && recipe && !editing && state.settings.predictiveWorkers;
-    form.replaceChildren(imageSummary(), dependencyReview, ...(prepare ? [workerHint] : []), error,
-      node('div', { class: 'journey-actions' }, back, editing ? save : null, control));
+    const prepare = cloudWorkspace && recipe && !recipe.isDraft && !editing && state.settings.predictiveWorkers;
+    form.replaceChildren(...(editing ? [reviewState] : []), ...drafts.map(draft => node('section', { class: 'image-review', 'aria-label': draft.imageName.value },
+      draft.imageSummary())), ...(prepare ? [workerHint] : []), error,
+      node('div', { class: 'journey-actions' }, back, save, retry, control));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
-      editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value, form);
-    updateReview();
+      reviewDescription, form);
+    drafts.forEach(draft => draft.review());
     if (prepare) void prepareWorker(workerHint);
-    if (submit.value === 'review' && !submit.disabled) await resolveDependencies(dependencyRequest());
+    await resolvePending();
   }
 
   form.addEventListener('invalid', event => {
@@ -1291,52 +1602,54 @@ async function recipePage(id, query, token, presetAction = null) {
   }, true);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (resolving || saving || (buildBlocked && !editing && event.submitter?.value !== 'review')) return;
-    if (editing && event.submitter === submit && submit.value !== 'review') return;
+    if (drafts.some(d => d.busy) || saving) return;
+    if (event.submitter === submit && (editing || buildBlocked || drafts.some(d => d.needsReview))) return;
+    if (!reviewing && !name.validity.valid) {
+      if (focused) edit(null);
+      name.reportValidity();
+      return;
+    }
+    if (!reviewing && !validateImages()) return;
     if (!reviewing && (event.submitter !== save || save.hidden)) {
       if (!reviewNext.disabled) await showReview();
       return;
     }
     const push = pendingPush;
-    const request = dependencyRequest();
-    if (event.submitter?.value === 'review') {
-      await resolveDependencies(request);
-      return;
-    }
-    if (resolve.checked && (!approved || requestKey(approved.request) !== requestKey(request))) return;
+    const savingDraft = drafts.some(d => d.needsReview);
+    if (drafts.some(d => !d.count) || savingDraft && event.submitter !== save) return;
     error.textContent = '';
     saving = true;
-    save.disabled = submit.disabled = back.disabled = reviewNext.disabled = cancel.disabled = true;
+    form.inert = true;
+    changed();
     try {
-      const saved = !editing && (!resolve.checked || approved.id === recipe.dependencyReviewId)
-        ? recipe : await api('/editions' + (recipe ? '/' + recipe.id : ''), {
-        name: name.value,
-        platform: platform.value,
-        helloEnabled: hello.checked,
-        baseId: base.value,
-        sourceId: source.value,
-        packages: request.packages,
-        dependencyReviewId: resolve.checked ? approved.id : null,
-        startup: startup.input(),
-        shellsJson: mode.value === 'custom' ? shells.value : null
-      });
-      if (event.submitter === submit) await startBuild(saved, push);
-      else {
-        await navigate(directions('recipes', saved.id), 'Recipe saved.');
+      if (!editing) {
+        // A queue rejection keeps this review open. Keep guarding subsequent recipe edits.
+        if (event.submitter === submit) await startBuild(recipe, push);
+        return;
       }
+      const [first, ...others] = drafts.map(draft => draft.input());
+      const saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
+        ...first, name: name.value, imageName: named ? first.name : undefined,
+        additionalImages: named ? others : undefined
+      });
+      if (pageChange !== token || !form.isConnected) return;
+      release();
+      await navigate(directions('recipes', saved.id), saved.isDraft ? 'Draft saved.' : 'Recipe saved.');
     } catch (failure) {
       error.textContent = failure.message;
     } finally {
       saving = false;
-      updateReview();
+      form.inert = false;
+      changed();
     }
   });
 
-  if (recipe) {
-    for (const item of recipe.packages ?? (source.value === zero ? [state.settings.package] : []))
-      selectedVersions.set(item.id.toLowerCase(), { id: item.id, version: item.version });
-    overview();
-  } else edit();
+  if (recipe) overview();
+  else {
+    edit();
+    originalInputs.set(current, JSON.stringify(current.input()));
+    updateState();
+  }
 }
 
 function registerBase(pin) {
@@ -1375,7 +1688,7 @@ function basesPage(id) {
   const base = id ? baseById(id) : null;
   if (id && !base) throw new Error('This base image could not be found.');
   if (base) {
-    const users = state.recipes.filter(recipe => !recipe.composition && recipe.baseId === id);
+    const users = state.recipes.filter(recipe => !recipe.composition && recipeImages(recipe).some(image => image.baseId === id));
     const foundation = cloudWorkspace && foundationFor(base.reference);
     view.replaceChildren(heading(base.name, foundation ? 'This image belongs to ' + app.name + '. Start a recipe with all its hosts.'
       : 'Review the pin and start a recipe from this base.',
@@ -1566,9 +1879,9 @@ function buildPage(id, token, compareWith) {
       [primaryLink('Choose a recipe', directions('recipes'))]),
     table(['Recipe', 'Started', 'Platform', 'Status'], state.builds.filter(isVisible).map(build => ({
       build, id: build.id, name: build.edition.name + ' · ' + formatTime(build.createdAt),
-      search: [build.id, build.receipt?.lockSha256, build.edition.name, build.status, build.edition.platform, build.runtimeValidation?.status, build.push?.status].join(' '),
+      search: [build.id, build.receipt?.lockSha256, build.edition.name, build.status, recipePlatforms(build.edition), build.runtimeValidation?.status, build.push?.status].join(' '),
       columns: [[link(build.edition.name, directions('builds', build.id)), node('small', {}, build.id.slice(0, 8))], formatTime(build.createdAt),
-        build.edition.platform, [status(build.status), build.runtimeValidation
+        recipePlatforms(build.edition), [status(build.status), build.runtimeValidation
           ? node('small', {}, 'Runtime · ' + build.runtimeValidation.status) : null,
           build.push ? node('small', {}, 'Push · ' + build.push.status) : null]]
     })), 'Search builds', 'builds'));
@@ -1583,7 +1896,7 @@ function buildPage(id, token, compareWith) {
   const targets = build.receipt?.targets ?? [];
   const { application, source } = build.receipt ?? {};
   const image = targets[0];
-  const targetLabel = target => build.edition.composition?.preset === app?.preset && app?.targets[target.name]
+  const targetLabel = target => build.edition.composition && build.edition.composition.preset === app?.preset && app?.targets[target.name]
     ? targetName(target.name) : target.name.charAt(0).toUpperCase() + target.name.slice(1);
   const actions = image && !build.archived ? [
     primaryLink('Download CI bundle', apiRoot + '/builds/' + id + '/downloads/bundle'),
@@ -1607,6 +1920,10 @@ function buildPage(id, token, compareWith) {
     panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null, elapsed(build) ? p(elapsed(build), 'hint') : null,
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
+    build.status === 'Failed' && !build.archived && state.recipes.some(recipe => recipe.id === build.edition.id)
+      ? p('Check the last step below. Open the recipe to correct its inputs or retry from Review build.', 'hint') : null,
+    image && !build.archived ? p('Download the OCI ' + (targets.length === 1 ? 'archive' : 'archives') +
+      ' to use this build. The CI bundle is for replay.' + (build.push || !state.settings.registryPublishing ? '' : ' Publishing is optional.'), 'hint') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     output.details,
     compareBuilds({ ...registryUi, formatTime, link }, build, compareWith),
@@ -1635,14 +1952,15 @@ function buildPage(id, token, compareWith) {
         link('Download receipt', apiRoot + '/builds/' + id + '/downloads/receipt', 'button'),
         state.settings.gitRecipes && build.status === 'Verified'
           ? link('Save recipe to Git', '#/repositories?build=' + encodeURIComponent(id), 'button') : null)) : null,
-    build.edition.startup ? panel('Startup packages',
+    ...recipeImages(build.edition).filter(i => i.startup).map(i => panel(
+      build.edition.imageName ? (i.imageName ?? i.name) + ' · Startup packages' : 'Startup packages',
       p('Nuplane downloads these packages when the app starts. Supply the listed credential variables at deployment.', 'hint'),
-      definitions(build.edition.startup.feeds.map(feed => {
-        const packages = build.edition.startup.packages.filter(item => item.sourceId === feed.id)
+      definitions(i.startup.feeds.map(feed => {
+        const packages = i.startup.packages.filter(item => item.sourceId === feed.id)
           .map(item => item.id + ' ' + item.version).join(', ');
         return [feed.name, [packages || 'Dependencies only',
           feed.credentialVariable ? node('code', {}, ' ' + feed.credentialVariable) : null]];
-      }))) : null,
+      })))),
     image && !build.archived && build.status === 'Verified' ? replayPanel({ ...registryUi, link }, build) : null
   ].filter(Boolean));
   output.restore();
@@ -1676,7 +1994,7 @@ function buildSignature(id, builds) {
 
 function backupsPage() {
   const file = node('input', { type: 'file', accept: '.zip,application/zip', required: true });
-  const submit = node('button', { type: 'submit', class: 'primary', disabled: true }, 'Import backup');
+  const submit = node('button', { type: 'submit', disabled: true }, 'Import backup');
   const error = node('p', { class: 'form-error', role: 'alert' });
   const result = node('div', { class: 'backup-summary stack', 'aria-live': 'polite', hidden: true });
   const form = node('form', { class: 'stack' }, label('Workspace backup ZIP', file),
@@ -1684,6 +2002,7 @@ function backupsPage() {
 
   file.addEventListener('change', () => {
     submit.disabled = !file.files.length;
+    submit.classList.toggle('primary', !submit.disabled);
     error.textContent = '';
     result.hidden = true;
   });
@@ -1821,7 +2140,8 @@ async function route() {
     if (!app && (['inspect', 'contributions', 'mappings', 'catalogs', 'pairs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
-        settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));
+        [link('Choose a starting point', '#/recipes/new', 'button'), settings.applicationLibrary || settings.applicationBundles
+          ? primaryLink('Applications', '#/applications') : null]));
     if (cloudWorkspace && !settings.customApplication && requested === 'inspect' && id !== app?.baseline && id !== app?.reference)
       return navigate('#/explore');
     if (section === 'catalogs') {
@@ -1920,7 +2240,11 @@ document.addEventListener('keydown', event => {
     menu.focus();
   }
 });
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', event => {
+  if (!canLeave()) {
+    history.replaceState(history.state, '', event.oldURL);
+    return;
+  }
   toggleMenu(false);
   listState = { query: '', selected: new Set() };
   notice();
@@ -1990,10 +2314,13 @@ async function openCloudWorkspace(suggestedName) {
   controls.hidden = false;
   const actions = [
     node('span', { class: 'status active' }, 'Preview'),
-    button('Workspaces', showWorkspaces),
+    button('Workspaces', () => { if (canLeave()) showWorkspaces(); }),
     button('Sign out', async () => {
+      const release = confirmDeparture();
+      if (!release) return;
       try {
         await cloudRequest('/logout', {});
+        release();
         location.assign('/');
       } catch (error) {
         showError(error);

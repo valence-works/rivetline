@@ -1,3 +1,4 @@
+import { protectChanges } from './unsaved.js';
 import { customHosts } from './custom-hosts.js';
 
 // Only the user's choices cross the authoring boundary. The worker reopens the verified
@@ -293,6 +294,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         if (repositoryId === unavailable) throw Error('Choose a different source for the build record before exporting.');
         const result = await api(path + 'create', { ...design, selection, gitRepositoryId: repositoryId || null });
         if (!current()) return;
+        controls.markSaved();
         const install = button('Review installation', async () => {
           install.disabled = true;
           try {
@@ -337,6 +339,13 @@ export function authoringControls(ui, current, page, steps, cancel) {
     return label(title, select);
   }
   const error = node('p', { class: 'form-error', role: 'alert' });
+  // Keep the guard across Back and Next. Searches and disclosures never edit the model.
+  let dirty = false;
+  const release = protectChanges(() => dirty, 'Discard unsaved ' + (cancel.startsWith('#/hosts') ? 'host' : 'application') + ' changes?');
+  function markSaved() { dirty = false; }
+  function markChanged(event) {
+    if (event?.target.type !== 'search') dirty = true;
+  }
   function show(step, title, intro, content, back, action, next, busy = 'Checking your choices…') {
     error.textContent = '';
     const progress = node('p', { role: 'status', class: 'hint' });
@@ -353,6 +362,8 @@ export function authoringControls(ui, current, page, steps, cancel) {
       catch (e) { if (current()) { error.textContent = e.message; error.scrollIntoView({ block: 'nearest' }); } }
       finally { progress.textContent = ''; controls.disabled = false; }
     } }, controls);
+    form.addEventListener('input', markChanged, true);
+    form.addEventListener('change', markChanged, true);
     page.replaceChildren(node('ol', { class: 'steps author-steps', 'aria-label': 'Application progress' },
       steps.map((text, i) => node('li', { class: i <= step ? 'reached' : '', 'aria-current': i === step ? 'step' : null },
         node('span', {}, i + 1), text))), heading(title, intro), form);
@@ -361,5 +372,5 @@ export function authoringControls(ui, current, page, steps, cancel) {
     window.scrollTo(0, 0);
   }
 
-  return { stack, columns, actions, more, show, choice, field, check, hint, current, error };
+  return { stack, columns, actions, more, show, choice, field, check, hint, current, error, markChanged, markSaved, release };
 }

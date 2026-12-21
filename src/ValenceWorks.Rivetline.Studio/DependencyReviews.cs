@@ -6,6 +6,11 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record SourceRule(Guid SourceId, string Pattern);
 internal sealed record DependencyRequest(Guid BaseId, string Platform, Guid SourceId, IReadOnlyList<PackageSelection> Packages,
     string TargetFramework = "net10.0");
+internal sealed record DependencySearch(DependencyRequest Request, Guid[] AdditionalSourceIds);
+internal sealed class DependencyResolutionException(string message, bool canSearch) : ArgumentException(message)
+{
+    internal bool CanSearch { get; } = canSearch;
+}
 internal sealed record ReviewedPackage(string Id, string Version, string Sha512, Guid SourceId, string SourceName, bool Direct,
     IReadOnlyDictionary<string, string> Dependencies)
 {
@@ -37,8 +42,12 @@ internal sealed partial class Workspace
 
     internal DependencyReview GetDependencyReview(Guid id) => Read<DependencyReview>(Path.Combine(ReviewDirectory(id), "review.json"));
 
-    internal async Task<DependencyReview> ReviewDependenciesAsync(DependencyRequest request, CancellationToken token)
+    internal async Task<DependencyReview> ReviewDependenciesAsync(DependencyRequest request, CancellationToken token,
+        Guid[]? additionalSourceIds = null)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        if (additionalSourceIds is { Length: > 100 } || additionalSourceIds?.Contains(Guid.Empty) == true)
+            throw new ArgumentException("Choose up to 100 workspace sources to search.");
         var image = GetBase(request.BaseId);
         if (image.Archived || !image.Platforms.Contains(request.Platform))
             throw new ArgumentException("Choose an active base image that supports this target platform.");
@@ -58,7 +67,11 @@ internal sealed partial class Workspace
                 rules.Add(new SourceRule(primary.Id, id));
         }
 
-        var sources = rules.Select(rule => rule.SourceId).Distinct().Select(GetSource).ToArray();
+        // An explicit search can fill gaps for this review only. Workspace rules (including
+        // a catch-all) and the exact root pins always take precedence.
+        Guid[] search = additionalSourceIds is null || rules.Any(rule => rule.Pattern == "*")
+            ? [] : additionalSourceIds.Prepend(primary.Id).Distinct().ToArray();
+        var sources = rules.Select(rule => rule.SourceId).Concat(search).Distinct().Select(GetSource).ToArray();
         if (sources.Any(source => source.Archived))
             throw new ArgumentException("A trusted dependency source is in Trash. Restore it or update the package source rules.");
         foreach (var source in sources.Where(source => source.Kind == FeedKind.NuGet))
@@ -76,10 +89,10 @@ internal sealed partial class Workspace
             if (locations.Values.Distinct(StringComparer.Ordinal).Count() != locations.Count)
                 throw new ArgumentException("Each trusted source must point to a different feed or folder.");
             var config = Path.Combine(scratch, "NuGet.Config");
-            WriteRestoreConfig(config, sources, locations, rules);
             var target = new TargetRecipe("dependency review", request.Platform, image.Reference, ".",
                 Packages: roots, AllowPrerelease: true, NuGetConfig: config, TargetFramework: request.TargetFramework);
-            var (packages, nuGetLock, cache) = await PackageInputs.RestoreAsync(target, null, scratch, scratch, deadline.Token);
+            var (packages, nuGetLock, cache, resolvedRules) = await RestoreForReviewAsync(target, scratch, sources,
+                locations, rules, search, deadline.Token);
             var dependencies = nuGetLock.GetProperty("dependencies").EnumerateObject().Single().Value.EnumerateObject()
                 .ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
             var feed = Directory.CreateDirectory(Path.Combine(staging, "feed")).FullName;
@@ -88,7 +101,7 @@ internal sealed partial class Workspace
             {
                 deadline.Token.ThrowIfCancellationRequested();
                 var versionDirectory = Path.Combine(cache, package.Id.ToLowerInvariant(), package.Version.ToLowerInvariant());
-                var expected = MatchingRule(rules, package.Id)
+                var expected = MatchingRule(resolvedRules, package.Id)
                     ?? throw new FeedConnectionException($"No trusted source is configured for {package.Id}.");
                 using var metadata = JsonDocument.Parse(await File.ReadAllTextAsync(
                     Path.Combine(versionDirectory, ".nupkg.metadata"), deadline.Token));
@@ -108,10 +121,6 @@ internal sealed partial class Workspace
             Directory.Move(staging, destination);
             return result;
         }
-        catch (CommandFailure failure)
-        {
-            throw new FeedConnectionException(RestoreDiagnostic(failure, scratch));
-        }
         catch (BuildInputException error)
         {
             throw new ArgumentException(error.Message);
@@ -129,6 +138,50 @@ internal sealed partial class Workspace
             DistributionFiles.TryCleanup(() => Directory.Delete(scratch, recursive: true));
             if (Directory.Exists(staging))
                 DistributionFiles.TryCleanup(() => Directory.Delete(staging, recursive: true));
+        }
+    }
+
+    private async Task<(IReadOnlyList<PackageArchive>, JsonElement, string, IReadOnlyList<SourceRule>)> RestoreForReviewAsync(
+        TargetRecipe target, string scratch, PackageSourceEntry[] sources, Dictionary<Guid, string> locations,
+        IReadOnlyList<SourceRule> rules, Guid[] search, CancellationToken token)
+    {
+        var retries = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            // Give NuGet one source per ID. Racing feeds could select different bytes on every run.
+            var effective = new List<SourceRule>(rules);
+            if (search.Length > 0)
+                effective.Add(new SourceRule(search[0], "*"));
+            foreach (var (id, index) in retries)
+                effective.Add(new SourceRule(search[index], id));
+            var active = effective.Select(rule => rule.SourceId).ToHashSet();
+            WriteRestoreConfig(target.NuGetConfig!, sources.Where(source => active.Contains(source.Id)), locations, effective);
+            try
+            {
+                var (packages, nuGetLock, cache) = await PackageInputs.RestoreAsync(target, null, scratch, scratch, token);
+                return (packages, nuGetLock, cache, effective);
+            }
+            catch (CommandFailure failure)
+            {
+                var issues = RestoreIssues(scratch);
+                var missing = issues.Where(issue => issue.Code is "NU1100" or "NU1101" or "NU1102")
+                    .Select(issue => issue.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                // Never send a pinned or explicitly mapped ID to another feed, even if it is missing.
+                var canSearch = missing.Length > 0 && missing.All(id => MatchingRule(rules, id) is null);
+                if (!canSearch || missing.Any(id => retries.GetValueOrDefault(id) + 1 >= search.Length))
+                    throw new DependencyResolutionException(RestoreDiagnostic(failure, issues.Select(issue => issue.Id),
+                        canSearch, search.Length > 0), canSearch);
+
+                // Each missing ID advances at most once per source, under the same restore deadline.
+                foreach (var id in missing)
+                    retries[id] = retries.GetValueOrDefault(id) + 1;
+
+                // Re-evaluate the graph without importing generated targets or reusing a failed lock.
+                // Keep downloaded archives in this isolated request. Their origin is verified above.
+                Directory.Delete(Path.Combine(scratch, "obj"), recursive: true);
+                File.Delete(Path.Combine(scratch, "packages.lock.json"));
+            }
         }
     }
 
@@ -187,10 +240,29 @@ internal sealed partial class Workspace
         new XElement("configuration", settings, mapping, credentials).Save(path);
     }
 
-    private static string RestoreDiagnostic(CommandFailure failure, string scratch)
+    // Take package identities from NuGet's structured logs, never messages or URLs.
+    private static IReadOnlyList<(string Id, string Code)> RestoreIssues(string scratch)
+    {
+        var issues = new List<(string, string)>();
+        try
+        {
+            using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "obj", "project.assets.json")));
+            if (assets.RootElement.TryGetProperty("logs", out var logs))
+                foreach (var log in logs.EnumerateArray())
+                    if (log.TryGetProperty("libraryId", out var library) && library.GetString() is { } id &&
+                        PackageIdentity.IsMatch(id) && log.TryGetProperty("code", out var code))
+                        issues.Add((id, code.GetString() ?? ""));
+        }
+        catch (Exception error) when (error is IOException or JsonException) { }
+        return issues;
+    }
+
+    private static string RestoreDiagnostic(CommandFailure failure, IEnumerable<string> ids, bool canSearch, bool searched)
     {
         var explanation = failure.Diagnostic switch
         {
+            _ when canSearch && searched => "The selected feeds could not supply all required package versions.",
+            _ when canSearch => "Some dependencies have no source rule.",
             var codes when codes.Contains("NU1100") || codes.Contains("NU1101") || codes.Contains("NU1102") =>
                 "A required package or version is unavailable from its trusted source. Check the source rules.",
             var codes when codes.Contains("NU1107") || codes.Contains("NU1605") || codes.Contains("NU1608") =>
@@ -199,18 +271,9 @@ internal sealed partial class Workspace
             _ => "NuGet could not resolve the packages. Check the trusted feed connections and credentials."
         };
 
-        // Take package identities from NuGet's structured logs, never messages or URLs.
-        var identities = Array.Empty<string>();
-        try
-        {
-            using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "obj", "project.assets.json")));
-            if (assets.RootElement.TryGetProperty("logs", out var logs))
-                identities = logs.EnumerateArray().Where(log => log.TryGetProperty("libraryId", out _))
-                    .Select(log => log.GetProperty("libraryId").GetString()).OfType<string>()
-                    .Where(id => PackageIdentity.IsMatch(id)).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray();
-        }
-        catch (Exception error) when (error is IOException or JsonException) { }
-        var details = identities.Length == 0 ? "" : $" Packages: {string.Join(", ", identities)}.";
+        var identities = ids.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var more = identities.Length > 5 ? $" and {identities.Length - 5} more" : "";
+        var details = identities.Length == 0 ? "" : $" Packages: {string.Join(", ", identities.Take(5))}{more}.";
         var codesText = failure.Diagnostic.Length == 0 ? "" : $" ({failure.Diagnostic})";
         return explanation + details + codesText;
     }

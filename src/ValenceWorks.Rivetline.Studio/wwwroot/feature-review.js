@@ -10,7 +10,7 @@ const nameFor = f => {
 const names = values => values.join(', ') || 'None';
 
 export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
-  back, identity, packageList }) {
+  back, identity, packageList, release }) {
   const { node, label, api, panel, p, definitions, button, link, primaryLink } = ui;
   const items = [...selected.values()];
   for (const item of items) {
@@ -165,6 +165,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     try {
       const { definition } = await api(endpoint, validated);
       if (!container.isConnected) return;
+      release();
       const key = encodeURIComponent(definition.id + '@' + definition.version);
       page.replaceChildren(panel('Capability created', p(definition.title + ' · ' + definition.version),
         p('Use it in a recipe or select it when creating a preset.', 'hint'),

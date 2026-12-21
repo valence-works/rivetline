@@ -5,7 +5,7 @@ const encoded = key => encodeURIComponent(key);
 const presetName = entry => entry ? entry.definition.name + ' · ' + entry.definition.version : app.name;
 export const deriveLink = key => '#/presets/derive?preset=' + encoded(key ?? app.preset);
 
-export function savePreset(ui, draft, base, presetAction) {
+export function savePreset(ui, draft, base, presetAction, release) {
   const { node, label, api, task, notice, navigate, p } = ui;
   const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Order service' });
   const id = node('input', { required: true, maxlength: 64, placeholder: 'order-service' });
@@ -33,7 +33,10 @@ export function savePreset(ui, draft, base, presetAction) {
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';
-    if (presetAction) await navigate('#/presets', message);
+    if (presetAction) {
+      release();
+      await navigate('#/presets', message);
+    }
     else notice(message + ' Your recipe is unchanged.');
   });
 }

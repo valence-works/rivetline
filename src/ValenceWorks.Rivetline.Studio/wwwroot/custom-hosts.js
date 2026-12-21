@@ -80,6 +80,7 @@ export function customHosts(ui, controls, done, editor) {
       }
       const mode = node('input', { type: 'radio', name: 'primaryHost', checked: h === primary, onchange: () => { primary = h; } });
       const remove = button('Remove host', () => {
+        controls.markChanged();
         custom.hosts.splice(index, 1);
         if (primary === h) primary = custom.hosts[0];
         refresh();
@@ -132,6 +133,7 @@ export function customHosts(ui, controls, done, editor) {
         'Choose the base image and runtime for each host. The primary host is the default for new mappings.',
       stack(library, pageHosts, actions(editor ? null : button('Add host', () => {
         if (custom.hosts.length === 16) return;
+        controls.markChanged();
         custom.hosts.push(host()); refresh(); pageHosts.lastChild.querySelector('input').focus();
       }), node('a', { href: state.settings.applicationLibrary ? '#/bases' : '#/explore', target: '_blank', rel: 'noopener' }, state.settings.applicationLibrary ? 'Manage base images ↗' : 'Find an image in a registry ↗'),
         editor ? null : node('a', { href: '#/hosts', target: '_blank', rel: 'noopener' }, 'Manage host definitions ↗'))),

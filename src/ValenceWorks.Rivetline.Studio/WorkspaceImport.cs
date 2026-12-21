@@ -170,7 +170,14 @@ internal sealed partial class Workspace
                 BaseId = baseMap[original.BaseId],
                 SourceId = sourceMap[original.SourceId],
                 DependencyReviewId = original.DependencyReviewId is { } review ? reviewMap[review] : null,
-                Startup = RemapStartup(original.Startup, sourceMap)
+                Startup = RemapStartup(original.Startup, sourceMap),
+                AdditionalImages = original.AdditionalImages?.Select(image => image with
+                {
+                    BaseId = baseMap[image.BaseId],
+                    SourceId = sourceMap[image.SourceId],
+                    DependencyReviewId = image.DependencyReviewId is { } approved ? reviewMap[approved] : null,
+                    Startup = RemapStartup(image.Startup, sourceMap)
+                }).ToArray()
             };
             var imported = Place(remapped, recipes, item => item.Id, item => item.Name,
                 (item, id, name) => item with { Id = id, Name = name! });

@@ -1,3 +1,4 @@
+import { canLeave, protectChanges } from './unsaved.js';
 import { journey, historyPanel, recipeActions } from './journey.js';
 import { app, targetName, primary } from './application.js';
 import { buildControl, choosePush } from './registries.js';
@@ -50,7 +51,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   const save = button(recipe ? 'Save changes' : 'Save recipe', () => persist(false, null, returnButton), 'primary');
   let returnButton;
   const draftSave = button('Save draft', () => persist(false, null, returnButton));
-  const author = button(presetAction ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, presetAction),
+  const author = button(presetAction ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, presetAction, release),
     presetAction ? 'primary' : '');
   author.disabled = true;
   author.hidden = !!ui.hosted || ui.state.settings.applicationLibrary && !ui.state.settings.applicationOwner;
@@ -102,6 +103,10 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     capability.before(search, empty);
   }
   let editing = false;
+  const snapshot = () => JSON.stringify([name.value, draft]);
+  const initial = snapshot();
+  const release = protectChanges(() => (editing || presetAction) && snapshot() !== initial,
+    presetAction ? 'Discard unsaved preset changes?' : undefined);
 
   function overview() {
     editing = false;
@@ -127,7 +132,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       return;
     }
     editing = true;
-    returnButton = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
+    returnButton = recipe ? button('Cancel', () => canLeave() && navigate(directions('recipes', recipe.id)), 'text-action')
       : button('Back', () => ui.chooseStart(edit), 'text-action');
     next.textContent = 'Review recipe';
     journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : 'Customize ' + baseName,
@@ -318,6 +323,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
         name: name.value, platform: pair?.platform ?? app.platform, composition: intent
       });
+      release();
       if (build) await startBuild(saved, push);
       else {
         await navigate(directions('recipes', saved.id), 'Recipe saved.');

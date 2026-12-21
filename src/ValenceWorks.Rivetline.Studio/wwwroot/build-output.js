@@ -40,9 +40,10 @@ export function buildOutput({ node, button, view }, build) {
   const previous = view.querySelector('.build-output');
   const same = previous?.dataset.id === build.id;
   const oldLog = previous?.querySelector('[role="log"]');
-  const open = same && previous.open;
-  const follow = !open || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 6;
-  const offset = open ? oldLog.scrollTop : 0;
+  const failed = ['Failed', 'Interrupted'].includes(build.status);
+  const open = same ? previous.open || (failed && previous.hasAttribute('data-live')) : failed;
+  const follow = !open || !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 6;
+  const offset = oldLog?.scrollTop ?? 0;
   const focused = same && previous.contains(document.activeElement) ? document.activeElement.tagName : null;
   const live = ['Queued', 'Running'].includes(build.status);
   const lines = entries(build);
@@ -67,7 +68,7 @@ export function buildOutput({ node, button, view }, build) {
     }
     setTimeout(() => { copy.textContent = 'Copy output'; }, 2500);
   }, 'text-action');
-  const details = node('details', { class: 'build-output', 'data-id': build.id, open },
+  const details = node('details', { class: 'build-output', 'data-id': build.id, 'data-live': live, open },
     node('summary', {}, 'Build output', node('span', { class: 'output-count' },
       live ? 'Live' : lines.length + (lines.length === 1 ? ' event' : ' events'))),
     node('div', { class: 'output-tools' }, node('span', {}, !build.output?.length && build.status !== 'Queued'
