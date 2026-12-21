@@ -44,7 +44,7 @@ export async function catalogPage(ui, section, title) {
       ? [state.settings.applicationLibrary ? null : link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui)),
          primaryLink('Create preset', '#/presets/new')]
       : [state.settings.applicationLibrary ? null : link('Shared catalogs', '#/catalogs', 'button'), link('Explore features', '#/explore/features', 'button'),
-         primaryLink('Create capability', '#/capabilities/new')]), page);
+         link('Create capability', '#/capabilities/new', 'button'), primaryLink('Suggest contributions', '#/explore/features?suggest=true')]), page);
   if (!app) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
       state.settings.applicationBundles ? primaryLink('Import application', '#/applications')

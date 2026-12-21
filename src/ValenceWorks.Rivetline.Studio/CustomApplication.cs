@@ -102,10 +102,12 @@ internal sealed partial class Workspace
         }
         custom = custom with { Hosts = hosts.ToArray() };
         var selection = new HostSelection("", platform, [], hosts.ToDictionary(h => h.Id, h => Label(h.Label, "host")), "", custom);
-        var (_, scans, revision) = InspectDesign(selection, token);
+        var hints = new SortedSet<string>(StringComparer.Ordinal);
+        var (_, scans, revision) = InspectDesign(selection, token, hints);
         return new
         {
             selection = selection with { Revision = revision },
+            manifestHints = hints,
             hosts = scans.Select(s => new
             {
                 s.Host.Id, s.Enabled, s.Disabled, s.Features, s.Provided, packages = s.Host.Pins, assets = s.Host.Assets
@@ -113,7 +115,7 @@ internal sealed partial class Workspace
         };
     }
 
-    private (HostContract Contract, HostScan[] Scans, string Revision) InspectDesign(HostSelection selection, CancellationToken token)
+    private (HostContract Contract, HostScan[] Scans, string Revision) InspectDesign(HostSelection selection, CancellationToken token, SortedSet<string>? manifestHints = null)
     {
         lock (edits) CheckInstall();
         var custom = selection.Custom!;
@@ -157,7 +159,7 @@ internal sealed partial class Workspace
                         p.Dependencies.Keys.Where(included.Contains).ToArray());
                     pins.Add(pin);
                     archives.Add(p.Id, path);
-                    var metadata = InspectArchive(pin.Archive, path, options: host.Options, contract: contract);
+                    var metadata = InspectArchive(pin.Archive, path, options: host.Options, contract: contract, manifestHints: manifestHints);
                     var namesForPackage = host.PackageFeatures?.SingleOrDefault(m =>
                         string.Equals(p.Id, m.PackageId, StringComparison.OrdinalIgnoreCase));
                     if (namesForPackage is null)

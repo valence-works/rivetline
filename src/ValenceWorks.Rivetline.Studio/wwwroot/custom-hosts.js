@@ -28,7 +28,7 @@ export function customHosts(ui, controls, done, editor) {
     model.platform = ui.design.selection.platform;
     design.version = design.version.replace(/\d+$/, patch => String(Number(patch) + 1));
   }
-  let primary = custom.hosts.find(h => h.id === custom.primary) || custom.hosts[0], inventory, selection;
+  let primary = custom.hosts.find(h => h.id === custom.primary) || custom.hosts[0], inventory, selection, manifestHints;
   // Dependency decisions apply only to the same image and architecture.
   const baseKey = h => model.platform + '@' + h.image;
   const reviewedBase = new WeakMap(custom.hosts.map(h => [h, baseKey(h)]));
@@ -288,6 +288,7 @@ export function customHosts(ui, controls, done, editor) {
         const result = await api('/application-bundles/discover', { reference: '', revision: '', platform: model.platform, sources: {}, targets: {}, custom });
         if (!current()) return;
         selection = result.selection;
+        manifestHints = result.manifestHints ?? [];
         inventory = result.hosts;
         for (const h of inventory) {
           h.features.push(...h.provided.map(id => ({ id, requires: [], publicBooleanSettings: [], packageId: null })));
@@ -335,7 +336,13 @@ export function customHosts(ui, controls, done, editor) {
         h.packages.length ? more('Packages available to bake · ' + h.packages.length, h.packages.map(pin => p(pin.id + ' ' + pin.version + ' · ' + pin.source))) : null));
     }
     show(3, 'What should always be enabled?', 'Checked features go into every preset. Leave features unchecked to map them to capabilities.',
-      stack(inventory.map(hostCard)), inputs, 'Map capabilities', () => {
+      stack(manifestHints.length ? panel('Other manifest files found', stack(
+        hint('Studio checked ' + custom.manifest + '. Choose another file to return to inputs, then discover features again for all hosts.'),
+        actions(...manifestHints.map(file => button('Use ' + file, () => {
+          controls.markChanged();
+          custom.manifest = file;
+          inputs();
+        }))))) : null, inventory.map(hostCard)), inputs, 'Map capabilities', () => {
         if (!inventory.some(h => h.features.some(f => !h.enabled.includes(f.id))))
           throw Error('Leave at least one feature available for your first capability. You can also go back and add a package or a built-in feature.');
         design.enabled = Object.fromEntries(inventory.map(h => [h.id, h.enabled]));

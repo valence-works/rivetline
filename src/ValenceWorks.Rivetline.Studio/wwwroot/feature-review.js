@@ -1,12 +1,9 @@
+import { suggestedName } from './manifest-suggestions.js';
 import { app, featureKey, reviewHosts, targetName } from './application.js';
 
 const endpoint = '/capabilities/from-features';
 const slug = value => value.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
   .replace(/[^a-z0-9]+/g, '-').slice(0, 64).replace(/^-|-$/g, '');
-const nameFor = f => {
-  const title = (f.displayName || f.id).replace(/\s+/g, ' ').trim();
-  return title.length <= 60 ? title : title.slice(0, 60).replace(/\s+\S*$/, '');
-};
 const names = values => values.join(', ') || 'None';
 
 export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
@@ -19,7 +16,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     if (!item.edit) {
       const match = item.matches.find(c => c.mapping.features.every(id => selected.has(featureKey(feature.target, id))));
       const sharedId = items.some(i => i !== item && i.feature.id === feature.id);
-      item.edit = { reuse: match?.key ?? '', title: nameFor(feature), id: slug(sharedId ? feature.target + '-' + feature.id : feature.id),
+      item.edit = { reuse: match?.key ?? '', title: suggestedName(feature), id: slug(sharedId ? feature.target + '-' + feature.id : feature.id),
         description: (feature.description ?? '').slice(0, 500), settings: {}, includeAssembly: false };
     }
     if (!item.matches.some(c => c.key === item.edit.reuse)) item.edit.reuse = '';
@@ -87,6 +84,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       node('h3', {}, feature.displayName || feature.id),
       p(feature.packageId + ' · ' + pkg.package.version, 'hint'),
       node('div', { class: 'feature-route' }, targetName(feature.target), ' → ', node('code', {}, feature.id)),
+      feature.requires.length ? p('Required features · ' + names(feature.requires), 'hint') : null,
       choice, body);
   }
 
@@ -102,6 +100,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     node('aside', { class: 'explore-surface feature-basket' }, node('h2', {}, 'Review host plan'),
       p(hostTitle, 'hint'), plan, error, node('div', { class: 'actions action-foot' }, submit, previous)));
   page.replaceChildren(container);
+  name.focus({ preventScroll: true });
   page.scrollIntoView({ block: 'start' });
   let revision = 0, timer, validated;
 

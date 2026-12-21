@@ -248,26 +248,35 @@ function packages(ui, page, params, drafts = new Map()) {
     const start = ui.state.settings.templates.manual ? ui.primaryLink('Create recipe', '#/recipes/new?' + query) : null;
     details.replaceChildren(node('div', { class: 'explore-bar' }, node('h2', {}, item.id), node('code', {}, item.version), close),
       node('div', { class: 'actions' }, start));
-    if (ui.cloud) return;
+    if (ui.cloud && !(state.settings.customApplication && state.settings.applicationOwner)) return;
     const loading = p('Reading package metadata…', 'hint');
     const body = node('div', { class: 'stack' }, loading);
     details.append(body);
     try {
-      const data = await ui.api('/discovery/inspect', { sourceId: source.id, package: item });
+      const data = await ui.api('/discovery/inspect', { sourceId: source.id, package: item, allRuntimes: true });
       if (turn !== generation || !page.isConnected) return;
       body.replaceChildren(node('details', {}, node('summary', {}, 'SHA-512 · ' + source.name), node('code', {}, data.package.sha512)),
         ...(data.diagnostic ? [p(data.diagnostic, 'hint')] : []),
         ...data.features.map(f => node('div', {}, node('h3', {}, f.displayName || f.id), p(f.description || f.id, 'hint'),
+          f.runtimeKinds.length ? p('Runtime · ' + f.runtimeKinds.join(', '), 'hint') : null,
           f.requires.length ? p('Requires ' + f.requires.join(', '), 'hint') : null)),
         ...data.contributions.map(c => node('div', {}, node('h3', {}, c.title + ' · ' + c.version), p(c.description ?? '', 'hint'))),
-        ...(data.contributions.length ? [] : [p('This version declares no ACS contributions.', 'hint')]));
+        ...(!data.contributions.length && data.features.length
+          ? [p('Studio can suggest contributions from compatible features. Review new package versions before using them.', 'hint')] : []));
       if (!app) return;
+      const primary = data.features.some(f => !f.runtimeKinds.length || f.runtimeKinds.includes(app.runtimeKind));
       if (data.features.length) {
         const selection = new URLSearchParams(query);
         selection.set('sha512', data.package.sha512);
-        body.append(link('Explore features', root + 'features?' + selection, 'button primary'));
+        const secondary = data.features.some(f => Object.values(app.additionalTargets ?? {}).some(t => f.runtimeKinds.includes(t.runtimeKind)));
+        if (primary || secondary) {
+          if (!primary) selection.set('pinnedOnly', 'true');
+          body.append(node('div', { class: 'actions' }, link('Explore features', root + 'features?' + selection, 'button'),
+            ui.primaryLink('Suggest contributions', root + 'features?' + selection + '&suggest=true')));
+        } else body.append(p('No host in this application uses the declared runtimes.', 'hint'));
       }
-      body.append(link('Open in contribution editor', '#/contributions/new?bind=1&' + query, 'button'));
+      if (data.contributions.length || primary)
+        body.append(link('Open in contribution editor', '#/contributions/new?bind=1&' + query, 'button'));
       const profiles = await profilesFor(ui);
       if (turn !== generation || !page.isConnected) return;
       for (const profile of profiles) {
@@ -354,5 +363,6 @@ async function capabilities(ui, page) {
   const list = node('section', { class: 'explore-surface' }, node('h2', {}, 'Capabilities'), cards);
   const features = node('section', { class: 'explore-surface' }, node('h2', {}, 'Contributions'), parts);
   page.replaceChildren(node('div', { class: 'explore-bar' }, search, ui.cloud ? null : link('Shared catalogs', '#/catalogs', 'button'),
-    link('Host pairs', '#/pairs', 'button'), primaryLink('Create capability', '#/capabilities/new')), empty, list, features);
+    link('Host pairs', '#/pairs', 'button'), link('Create capability', '#/capabilities/new', 'button'),
+    primaryLink('Suggest contributions', '#/explore/features?suggest=true')), empty, list, features);
 }

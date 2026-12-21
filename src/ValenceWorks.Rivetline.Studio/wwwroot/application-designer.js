@@ -1,3 +1,4 @@
+import { suggestContributions, suggestedName } from './manifest-suggestions.js';
 import { protectChanges } from './unsaved.js';
 import { customHosts } from './custom-hosts.js';
 
@@ -148,6 +149,43 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
   }
 
   const capabilityNames = () => [design.capability, ...design.otherCapabilities];
+  function suggestions(group, parts) {
+    const entries = inventory.flatMap(host => host.features
+      .filter(f => f.packageId && f.manifestId && !f.manifestId.startsWith('cshells:') &&
+        !host.enabled.includes(f.id) && !parts.some(c => c.target === host.id && c.features.includes(f.id)))
+      .map(f => ({ feature: { ...f, target: host.id }, host: selection.targets[host.id],
+        version: host.packages.find(pin => pin.id === f.packageId).version })));
+    if (!entries.length) return null;
+    return button('Suggest contributions', () =>
+      suggestContributions(ui, page, entries, add, 'Add to capability'));
+
+    function add(picks) {
+      controls.markChanged();
+      const names = new Set(design.contributions.map(c => c.title.trim().toLowerCase()));
+      const empty = parts.filter(c => !c.title.trim() && !c.features.length && !c.assets.length && !c.settings.length);
+      const added = [];
+      for (const { feature, host } of picks) {
+        const part = empty.shift() ?? newPart(group);
+        const base = suggestedName(feature);
+        let title = base;
+        for (let n = 1; names.has(title.toLowerCase()); n++) {
+          const suffix = n === 1 ? ' · ' + host.slice(0, 25) : ' ' + n;
+          title = base.slice(0, 60 - suffix.length) + suffix;
+        }
+        names.add(title.toLowerCase());
+        Object.assign(part, { title, target: feature.target, features: [feature.id] });
+        if (!design.contributions.includes(part)) design.contributions.push(part);
+        added.push(part);
+      }
+      if (!capabilityNames()[group].trim()) {
+        const title = suggestedName(picks[0].feature);
+        if (!group) design.capability = title;
+        else design.otherCapabilities[group - 1] = title;
+      }
+      editMapping(added[0]);
+    }
+  }
+
   function capability(group) {
     const parts = design.contributions.filter(c => c.group === group);
     if (editing?.group !== group && capabilityNames()[group].trim() && parts.every(c => c.title.trim() && c.features.length)) {
@@ -166,7 +204,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     });
     const mappings = design.contributions.flatMap((part, i) => part.group === group ? [contribution(part, i)] : []);
     return node('section', { class: 'stack design-capability' },
-      panel('Capability ' + (group + 1), stack(name, group === 0
+      panel('Capability ' + (group + 1), stack(name, suggestions(group, parts), group === 0
         ? field(design, 'description', 'What does it do?', { required: false, maxlength: 300 })
         : actions(remove))),
       mappings, actions(button('Add contribution', () => {

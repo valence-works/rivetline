@@ -96,3 +96,33 @@
 }
 .approved-packages { margin-block: .8rem; }
 .explore-surface > .hint + .package-catalog { margin-top: .8rem; }
+
+.manifest-suggestions { width: min(45rem, calc(100% - 1.5rem)); padding: 0; overflow-wrap: anywhere; }
+.manifest-suggestions[open] { display: flex; flex-direction: column; }
+.manifest-suggestions header, .manifest-suggestions .dialog-actions { padding: 1rem 1.25rem; }
+.manifest-suggestions .feature-tools { margin: .8rem 0 .4rem; }
+.manifest-suggestions .dialog-actions { margin: 0; border-top: 1px solid var(--line); }
+.suggestion-results { overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); }
+.suggestion-results h3 { background: var(--soft); padding: .6rem 1.25rem; font-size: .9rem; margin: 0; }
+.suggestion-row, .suggestion-results > p { padding: .8rem 1.25rem; }
+.suggestion-row + .suggestion-row { border-top: 1px solid var(--line); }
+.suggestion-row label { display: flex; align-items: start; gap: .75rem; cursor: pointer; }
+.suggestion-row input { flex: none; width: 1rem; height: 1rem; margin: .2rem 0 0; }
+.suggestion-row .hint, .suggestion-row .feature-route { margin: .2rem 0 0; }
+.suggestion-row .text-action { padding-left: 0; margin-left: 1.75rem; text-align: left; white-space: normal; }
+.suggestion-row details { margin: .3rem 0 0 1.75rem; font-size: .8rem; color: var(--muted); }
+.suggestion-row:has(:checked) { background: var(--accent-soft); }
+.manifest-suggestions .explore-bar { display: flex; justify-content: space-between; gap: .3rem; }
+.manifest-suggestions .dialog-actions { align-self: stretch; margin: 0; }
+@media (max-width: 540px), (max-height: 570px) {
+  .manifest-suggestions[open] { max-height: 94dvh; }
+  .manifest-suggestions header, .manifest-suggestions .dialog-actions { padding: .65rem .85rem; }
+  .manifest-suggestions .feature-tools { margin: .45rem 0 0; }
+  .manifest-suggestions .feature-tools select { flex: 0 1 36%; }
+  .manifest-suggestions .feature-tools input { flex-basis: 55%; }
+  .suggestion-results h3, .suggestion-row { padding: .6rem .85rem; }
+}
+@media (max-height: 480px) {
+  .manifest-suggestions header > .hint { display: none; }
+  .manifest-suggestions[open] { display: block; overflow: auto; }
+}

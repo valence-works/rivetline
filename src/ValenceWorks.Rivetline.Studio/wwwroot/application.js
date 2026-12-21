@@ -28,7 +28,9 @@ export function reviewHosts(ui, plan, baseline) {
   return hostChanges(plan, baseline).map(({ target, added, direct, required, changed }) =>
     node('section', { class: 'host-impact' }, node('h3', {}, targetName(target.id)),
       changed ? definitions([
-        ['Added packages', names(added.map(pkg => pkg.id + ' ' + pkg.version))],
+        ['Added packages', added.length > 4 ? node('details', {},
+          node('summary', {}, added.length + ' packages'), added.map(pkg => node('div', {}, pkg.id + ' ' + pkg.version)))
+          : names(added.map(pkg => pkg.id + ' ' + pkg.version))],
         ['Direct additions', names(direct)],
         ['New dependencies', names(required.map(f => f.id))],
         ...(target.settings.length ? [['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))]] : []),

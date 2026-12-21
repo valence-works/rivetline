@@ -21,7 +21,8 @@ internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? R
 internal sealed partial class Workspace
 {
     // Inspect bounded JSON records only. No assembly loading or feature activation.
-    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false, AdditionalTarget? options = null, HostContract? contract = null)
+    private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false, AdditionalTarget? options = null, HostContract? contract = null,
+        SortedSet<string>? manifestHints = null)
     {
         using var archive = ZipFile.OpenRead(path);
         JsonNode? Metadata(string name)
@@ -36,6 +37,12 @@ internal sealed partial class Workspace
         try
         {
             var manifest = contract is not null ? Metadata(contract.Manifest) : PilotReady ? Metadata(App.Manifest) : null;
+            // Only suggest file names. Changing the application contract requires a new discovery.
+            if (manifest is null && manifestHints is not null)
+                foreach (var entry in archive.Entries)
+                    if (manifestHints.Count < 8 && entry.Length <= 2 * 1024 * 1024 &&
+                        System.Text.RegularExpressions.Regex.IsMatch(entry.FullName, @"\A[a-zA-Z0-9][a-zA-Z0-9._-]{0,87}-package\.json\z"))
+                        manifestHints.Add(entry.FullName);
             var declarations = Metadata("acs-contributions.json")?.Deserialize<LocalContribution[]>(Json) ?? [];
             foreach (var item in declarations)
             {
@@ -131,7 +138,9 @@ internal sealed partial class Workspace
         var descriptions = packages.SelectMany(p => p.Features).ToDictionary(f => f.ManifestId);
         foreach (var f in host["features"]!.AsArray())
         {
-            if ((string?)f!["manifestId"] is not { } manifest)
+            // This evidence belongs to this read, never to an imported inventory.
+            f!.AsObject().Remove("manifestVerified");
+            if ((string?)f["manifestId"] is not { } manifest)
             {
                 if (options is not null && f["packageId"] is not null)
                     throw new ArgumentException($"Missing package feature manifest ID on {targetId}.");
@@ -140,6 +149,8 @@ internal sealed partial class Workspace
             if (descriptions.TryGetValue(manifest, out var metadata) && (string?)f["id"] == metadata.Id &&
                 (string?)f["packageId"] == metadata.PackageId)
             {
+                f["manifestVerified"] = true;
+                f["categories"] = JsonSerializer.SerializeToNode(metadata.Categories, Json);
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
             }
