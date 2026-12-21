@@ -17,8 +17,10 @@ internal sealed partial class Workspace
 
     private void CheckHostedBase(string reference)
     {
-        if (hostedWorkspace && reference != BaseImage && !approvedImages.Contains(reference))
-            throw new ArgumentException("Choose a base image approved for Rivetline Studio Cloud.");
+        if (!RequiresRegistryPull(reference) || HasRegistryPin(reference)) return;
+        throw new ArgumentException(registryBases is null
+            ? "Choose an operator-approved base or ask a workspace owner with registry access to build this image."
+            : "Register the exact Linux AMD64 digest in Explore → Images or restore the base image from Trash.");
     }
 
     internal Edition HostedBuildEdition(Guid id)
@@ -83,7 +85,13 @@ internal sealed partial class Workspace
             var path = await PrepareAsync(build, new Progress<DistributionBuildProgress>(), token);
             var (recipe, hash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(path, token));
             if (contexts is not null) CheckHostedProfile(recipe);
-            var expected = recipe.Targets.ToDictionary(t => t.Name, t => new HostedTarget(t.BaseImage, t.Platform, contexts?[t.Name]));
+            if (recipe.Targets.Any(t => RequiresRegistryPull(t.BaseImage)))
+            {
+                await StageRegistryBasesAsync(recipe, path, token);
+                (recipe, hash) = DistributionFiles.ReadSnapshot<DistributionRecipe>(await File.ReadAllBytesAsync(path, token));
+            }
+            var expected = recipe.Targets.ToDictionary(t => t.Name, t => new HostedTarget(t.BaseImage, t.Platform,
+                contexts?[t.Name], RequiresRegistryPull(t.BaseImage) ? t.BaseImage.Split('@')[1] : null));
             System.IO.Compression.ZipFile.CreateFromDirectory(Input(build.Id), archive, System.IO.Compression.CompressionLevel.NoCompression, false);
             return new(hash, expected);
         }
@@ -94,7 +102,7 @@ internal sealed partial class Workspace
     }
 }
 
-internal sealed record HostedTarget(string BaseImage, string Platform, string? ContextSha256);
+internal sealed record HostedTarget(string BaseImage, string Platform, string? ContextSha256, string? BasePlatformDigest = null);
 internal sealed record HostedInput(string RecipeSha256, Dictionary<string, HostedTarget> Targets);
 
 internal sealed partial record StudioBuild

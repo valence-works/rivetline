@@ -24,8 +24,8 @@ internal sealed partial class Workspace
         var hub = registry.Host == "docker.io";
         var prefix = registry.Namespace.Length > 0 ? registry.Namespace : hub ? query.HubNamespace ?? "" : "";
         if (prefix.Length > 0 && !Repository(prefix)) throw new ArgumentException("Enter a lowercase repository namespace.");
-        if (query.Tag is not null && (query.Repository is null || !TagName.IsMatch(query.Tag)))
-            throw new ArgumentException("Enter a valid image tag.");
+        if (query.Tag is not null && (query.Repository is null || !TagName.IsMatch(query.Tag) && !ImageDigest.IsMatch(query.Tag)))
+            throw new ArgumentException("Enter a tag or sha256 digest.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(24));
         const int size = 25;
@@ -70,10 +70,10 @@ internal sealed partial class Workspace
             if (query.Tag is null) return await List("tag", repository, TagName.IsMatch);
 
             // Resolve once. All subsequent requests use the immutable reference.
-            var result = await RegistryClient.Run(config, timeout.Token, "manifest", "get", repository + ":" + query.Tag,
+            var result = await RegistryClient.Run(config, timeout.Token, "manifest", "get", repository + (ImageDigest.IsMatch(query.Tag) ? "@" : ":") + query.Tag,
                 "--format", "{{.GetDescriptor.Digest}} {{json .}}");
             var parts = result.Split(' ', 2);
-            if (parts.Length != 2 || !ImageDigest.IsMatch(parts[0])) throw new InvalidDataException();
+            if (parts.Length != 2 || !ImageDigest.IsMatch(parts[0]) || ImageDigest.IsMatch(query.Tag) && parts[0] != query.Tag) throw new InvalidDataException();
             var reference = repository + "@" + parts[0];
             using var manifest = JsonDocument.Parse(parts[1]);
             var platforms = new Dictionary<string, string>();

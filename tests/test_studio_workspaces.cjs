@@ -82,6 +82,58 @@ async function verify(page, origin) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function verifyRegistryBases(page, origin) {
+  page.setDefaultTimeout(5000);
+  const registry = { id: 'private', host: 'orders.azurecr.io', namespace: 'team', name: 'Orders ACR', authenticated: true };
+  const manifest = 'sha256:' + 'b'.repeat(64);
+  const pin = registry.host + '/team/backend@' + manifest;
+  const settings = { applicationOwner: true, applicationLibrary: true, applicationBundles: true, cloudConnections: true,
+    templates: { manual: true }, sampleSource: { id: 'zero' }, registryBases: true, registryPublishing: false,
+    workspaceImages: [], approvedImages: [], defaultPlatform: 'linux/amd64', platforms: ['linux/amd64'] };
+  const bases = [];
+  const posts = [];
+  await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
+  await page.route(origin + '/cloud/workspaces', route => route.fulfill({ json: [{ id: 'team', name: 'Team', role: 'Owner' }] }));
+  await page.route(origin + '/api/w/team/**', route => {
+    const key = new URL(route.request().url()).pathname.slice('/api/w/team/'.length);
+    if (key.endsWith('/browse')) {
+      const query = route.request().postDataJSON();
+      const platforms = query.tag === 'arm' ? { 'linux/arm64': manifest } : { 'linux/amd64': manifest };
+      return route.fulfill({ json: { reference: registry.host + '/' + query.repository + '@sha256:' + 'a'.repeat(64), platforms } });
+    }
+    if (key === 'bases/registry') {
+      const request = route.request().postDataJSON();
+      posts.push(request);
+      bases.push({ name: request.name, id: 'backend', reference: request.reference, platforms: ['linux/amd64'] });
+      settings.workspaceImages = [request.reference];
+      return route.fulfill({ json: bases[0] });
+    }
+    return route.fulfill({ json: ({ settings, bases, registries: [registry], 'application-bundles': {} })[key] ?? [] });
+  });
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(origin + '/?workspace=team#/bases');
+  await page.getByRole('link', { name: 'Add from registry' }).click();
+  await page.getByLabel('Registry', { exact: true }).selectOption('private');
+  await page.getByText('orders.azurecr.io/team', { exact: true }).waitFor();
+  await page.getByLabel('Repository path').fill('backend');
+  await page.getByLabel('Image tag or digest').fill('arm');
+  await click('Look up');
+  await page.getByText(/no compatible Linux/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Register base image' }).count(), 0);
+  await page.getByLabel('Image tag or digest').fill('v1');
+  await click('Look up');
+  await page.getByText(pin, { exact: true }).waitFor();
+  await click('Register base image');
+  await click('Verify and register');
+  assert.equal(posts.length, 0);
+  await page.getByRole('checkbox', { name: /I trust this image/ }).check();
+  await click('Verify and register');
+  await page.getByRole('link', { name: 'Create host definition' }).click();
+  assert.deepEqual(posts, [{ name: 'backend v1', reference: pin, registryId: registry.id }]);
+  assert.equal(await page.getByLabel(/Pinned image reference/).inputValue(), pin);
+  assert.equal(await page.getByRole('combobox', { name: 'Base image', exact: true }).inputValue(), 'backend');
+}
+
 async function verifyApplications(page, origin) {
   page.setDefaultTimeout(5000);
   const key = '6124118a-ea9e-40af-8525-c1665ef8573e';
@@ -177,7 +229,8 @@ async function verifySwitch(page, origin, width) {
     await verify(await browser.newPage(), process.argv[2]);
     for (const width of [1366, 390]) await verifySwitch(await browser.newPage(), process.argv[2], width);
     await verifyApplications(await browser.newPage(), process.argv[2]);
-    console.log('Workspace suggestions, safe switching, returning users, owner connections and scoped CI downloads passed.');
+    await verifyRegistryBases(await browser.newPage(), process.argv[2]);
+    console.log('Workspace suggestions, safe switching, returning users, owner connections, verified registry bases and scoped CI downloads passed.');
   } finally {
     await browser.close();
   }

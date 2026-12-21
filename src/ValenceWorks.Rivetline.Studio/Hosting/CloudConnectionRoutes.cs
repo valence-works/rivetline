@@ -24,11 +24,10 @@ internal sealed class CloudConnectionRoutes
                 var store = provider.GetRequiredService<CloudConnections>();
                 return new GitRecipes(config, store.Secrets("git"), null, store);
             });
-        if (config.GetValue<bool>("Cloud:RegistryPublishing"))
-        {
+        if (config.GetValue<bool>("Cloud:RegistryPublishing") || config.GetValue<bool>("Cloud:RegistryBases"))
             RegistryPublishingFeature.AddDockerHub(services);
-            if (!builder.Environment.IsDevelopment()) services.AddHostedService<CloudPublisher>();
-        }
+        if (config.GetValue<bool>("Cloud:RegistryPublishing") && !builder.Environment.IsDevelopment())
+            services.AddHostedService<CloudPublisher>();
     }
 
     internal static void Map(WebApplication app, RouteGroupBuilder api)
@@ -41,7 +40,13 @@ internal sealed class CloudConnectionRoutes
                 owner.MapGet("/git-repositories/builds/{buildId:guid}", (Guid buildId, CloudConnections store, CancellationToken token) =>
                     store.RecipeAsync(buildId, token));
         }
-        if (!app.Configuration.GetValue<bool>("Cloud:RegistryPublishing")) return;
+        var publishing = app.Configuration.GetValue<bool>("Cloud:RegistryPublishing");
+        var bases = app.Configuration.GetValue<bool>("Cloud:RegistryBases");
+        if (!publishing && !bases) return;
+        // This operation writes the workspace catalog, so use the catalog lock and persistence middleware.
+        if (bases)
+            api.MapPost("/bases/registry", (Workspace workspace, RegisterCloudBase input, CancellationToken token) =>
+                workspace.RegisterCloudBaseAsync(input, token));
         owner.MapGet("/registries", (CloudConnections store) => store.List<RegistryEntry>());
         owner.MapPost("/registries", (CloudConnections store, RegisterRegistry input) => store.Register(input));
         owner.MapPost("/registries/{id:guid}/credentials", (CloudConnections store, Guid id, FeedCredentials input) =>
@@ -54,7 +59,7 @@ internal sealed class CloudConnectionRoutes
             return Workspace.BrowseRegistryAsync(entry, query, clients, () => RegistryClient.Config(entry,
                 entry.Authenticated ? store.Secrets("registry").Read(id) : null), token);
         });
-        if (!app.Environment.IsDevelopment())
+        if (publishing && !app.Environment.IsDevelopment())
             owner.MapPost("/builds/{id:guid}/push", async (CloudConnections store, Guid id, PushRequest input,
                 CloudBuildJobs jobs, HttpContext context, CancellationToken token) =>
                 Results.Accepted(value: await jobs.QueuePublishAsync(store, id, input,

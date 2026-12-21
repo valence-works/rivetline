@@ -30,7 +30,10 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
             ? new VaultFeedSecrets(workspaceId, vault)
             : new FeedSecrets(Path.Combine(scope, "credentials"),
                 protection.CreateProtector("Rivetline Studio Cloud workspace", workspaceId.ToString("N")));
-        return new Workspace(workspaceSettings, credentials, remote,
-            recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner, connectionOwner: owner && CloudConnections.Enabled(config, workspaceId));
+        var connections = owner && CloudConnections.Enabled(config, workspaceId);
+        var bases = connections && config.GetValue<bool>("Cloud:RegistryBases")
+            ? new CloudConnections(workspaceId, services.GetRequiredService<Npgsql.NpgsqlDataSource>(), services) : null;
+        return new Workspace(workspaceSettings, credentials, remote, registryBases: bases,
+            recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner, connectionOwner: connections);
     }
 }

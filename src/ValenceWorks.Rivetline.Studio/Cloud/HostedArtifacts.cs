@@ -70,6 +70,7 @@ internal static class HostedArtifacts
                 pin.Packages is null || target.Packages is null || !pin.Packages.SequenceEqual(target.Packages) ||
                 (expected is not null && (!expected.Targets.TryGetValue(target.Name, out var staged) ||
                     staged.BaseImage != target.BaseImage || staged.Platform != target.Platform ||
+                    staged.BasePlatformDigest is not null && staged.BasePlatformDigest != target.BasePlatformDigest ||
                     staged.ContextSha256 is not null && staged.ContextSha256 != pin.ContextSha256)))
                 throw new InvalidDataException("A hosted target does not match the approved inputs.");
             Require(target.Archive);

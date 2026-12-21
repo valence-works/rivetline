@@ -32,7 +32,8 @@ internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOff
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
-    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, bool connectionOwner = false)
+    WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, bool connectionOwner = false,
+    Cloud.CloudConnections? registryBases = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
@@ -52,6 +53,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         predictiveWorkers = hostedWorkspace && config.GetValue<bool>("Cloud:PredictiveWorkers"),
         application = Presentation(),
         approvedImages = hostedWorkspace ? approvedImages : null,
+        registryBases = registryBases is not null,
+        workspaceImages = registryBases is null ? null : BaseImages().Where(b => !b.Archived && HasRegistryPin(b.Reference, b.Id))
+            .Select(b => b.Reference).ToArray(),
         approvedFeeds = hostedWorkspace ? approvedFeedEndpoints : null,
         applicationBundles = CanAuthor,
         applicationLibrary = cloudLibrary,
@@ -355,7 +359,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         File.WriteAllText(Path.Combine(context, "shells.json"), target.ShellsJson ?? HelloShells(target.HelloEnabled));
         if (target.Startup is { } startup)
             StageStartup(context, startup);
-        if (target.DependencyReviewId is not null || target.Startup is not null)
+        if ((target.DependencyReviewId is not null || target.Startup is not null) && !RequiresRegistryPull(image.Reference))
         {
             baseLayout = multiple ? $"bases/{target.Name}" : "base";
             progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, target.Name));

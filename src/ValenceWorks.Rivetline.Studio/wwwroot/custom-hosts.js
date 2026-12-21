@@ -12,6 +12,10 @@ export function customHosts(ui, controls, done, editor) {
   const custom = { manifest: 'package.json', hosts: [host()] };
   const model = { platform: state.settings.defaultPlatform || 'linux/amd64' };
   const saved = editor?.initial || ui.hosts?.find(item => item.id === ui.requestedHost);
+  if (!saved && editor?.base) {
+    custom.hosts[0].image = editor.base.reference;
+    model.platform = editor.base.platforms[0];
+  }
   if (saved) {
     model.platform = saved.platform;
     custom.manifest = saved.manifest;
@@ -51,7 +55,7 @@ export function customHosts(ui, controls, done, editor) {
       if (!state.settings.applicationLibrary) return current;
       const approved = state.settings.approvedImages || [];
       return [
-        ...current.filter(b => b.builtIn || approved.includes(b.reference)),
+        ...current.filter(b => b.builtIn || approved.includes(b.reference) || state.settings.workspaceImages?.includes(b.reference)),
         ...approved.filter(pin => !state.bases.some(b => b.reference === pin)).map(reference => ({
           id: reference, reference, name: reference.split('@')[0] + ' · ' + reference.slice(-10)
         }))
@@ -72,7 +76,7 @@ export function customHosts(ui, controls, done, editor) {
       const base = node('input', { required: true, maxlength: 512, value: h.image, placeholder: 'registry.example.com/team/host@sha256:…',
         oninput: e => { h.image = e.target.value.trim(); saved.value = images().find(b => b.reference === h.image)?.id || ''; } });
       const saved = node('select', { onchange: () => { base.value = h.image = images().find(b => b.id === saved.value)?.reference || ''; } },
-        new Option(state.settings.applicationLibrary ? 'Choose an approved base image' : 'Enter an image reference', ''), images().map(b => new Option(b.name, b.id)));
+        new Option(state.settings.applicationLibrary ? 'Choose a base image' : 'Enter an image reference', ''), images().map(b => new Option(b.name, b.id)));
       saved.value = images().find(b => b.reference === h.image)?.id || '';
       if (state.settings.applicationLibrary) {
         base.readOnly = true;
