@@ -637,6 +637,12 @@ For recipes that supply their own inventory, the worker acquires the selected ve
 
 Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
 
+### Find missing packages for one image
+
+If dependencies have no source rule, **Review recipe** names the affected image and offers **Find missing packages** inside its card. Studio checks the image’s package source first. Select any additional feeds you trust and Studio will try them in the order shown. When available, **Connect NuGet.org** adds that feed to the workspace and includes it in this search. Selected feeds can see the package IDs they receive. Set rules for private package names before searching.
+
+The search respects existing rules, including a default `*` rule. If a mapped package is missing, check its assigned source or version. Studio keeps the selected versions and resolves transitive dependencies for this image only. Check the versions, sources and dependency paths, then **Approve resolution** and save the recipe. This pins the reviewed archives without changing workspace rules or startup feeds.
+
 ## Allow additional packages at startup
 
 **Baked packages only** is the default. The stock host starts from the local package archives and strict lock embedded in the image. No NuGet feed is needed at startup.

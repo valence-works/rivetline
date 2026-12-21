@@ -44,7 +44,25 @@ def verify(origin, cli, proof, fixture):
                "sourceId": private["id"], "packages": [{"id": PRIVATE, "version": "1.0.0"}]}
     missing = [{"id": "Rivetline.Fixture.RequiresPrivate", "version": "1.0.0"}]
     reject(origin, "/dependency-reviews", request | {"packages": missing}, "unavailable from its trusted source")
-    review = api(origin, "/dependency-reviews", request)
+    mapped = api(origin, "/dependency-reviews", request)
+    # A one-time search fills unmapped edges only, including the dependency of a dependency.
+    # The public feed also advertises the private root and a missing private dependency.
+    search = {"request": request, "additionalSourceIds": [public["id"]]}
+    try:
+        api(origin, "/dependency-source-rules", [rules[1]])
+        reject(origin, "/dependency-reviews", request, "NU1100")
+        reject(origin, "/dependency-reviews/search", search | {"additionalSourceIds": []}, SHARED)
+        reject(origin, "/dependency-reviews/search", search | {"request": request | {"packages": missing}},
+               "Rivetline.Fixture.Unavailable")
+        review = api(origin, "/dependency-reviews/search", search)
+        assert review["packages"] == mapped["packages"]
+        assert review["request"] == mapped["request"]
+        assert api(origin, "/dependency-source-rules") == [rules[1]]
+        reject(origin, "/dependency-reviews", request, "NU1100")
+        api(origin, "/dependency-source-rules", [{"sourceId": private["id"], "pattern": "*"}])
+        reject(origin, "/dependency-reviews/search", search, SHARED)
+    finally:
+        api(origin, "/dependency-source-rules", rules)
     packages = {package["id"]: package for package in review["packages"]}
     assert packages.keys() == {PRIVATE, SHARED, LEAF}, packages
     assert packages[PRIVATE]["direct"] and packages[PRIVATE]["sourceId"] == private["id"]

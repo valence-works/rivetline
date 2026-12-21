@@ -78,7 +78,7 @@ async function api(path, body, signal) {
   } : { signal });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw Object.assign(new Error(error.error || 'Studio could not complete this request.'), { status: response.status });
+    throw Object.assign(new Error(error.error || 'Studio could not complete this request.'), { status: response.status, canSearch: error.canSearch });
   }
   return response.json();
 }
@@ -1047,7 +1047,10 @@ async function recipePage(id, query, token, presetAction = null) {
     save.disabled = missing || needsReview || busy;
     save.hidden = needsReview || !reviewing && (!recipe || named);
     reviewNext.hidden = !!recipe && !needsReview && !named;
-    control.hidden = editing && !needsReview || needsReview && !pending && !busy;
+    // A failed image has its own recovery action. Avoid a second primary action that
+    // would just repeat the same strict review without the selected feeds.
+    const recoverHere = pending && drafts.every(d => !d.unresolved || d.canSearch);
+    control.hidden = editing && !needsReview || needsReview && (!pending || recoverHere) && !busy;
     submit.disabled = missing || busy || (buildBlocked && !needsReview) || needsReview && !pending;
     submit.value = needsReview ? 'review' : 'build';
     submit.textContent = !saving && busy ? 'Resolving packages…' : needsReview ? 'Review dependencies'
@@ -1144,7 +1147,8 @@ async function recipePage(id, query, token, presetAction = null) {
     const startup = startupPackages(saved);
     let approved = review;
     let resolving = false;
-    let resolutionError = '';
+    let resolutionError = null;
+    const searchSources = new Set();
     const sourceDrafts = new Map();
     const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !saved && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
     const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
@@ -1181,6 +1185,40 @@ async function recipePage(id, query, token, presetAction = null) {
       return JSON.stringify([request.baseId, request.sourceId, request.platform, request.targetFramework, packages]);
     }
 
+    function forImage(title) {
+      return named ? title + ' for ' + imageName.value : title;
+    }
+
+    function failedReview(request) {
+      const title = forImage('Resolution failed');
+      const rules = button('Set trusted dependency sources', () => editSourceRules().catch(showError));
+      const alert = node('p', { class: 'form-error', role: 'alert', 'aria-label': title }, resolutionError.message);
+      if (!resolutionError.canSearch)
+        return panel(title, alert, p('Check source rules or go back to change the package versions or target framework. Your selections are preserved.', 'hint'), rules);
+
+      const choices = state.sources.filter(item => !item.archived && item.id !== request.sourceId);
+      const nuget = 'https://api.nuget.org/v3/index.json';
+      const offerNuGet = (!cloudWorkspace || state.settings.approvedFeeds?.includes(nuget)) &&
+        !state.sources.some(item => item.location === nuget || item.name.toLowerCase() === 'nuget.org');
+      const connect = node('input', { type: 'checkbox' });
+      const feeds = choices.map(item => {
+        const input = node('input', { type: 'checkbox', checked: searchSources.has(item.id) });
+        input.onchange = () => input.checked ? searchSources.add(item.id) : searchSources.delete(item.id);
+        return node('label', { class: 'check' }, input, item.name);
+      });
+      if (offerNuGet) feeds.push(node('label', { class: 'check' }, connect, 'Connect NuGet.org to this workspace and include it in the search'));
+      const find = button('Find missing packages', () => resolveDependencies(request, {
+        ids: choices.filter(item => searchSources.has(item.id)).map(item => item.id),
+        connect: connect.checked ? nuget : null
+      }), 'primary');
+      return panel(title, alert,
+        p('Search ' + sourceById(request.sourceId).name + ' first, then review the packages before approving. Existing source rules take priority.', 'hint'),
+        feeds.length ? node('fieldset', { class: 'recovery-feeds' },
+          node('legend', {}, feeds.length > 1 ? 'Additional feeds in search order (optional)' : 'Additional feed (optional)'),
+          feeds, p('Selected feeds can see missing package IDs. Set rules for private packages first.', 'hint')) : null,
+        node('div', { class: 'actions' }, find, rules));
+    }
+
     function updateReview() {
       const request = dependencyRequest();
       const ready = resolve.checked && matches(approved);
@@ -1194,15 +1232,15 @@ async function recipePage(id, query, token, presetAction = null) {
       if (!reviewing || !resolve.checked) {
         dependencyReview.replaceChildren();
       } else if (resolving) {
-        dependencyReview.replaceChildren(p('NuGet is resolving the selected packages against your trusted sources.', 'hint'));
+        dependencyReview.replaceChildren(p(forImage('Resolving dependencies') + '…', 'hint'));
       } else if (ready) {
         const count = approved.packages.length;
-        dependencyReview.replaceChildren(panel(count + (count === 1 ? ' package approved' : ' packages approved'),
+        dependencyReview.replaceChildren(panel(forImage(count + (count === 1 ? ' package approved' : ' packages approved')),
           p('Builds use this approved set of archives. Resolve again to check for updated dependencies.', 'hint'),
           node('details', { class: 'approved-packages' }, node('summary', {}, 'See approved packages'), dependencyReport({ node, button, p, definitions }, approved)),
           button('Resolve again', () => resolveDependencies(request))));
       } else if (matches(review)) {
-        dependencyReview.replaceChildren(panel('Review resolved packages',
+        dependencyReview.replaceChildren(panel(forImage('Review resolved packages'),
           p('Open a package to see why it’s included and check its hash. Approval covers all packages, including those hidden by filters.', 'hint'),
           dependencyReport({ node, button, p, definitions }, review), button('Approve resolution', () => {
             approved = review;
@@ -1212,12 +1250,9 @@ async function recipePage(id, query, token, presetAction = null) {
       } else {
         dependencyReview.replaceChildren(p('Review the exact packages and their sources before you build.', 'hint'));
       }
-      if (reviewing && resolutionError) {
+      if (reviewing && resolve.checked && resolutionError) {
         if (!ready) dependencyReview.replaceChildren();
-        dependencyReview.prepend(panel('Resolution failed',
-          node('p', { class: 'form-error', role: 'alert' }, resolutionError),
-          p('Check the source rules here or go back to change the package versions or target framework. Your selections are preserved.', 'hint'),
-          button('Set trusted dependency sources', () => editSourceRules().catch(showError))));
+        dependencyReview.prepend(failedReview(request));
       }
     }
 
@@ -1228,17 +1263,31 @@ async function recipePage(id, query, token, presetAction = null) {
       });
     }
 
-    async function resolveDependencies(request) {
+    async function resolveDependencies(request, search) {
       if (resolving || saving) return;
       error.textContent = '';
       resolving = true;
-      resolutionError = '';
+      resolutionError = null;
       updateReview();
       try {
-        review = await api('/dependency-reviews', request);
+        if (search?.connect) {
+          try {
+            const feed = state.sources.find(item => item.location === search.connect && !item.archived) ??
+              await api('/package-sources', { name: 'NuGet.org', kind: 'NuGet', location: search.connect, protocol: 3 });
+            if (!sourceById(feed.id)) state.sources.push(feed);
+            searchSources.add(feed.id);
+            search.ids.push(feed.id);
+          } catch (failure) {
+            failure.canSearch = true;
+            throw failure;
+          }
+        }
+        review = search
+          ? await api('/dependency-reviews/search', { request, additionalSourceIds: search.ids })
+          : await api('/dependency-reviews', request);
         approved = null;
       } catch (failure) {
-        resolutionError = failure.message;
+        resolutionError = failure;
       } finally {
         resolving = false;
         updateReview();
@@ -1281,6 +1330,7 @@ async function recipePage(id, query, token, presetAction = null) {
     framework.addEventListener('input', updateReview);
     let previousSource = source.value;
     source.addEventListener('change', () => {
+      searchSources.clear();
       sourceDrafts.set(previousSource, { packages: [...selectedVersions.values()], resolve: resolve.checked });
       previousSource = source.value;
       if (source.value !== zero) mode.value = 'custom';
@@ -1334,9 +1384,8 @@ async function recipePage(id, query, token, presetAction = null) {
           startupInput.feeds.map(feed => feed.name ?? sourceById(feed.sourceId)?.name).join(', ') : 'Baked packages only'],
         ['Shell', mode.value === 'custom' ? node('details', {}, node('summary', {}, 'Custom settings'), node('pre', {}, shells.value))
           : hello.checked ? 'Hello endpoint enabled' : 'Hello endpoint disabled']
-      ]));
+      ]), reviewing ? dependencyReview : null);
     }
-
 
     if (saved) {
       for (const item of saved.packages ?? (source.value === zero ? [state.settings.package] : []))
@@ -1354,6 +1403,7 @@ async function recipePage(id, query, token, presetAction = null) {
       get busy() { return resolving; },
       get needsReview() { return resolve.checked && !matches(approved); },
       get unresolved() { return this.needsReview && !matches(review); },
+      get canSearch() { return resolutionError?.canSearch; },
       get approvalChanged() { return resolve.checked && approved?.id !== saved?.dependencyReviewId; },
       get resolved() { return resolve.checked; },
       invalidField() {
@@ -1366,10 +1416,10 @@ async function recipePage(id, query, token, presetAction = null) {
         return [...customize.querySelectorAll('input, select, textarea')].find(field => field.willValidate && !field.validity.valid);
       },
       resolve: () => resolveDependencies(dependencyRequest()),
-      review() { resolutionError = ''; updateReview(); },
-      resetPending() { review = approved; resolutionError = ''; updateReview(); },
+      review() { resolutionError = null; updateReview(); },
+      resetPending() { review = approved; resolutionError = null; updateReview(); },
       edit() {
-        resolutionError = '';
+        resolutionError = null;
         imageName.disabled = nameField.hidden = !named;
         if (!initialized) {
           initialized = true;
@@ -1433,7 +1483,7 @@ async function recipePage(id, query, token, presetAction = null) {
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
     const prepare = cloudWorkspace && recipe && !editing && state.settings.predictiveWorkers;
     form.replaceChildren(...drafts.map(draft => node('section', { class: 'image-review', 'aria-label': draft.imageName.value },
-      draft.imageSummary(), draft.dependencyReview)), ...(prepare ? [workerHint] : []), error,
+      draft.imageSummary())), ...(prepare ? [workerHint] : []), error,
       node('div', { class: 'journey-actions' }, back, editing ? save : null, control));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
       editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value, form);

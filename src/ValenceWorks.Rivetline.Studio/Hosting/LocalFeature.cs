@@ -61,7 +61,7 @@ public sealed class LocalFeature(WebApplicationBuilder builder) : IStudioHost
             {
                 var clientName = largeTransfer || request.Path.StartsWithSegments("/api/application-bundles") ||
                     request.Path == "/api/trash/delete" ? "workspace-backup" :
-                    request.Path == "/api/dependency-reviews" || request.Path == "/api/composition-reviews" ||
+                    request.Path.StartsWithSegments("/api/dependency-reviews") || request.Path == "/api/composition-reviews" ||
                     request.Path.StartsWithSegments("/api/catalogs") || request.Path.StartsWithSegments("/api/presets") ||
                     request.Path == "/api/host-pairs" ||
                     request.Path.StartsWithSegments("/api/git-repositories") || request.Query.ContainsKey("approval") ? "dependency-review" : "worker";

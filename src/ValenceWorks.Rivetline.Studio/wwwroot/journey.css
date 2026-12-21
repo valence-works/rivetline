@@ -287,3 +287,15 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
 .image-row .actions { margin: 0; }
 .image-editing { color: var(--accent-text); font-size: .88rem; font-weight: 550; }
 .image-review + .image-review { margin-top: 1.4rem; }
+.image-review .dependency-review:empty { display: none; }
+.image-review .dependency-review:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.image-review .dependency-review > .panel { padding: 0; border: 0; margin: 0; box-shadow: none; }
+.image-review .dependency-review .actions { margin-top: 1rem; }
+.recovery-feeds { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.recovery-feeds legend { padding: 0; font-size: .88rem; font-weight: 500; }
+.recovery-feeds .check, .recovery-feeds .hint { margin-top: .45rem; }
