@@ -128,11 +128,11 @@ export async function choosePush(ui, name, targets, send, previous) {
     const repository = node('input', { required: true, spellcheck: false, maxlength: 240,
       pattern: '[a-z0-9]+(?:(?:[._]|/|__|-+)[a-z0-9]+)*', title: 'Enter a lowercase repository path.',
       value: saved?.repository ?? (targets?.length > 1 ? slug(name) + '-' + slug(target) : slug(name)) });
-    return { target, repository };
+    return { target, repository, result: node('div') };
   });
   const preview = node('div', { class: 'push-preview', 'aria-live': 'polite' });
   const selection = () => entries.find(e => e.id === registry.value);
-  const checks = node('div', { class: 'stack', 'aria-live': 'polite' });
+  const repositoryPath = (selected, field) => [selected.namespace, field.repository.value].filter(Boolean).join('/');
   const checkTag = button('Check existing tags', check, 'text-action');
   let browsing, checking;
   function resetBrowser() {
@@ -142,7 +142,6 @@ export async function choosePush(ui, name, targets, send, previous) {
   function update() {
     resetBrowser();
     checking?.abort();
-    checks.replaceChildren();
     const selected = selection();
     for (const field of fields) {
       field.browse.disabled = !selected || (selected.host === 'docker.io' && !selected.namespace && !field.repository.value.includes('/'));
@@ -152,14 +151,15 @@ export async function choosePush(ui, name, targets, send, previous) {
     if (!selected) return preview.replaceChildren();
     preview.replaceChildren(...fields.map(f => {
       const repository = f.repository.value;
-      const full = path(selected) + '/' + repository;
+      const full = selected.host + '/' + repositoryPath(selected, f);
+      f.result.replaceChildren();
       if (selected.host === 'docker.io' && full.split('/').length !== 3)
         f.repository.setCustomValidity(selected.namespace ? 'Enter just the repository name. The namespace is already included.' : 'Enter namespace/repository.');
       else if (full.length > 255) f.repository.setCustomValidity('Shorten the repository path to fit the 255-character limit including the host.');
       else if (fields.some(other => other !== f && other.repository.value === repository))
         f.repository.setCustomValidity('Use a different repository for each image.');
       if (!f.repository.validity.valid) checkTag.disabled = true;
-      return node('code', {}, full + ':' + (tag.value || '<tag>'));
+      return node('div', {}, node('code', {}, full + ':' + (tag.value || '<tag>')), f.result);
     }));
   }
   async function browse(field, after, history = []) {
@@ -194,19 +194,19 @@ export async function choosePush(ui, name, targets, send, previous) {
     const controller = new AbortController();
     checking = controller;
     checkTag.disabled = true;
-    checks.replaceChildren(p('Looking up tags…', 'hint'));
-    const findings = [];
+    for (const field of fields) field.result.replaceChildren();
     for (const field of fields) {
-      const repository = [selected.namespace, field.repository.value].filter(Boolean).join('/');
+      const repository = repositoryPath(selected, field);
+      field.result.replaceChildren(p('Checking tag…', 'hint'));
       try {
         const data = await api('/registries/' + selected.id + '/browse', { repository, tag: tag.value }, controller.signal);
-        findings.push(p(field.target + ' · This tag already exists. Pushing may replace it.', 'hint'), node('code', {}, data.reference));
+        if (controller.signal.aborted || !preview.isConnected) return;
+        field.result.replaceChildren(p('This tag already exists. Pushing may replace it.', 'hint'), node('code', {}, data.reference));
       } catch {
-        findings.push(p(field.target + ' · Tag unconfirmed. It may be new or inaccessible. Check read access or choose another tag.', 'hint'));
+        if (controller.signal.aborted || !preview.isConnected) return;
+        field.result.replaceChildren(p('Tag unconfirmed. It may be new or inaccessible. Check read access or choose another tag.', 'hint'));
       }
-      if (controller.signal.aborted || !checks.isConnected) return;
     }
-    checks.replaceChildren(...findings);
     checkTag.disabled = false;
   }
   for (const field of fields) {
@@ -219,7 +219,7 @@ export async function choosePush(ui, name, targets, send, previous) {
   const title = previous === undefined ? 'Build & Push' : 'Push images';
   task(title, [label('Container registry', registry),
     ...fields.map(f => node('div', {}, label('Repository for ' + f.target, f.repository), f.browse, f.results)),
-    label('Tag', tag), preview, node('div', {}, checkTag, checks),
+    label('Tag', tag), preview, node('div', {}, checkTag),
     p('Only verified images will be uploaded. Existing tags may be replaced. Check repository visibility before pushing.', 'hint')],
     title, async () => {
       const images = fields.map(f => ({ target: f.target, repository: f.repository.value.trim() }));
