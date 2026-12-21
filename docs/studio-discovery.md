@@ -57,6 +57,19 @@ For mounted folders and uploads, the totals count distinct package IDs, their ve
 
 If a profile pins different bytes for the same package version, check the selected feed and publisher before proceeding. Studio skips that suggestion. An exact package match is still just one input to the composition review.
 
+## Review a suggested capability
+
+Open **Capabilities → Suggest capabilities** with an application selected. In hosted Studio, use a custom application as a workspace owner.
+
+1. Choose **Multiple hosts** and search for a behavior such as `User tasks`. Expand the explanation to see which features, packages and versions each host contributes.
+2. Choose **Review**. If the exact set of contributions is already **In library**, choose **Inspect** to see it or **Customize** to start a separate capability.
+3. Name the capability. Uncheck a contribution to leave it out, or choose **Adjust features** to add or remove individual features. Review the updated plan for each host, including any dependencies that remain necessary.
+4. Choose **Approve and save** once the plan validates. This saves the capability and any new declarations to the library. Existing recipes stay unchanged. Choose **Create recipe** or **Create preset** to use it.
+
+Studio looks for matching behavior names across complete host mappings, ignoring host and role suffixes such as `Studio` and `Runtime`. For optional features from verified manifests it also checks the package family, so `Reports.Export.Runtime` and `Reports.Export.Studio` can pair. Competing mappings on the same host appear separately. Names are clues to related behavior. Use **Suggest contributions** or select features manually when the names differ or you need a different combination.
+
+In Application Designer, choose **Suggest capabilities** in an empty capability at **Map capabilities to hosts**. **Add to draft** fills in editable mappings. Review them before exporting the application.
+
 ## Start with suggested contributions
 
 Select an installed application, then open **Explore → Capabilities → Suggest contributions**. In hosted Studio, use a custom application as a workspace owner. You can also start from a package in **Explore → Packages** or an existing selection in **Explore → Features**.

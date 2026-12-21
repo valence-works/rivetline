@@ -7,19 +7,22 @@ const slug = value => value.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
 const names = values => values.join(', ') || 'None';
 
 export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
-  back, identity, packageList, release, inventories, findProvider }) {
+  back, discard, identity, packageList, release, inventories, findProvider }) {
   const { node, label, api, panel, p, definitions, button, link, primaryLink } = ui;
   const items = [...selected.values()];
   for (const item of items) {
     const { feature } = item;
     item.matches = mappings(feature);
+    const complete = c => c.mapping.features.every(id => selected.has(featureKey(feature.target, id)));
     if (!item.edit) {
-      const match = item.matches.find(c => c.mapping.features.every(id => selected.has(featureKey(feature.target, id))));
+      const match = item.matches.find(c => (!item.preferred || item.preferred === c.key) && complete(c));
       const sharedId = items.some(i => i !== item && i.feature.id === feature.id);
       item.edit = { reuse: match?.key ?? '', title: suggestedName(feature), id: slug(sharedId ? feature.target + '-' + feature.id : feature.id),
         description: (feature.description ?? '').slice(0, 500), settings: {}, includeAssembly: false };
     }
-    if (!item.matches.some(c => c.key === item.edit.reuse)) item.edit.reuse = '';
+    // Dropping a feature during adjustment must also drop its wider automatic mapping.
+    const reuse = item.matches.find(c => c.key === item.edit.reuse);
+    if (!reuse || identity.suggestion && !complete(reuse)) item.edit.reuse = '';
   }
   const suggested = [...new Set(items.map(i => i.matches.find(c => c.key === i.edit.reuse)?.title || i.edit.title))];
   const combined = suggested.join(' + ');
@@ -88,17 +91,65 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       choice, body);
   }
 
+  // A reused contribution is one decision, even if it enables many features.
+  const excluded = new Set();
+  const activeItems = () => items.filter(i => !excluded.has(i));
+  function groupedProposals() {
+    const rows = [];
+    const shown = new Set();
+    for (const item of items) {
+      const reuse = item.matches.find(c => c.key === item.edit.reuse);
+      if (reuse && shown.has(reuse.key)) continue;
+      const members = reuse ? items.filter(i => i.edit.reuse === reuse.key) : [item];
+      if (reuse) shown.add(reuse.key);
+      const host = targetName(item.feature.target);
+      const title = reuse?.title ?? suggestedName(item.feature);
+      const include = node('input', { type: 'checkbox', checked: true, 'aria-label': 'Include ' + title + ' on ' + host });
+      const body = node('div', {}, reuse ? node('details', {}, node('summary', {}, 'View mapping'),
+        definitions([['Contribution', reuse.key], ['Features', names(reuse.mapping.features)],
+          ['Packages', names([...new Set(members.map(m => m.feature.packageId + ' ' + m.pkg.package.version))])],
+          ['Required contributions', names(reuse.requires ?? [])],
+          ['Package files', names(reuse.mapping.assemblyPackages ?? reuse.mapping.assets?.map(a => a.destination) ?? [])],
+          ['Settings', names((reuse.mapping.settings ?? []).map(s => s.feature + '.' + s.name + ' = ' + s.value))]]))
+        : proposal(item));
+      include.onchange = () => {
+        for (const member of members) {
+          if (include.checked) excluded.delete(member);
+          else excluded.add(member);
+        }
+        body.hidden = !include.checked;
+      };
+      rows.push(node('section', { class: 'feature-proposal' },
+        node('label', { class: 'check' }, include, reuse ? title : host + ' · New contribution'),
+        reuse ? p(host + ' · Reuse ' + reuse.mapping.features.length + (reuse.mapping.features.length === 1 ? ' feature' : ' features'), 'hint') : null, body));
+    }
+    return rows;
+  }
+
   const editor = node('div', {}, panel('Name your capability', node('div', { class: 'stack' },
     label('Capability name', name), node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)))),
-    panel('Suggested contributions', p('Reuse a matching contribution or name a new behavior. Shared contributions are included once.', 'hint'),
-      ...items.map(proposal)));
+    panel('Suggested contributions', identity.suggestion
+      ? p(identity.suggestion + '. Uncheck a contribution to leave it out, or adjust the individual features.', 'hint')
+      : p('Reuse a matching contribution or name a new behavior. Shared contributions are included once.', 'hint'),
+      ...(identity.suggestion ? groupedProposals() : items.map(proposal))));
   const plan = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = node('p', { class: 'form-error', role: 'alert' });
-  const submit = button('Create capability', save, 'primary');
-  const previous = button('Back to features', back);
+  const saveLabel = identity.suggestion ? 'Approve and save' : 'Create capability';
+  const submit = button(saveLabel, save, 'primary');
+  function applyExclusions() {
+    for (const item of excluded) selected.delete(item.feature.key);
+  }
+  function adjust() {
+    applyExclusions();
+    back();
+  }
+  const previous = button(identity.suggestion ? 'Adjust features' : 'Back to features', adjust);
+  const cancel = identity.suggestion ? button('Discard suggestion', () => {
+    if (window.confirm('Discard this suggestion and your edits?')) discard();
+  }, 'text-action') : null;
   const container = node('div', { class: 'feature-layout feature-review' }, editor,
     node('aside', { class: 'explore-surface feature-basket' }, node('h2', {}, 'Review host plan'),
-      p(hostTitle, 'hint'), plan, error, node('div', { class: 'actions action-foot' }, submit, previous)));
+      p(hostTitle, 'hint'), plan, error, node('div', { class: 'actions action-foot' }, submit, previous, cancel)));
   page.replaceChildren(container);
   name.focus({ preventScroll: true });
   page.scrollIntoView({ block: 'start' });
@@ -106,7 +157,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
 
   function request() {
     const existing = new Set(), drafts = [];
-    for (const { feature, edit } of items) {
+    for (const { feature, edit } of activeItems()) {
       if (edit.reuse) existing.add(edit.reuse);
       else drafts.push({ target: feature.target, feature: feature.id, id: edit.id.trim(), title: edit.title.trim(),
         description: edit.description.trim(), includeAssembly: edit.includeAssembly, settings: { ...edit.settings } });
@@ -125,14 +176,14 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       ...reviewHosts(ui, result.plan, snapshot.baseline),
       node('details', {}, node('summary', {}, 'Feature details'),
         ...result.plan.targets.map(t => definitions([['Host', t.host], ['Platform', t.platform],
-          ['Selected', names(items.filter(i => i.feature.target === t.id).map(i => i.feature.id))]]))),
+          ['Selected', names(activeItems().filter(i => i.feature.target === t.id).map(i => i.feature.id))]]))),
       ...(graphUsed ? [node('details', {}, node('summary', {}, 'Included package graph'), packageList(ui, reviewed))] : []),
       p('Saving adds these definitions to your library. Recipes stay unchanged.', 'hint'));
   }
 
   function recovery() {
     // Match the selection to catalog findings without interpreting planner error text.
-    for (const { feature, edit, matches } of items) {
+    for (const { feature, edit, matches } of activeItems()) {
       const host = inventories.get(feature.target);
       const features = new Map(host.features.map(f => [f.id, f]));
       const roots = matches.find(c => c.key === edit.reuse)?.mapping.features ?? [feature.id];
@@ -144,10 +195,14 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       const missing = issue.chain.at(-1);
       const actions = node('div', { class: 'actions' });
       if (issue.kind === 'missing' && feature.target === app.primary && app.runtimeKind)
-        actions.append(button('Find package', () => findProvider(missing)));
+        actions.append(button('Find package', () => {
+          applyExclusions();
+          findProvider(missing);
+        }));
       actions.append(button('Remove requesting feature', () => {
-        selected.delete(feature.key);
-        back();
+        for (const item of items)
+          if (item.feature.key === feature.key || edit.reuse && item.edit.reuse === edit.reuse) excluded.add(item);
+        adjust();
       }));
       const advice = feature.target !== app.primary && issue.kind === 'missing'
         ? 'This host uses pinned packages. Add the provider in Application Designer and review the updated bundle.'
@@ -164,6 +219,10 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     submit.disabled = true;
     validated = null;
     error.textContent = '';
+    if (!activeItems().length) {
+      plan.replaceChildren(p('Include at least one contribution to review this capability.', 'hint'));
+      return;
+    }
     plan.replaceChildren(p('Checking the selected features together…', 'hint'));
     timer = setTimeout(async () => {
       if (!container.isConnected) return;
@@ -188,6 +247,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
   async function save() {
     if (!validated || submit.disabled) return;
     editor.inert = submit.disabled = previous.disabled = true;
+    if (cancel) cancel.disabled = true;
     submit.textContent = 'Saving…';
     try {
       const { definition } = await api(endpoint, validated);
@@ -199,12 +259,14 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
         node('div', { class: 'actions action-foot' },
           primaryLink('Create recipe', '#/recipes/new?preset=' + encodeURIComponent(app.preset) + '&capability=' + key),
           link('Inspect capability', '#/inspect/authored?key=' + key, 'button'),
-          link('Create preset', '#/presets/new?capability=' + key, 'button'), link('Open capabilities', '#/capabilities'))));
+          link('Create preset', '#/presets/new?capability=' + key, 'button'), link('Open capabilities', '#/capabilities'),
+          identity.suggestion ? button('Review another suggestion', () => ui.navigate('#/explore/features?suggest=capabilities')) : null)));
       page.scrollIntoView({ block: 'nearest' });
     } catch (e) {
       editor.inert = previous.disabled = false;
       error.textContent = e.message;
-      submit.textContent = 'Create capability';
+      if (cancel) cancel.disabled = false;
+      submit.textContent = saveLabel;
       plan.replaceChildren(button('Review again', refresh));
     }
   }
