@@ -10,13 +10,20 @@ namespace ValenceWorks.Rivetline.Studio;
 internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
     Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null,
     Guid? DependencyReviewId = null, StartupInput? Startup = null, Composition? Composition = null,
-    string? ImageName = null, IReadOnlyList<ManualImageInput>? AdditionalImages = null, string? PreviousImageName = null);
+    string? ImageName = null, IReadOnlyList<ManualImageInput>? AdditionalImages = null, string? PreviousImageName = null,
+    string? PendingTargetFramework = null, bool SelectedArchivesOnly = false);
 internal sealed record EditionName(string Name);
 internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
     string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null, Composition? Composition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ManualImage>? AdditionalImages = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ManualImage>? AdditionalImages = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PendingTargetFramework = null)
+{
+    // Derive the build gate from the images, including after a rename, import or removal.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDraft => PendingTargetFramework is not null || AdditionalImages?.Any(i => i?.PendingTargetFramework is not null) == true;
+}
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
@@ -79,7 +86,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         var first = images[0];
         return Create(new EditionInput(name, first.Platform, first.HelloEnabled, first.BaseId, first.SourceId,
             first.Packages, first.ShellsJson, first.DependencyReviewId, first.Startup,
-            ImageName: original.ImageName, AdditionalImages: images[1..]));
+            ImageName: original.ImageName, AdditionalImages: images[1..], PendingTargetFramework: first.PendingTargetFramework));
     }
 
     internal Edition GetEdition(Guid id) => Read<Edition>(EditionPath(id));
@@ -113,6 +120,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         var recipe = GetEdition(edition);
         if (recipe.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
+        RequireBuildable(recipe);
         var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
         IEnumerable<string> targets = Images(recipe).Select(image => image.Name);
         try
@@ -288,6 +296,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     internal async Task<string> PrepareAsync(StudioBuild build, IProgress<DistributionBuildProgress> progress, CancellationToken token)
     {
         var edition = build.Edition;
+        RequireBuildable(edition);
         var input = Input(build.Id);
         if (edition.Composition is not null)
             return Path.Combine(input, "recipe.json");
@@ -420,7 +429,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 if (input.Platform != CompositionPlatform(intent.HostPair) || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
                     input.Startup is not null || input.DependencyReviewId is not null || input.ImageName is not null ||
-                    input.AdditionalImages is not null || input.PreviousImageName is not null)
+                    input.AdditionalImages is not null || input.PreviousImageName is not null ||
+                    input.PendingTargetFramework is not null || input.SelectedArchivesOnly)
                     throw new ArgumentException("Use only preset composition inputs for this preset.");
                 var composed = new Edition(id, name, input.Platform, false, Composition: intent);
                 Write(EditionPath(id), composed);

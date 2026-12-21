@@ -60,8 +60,8 @@ internal sealed partial class Workspace
                     }
                 }
 
-                // V1 readers would silently discard the additional outputs.
-                var version = recipes.Any(recipe => recipe.ImageName is not null) ? 2 : 1;
+                // Older readers would silently discard extra images (v1) or build unresolved drafts (v1/v2).
+                var version = recipes.Any(recipe => recipe.IsDraft) ? 3 : recipes.Any(recipe => recipe.ImageName is not null) ? 2 : 1;
                 var manifest = new WorkspaceBackup(version, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
                     archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray(),
                     CanManageTemplates ? Preferences() : null, SavedHosts());
@@ -182,7 +182,7 @@ internal sealed partial class Workspace
 
     private void ValidateBackup(WorkspaceBackup backup)
     {
-        if (backup.SchemaVersion is not (1 or 2))
+        if (backup.SchemaVersion is not (1 or 2 or 3))
             throw new ArgumentException("This Studio version does not support the backup format.");
         if (backup.Bases is null || backup.Sources is null || backup.Recipes is null || backup.SourceRules is null ||
             backup.Reviews is null || backup.Archives is null || backup.StockImage is null || !IsExactPackage(backup.Sample))
@@ -249,11 +249,13 @@ internal sealed partial class Workspace
             {
                 ValidateComposition(intent);
                 if ((intent.HostPair is null ? recipe.Platform != PrimaryRecipe.Platform : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
-                    recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
+                    recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null || recipe.IsDraft ||
                     recipe.ShellsJson is not null || recipe.Startup is not null || recipe.ImageName is not null || recipe.AdditionalImages is not null)
                     throw new ArgumentException("Invalid application recipe in backup.");
                 continue;
             }
+            if (backup.SchemaVersion < 3 && recipe.IsDraft)
+                throw new ArgumentException("Recipe drafts require workspace backup version 3.");
             if (recipe.AdditionalImages is not null && recipe.ImageName is null ||
                 backup.SchemaVersion == 1 && recipe.ImageName is not null)
                 throw new ArgumentException("Invalid named images in the workspace backup.");
@@ -271,6 +273,7 @@ internal sealed partial class Workspace
                         throw new ArgumentException($"Recipe '{recipe.Name}' has invalid shell settings.");
                 }
 
+                ValidatePendingResolution(target.PendingTargetFramework, target.DependencyReviewId);
                 var baked = requested.Select(package => package.Id);
                 if (target.DependencyReviewId is { } reviewId)
                 {

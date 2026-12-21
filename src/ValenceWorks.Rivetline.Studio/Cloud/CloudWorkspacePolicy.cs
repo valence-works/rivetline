@@ -26,6 +26,7 @@ internal sealed partial class Workspace
         var edition = GetEdition(id);
         if (edition.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
+        RequireBuildable(edition);
         var images = Images(edition);
         if (edition.Platform != "linux/amd64" || images.Any(image => image.Platform != "linux/amd64"))
             throw new ArgumentException("Studio Cloud Preview builds Linux AMD64 images.");

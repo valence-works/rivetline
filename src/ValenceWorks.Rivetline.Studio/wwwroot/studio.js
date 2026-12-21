@@ -333,9 +333,9 @@ function recipesPage() {
     const build = latestBuild(recipe.id);
     return {
       id: recipe.id, name: recipe.name,
-      search: [recipe.name, description, platforms, ...images.map(i => baseById(i.baseId)?.name)].join(' '),
+      search: [recipe.name, recipe.isDraft ? 'Draft' : '', description, platforms, ...images.map(i => baseById(i.baseId)?.name)].join(' '),
       columns: [
-        link(recipe.name, directions('recipes', recipe.id)),
+        node('div', { class: 'pills' }, link(recipe.name, directions('recipes', recipe.id)), recipe.isDraft ? status('Draft') : null),
         description,
         platforms,
         build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'
@@ -976,7 +976,9 @@ async function recipePage(id, query, token, presetAction = null) {
   const nameField = label('Recipe name', name);
   nameField.classList.add('recipe-name');
   const reviewNext = node('button', { type: 'submit', class: 'primary', value: 'next' }, 'Review recipe');
-  const back = button('Back', () => editing ? edit() : overview(), 'text-action');
+  const retry = button('Review dependencies', resolvePending, 'primary');
+  const reviewDescription = node('span');
+  const back = button('Back', () => editing ? edit() : navigate(directions('recipes', recipe.id)), 'text-action');
   const cancel = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
     : button('Back', () => chooseStart(edit).catch(showError), 'text-action');
   const form = node('form');
@@ -1044,17 +1046,23 @@ async function recipePage(id, query, token, presetAction = null) {
     const missing = drafts.some(d => !d.count);
     cancel.disabled = back.disabled = addImage.disabled = busy;
     reviewNext.disabled = missing || busy;
-    save.disabled = missing || needsReview || busy;
-    save.hidden = needsReview || !reviewing && (!recipe || named);
+    save.disabled = missing || busy;
+    save.hidden = !needsReview && (!editing || !reviewing && (!recipe || named));
+    save.textContent = needsReview ? 'Save draft' : recipe ? 'Save changes' : 'Save recipe';
+    save.classList.toggle('primary', !needsReview);
+    if (reviewing) reviewDescription.textContent = needsReview
+      ? 'Save a draft to keep your selections. Approve dependencies for each image using NuGet before building.'
+      : editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value;
     reviewNext.hidden = !!recipe && !needsReview && !named;
     // A failed image has its own recovery action. Avoid a second primary action that
     // would just repeat the same strict review without the selected feeds.
     const recoverHere = pending && drafts.every(d => !d.unresolved || d.canSearch);
-    control.hidden = editing && !needsReview || needsReview && (!pending || recoverHere) && !busy;
-    submit.disabled = missing || busy || (buildBlocked && !needsReview) || needsReview && !pending;
-    submit.value = needsReview ? 'review' : 'build';
-    submit.textContent = !saving && busy ? 'Resolving packages…' : needsReview ? 'Review dependencies'
-      : drafts.length > 1 ? 'Build ' + drafts.length + ' images' : drafts[0].resolved ? 'Build reviewed packages' : 'Build image';
+    retry.hidden = !pending || recoverHere;
+    retry.disabled = missing || busy;
+    retry.textContent = busy && !saving ? 'Resolving packages…' : 'Review dependencies';
+    control.hidden = editing || needsReview;
+    submit.disabled = missing || busy || buildBlocked || needsReview;
+    submit.textContent = drafts.length > 1 ? 'Build ' + drafts.length + ' images' : drafts[0].resolved ? 'Build reviewed packages' : 'Build image';
     if (!editing || reviewing) return;
     imageList.hidden = !named;
     if (!named) return;
@@ -1104,13 +1112,20 @@ async function recipePage(id, query, token, presetAction = null) {
   function overview() {
     buildBlocked = false;
     editing = reviewing = false;
-    journey(ui, 0, recipe.name, drafts.length === 1 ? 'Saved recipe' : 'Saved recipe · ' + drafts.length + ' images',
+    const pending = drafts.filter(d => d.needsReview);
+    const subject = named ? ' for ' + pending.map(d => d.imageName.value).join(', ') : '';
+    const description = pending.length
+      ? 'Draft · Approve dependencies' + subject + ' before building' + (drafts.length > 1 ? ' any images.' : '.')
+      : drafts.length === 1 ? 'Saved recipe' : 'Saved recipe · ' + drafts.length + ' images';
+    journey(ui, 0, recipe.name, description,
       node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit),
-        button('Review build', showReview, 'primary')),
+        pending.length ? button('Review dependencies', () => { editing = true; return showReview(); }, 'primary')
+          : button('Review build', showReview, 'primary')),
       ...drafts.map(d => d.imageSummary()), historyPanel(ui, recipe), recipeActions(ui, recipe));
   }
 
   function edit() {
+    notice();
     editing = true;
     reviewing = false;
     form.replaceChildren(nameField, imagesHeader, imageList, imageEditor, error,
@@ -1150,8 +1165,9 @@ async function recipePage(id, query, token, presetAction = null) {
     let resolutionError = null;
     const searchSources = new Set();
     const sourceDrafts = new Map();
-    const resolve = node('input', { type: 'checkbox', checked: Boolean(review) || !saved && sourceById(source.value).kind === 'NuGet', disabled: Boolean(review) });
-    const framework = node('input', { value: review?.request.targetFramework ?? 'net10.0', required: true,
+    const resolve = node('input', { type: 'checkbox', disabled: Boolean(review),
+      checked: Boolean(review || saved?.pendingTargetFramework) || !saved && sourceById(source.value).kind === 'NuGet' });
+    const framework = node('input', { value: saved?.pendingTargetFramework ?? review?.request.targetFramework ?? 'net10.0', required: true,
       pattern: 'net[0-9]+\\.[0-9]+', spellcheck: false });
     const dependencyReview = node('div', { class: 'stack dependency-review', 'aria-live': 'polite' });
     const resolutionHint = p('', 'hint');
@@ -1267,6 +1283,8 @@ async function recipePage(id, query, token, presetAction = null) {
       if (resolving || saving) return;
       error.textContent = '';
       resolving = true;
+      // A fresh attempt replaces the in-progress approval. The saved recipe stays intact until Save.
+      if (matches(approved)) approved = review = null;
       resolutionError = null;
       updateReview();
       try {
@@ -1334,7 +1352,8 @@ async function recipePage(id, query, token, presetAction = null) {
       sourceDrafts.set(previousSource, { packages: [...selectedVersions.values()], resolve: resolve.checked });
       previousSource = source.value;
       if (source.value !== zero) mode.value = 'custom';
-      if (!resolve.disabled) resolve.checked = sourceDrafts.get(source.value)?.resolve ?? (sourceById(source.value).kind === 'NuGet');
+      if (!resolve.disabled) resolve.checked = sourceDrafts.get(source.value)?.resolve ??
+        (saved?.pendingTargetFramework ? resolve.checked : sourceById(source.value).kind === 'NuGet');
       showShells();
       packages.open = true;
       showPackages(false);
@@ -1374,7 +1393,9 @@ async function recipePage(id, query, token, presetAction = null) {
     function imageSummary() {
       const startupInput = startup.input();
       const direct = Array.from(selectedVersions.values(), item => item.id + ' ' + item.version);
-      return panel(named ? imageName.value : 'One image', definitions([
+      const title = named ? imageName.value : 'One image';
+      const pending = !reviewing && resolve.checked && !matches(approved);
+      return panel(pending ? node('span', { class: 'pills' }, title, node('span', { class: 'status waiting' }, 'Needs review')) : title, definitions([
         ['Base image', baseById(base.value).name + ' · ' + platform.value],
         ['Package source', sourceById(source.value).name],
         ['Selected packages', direct.length > 4 ? node('details', {}, node('summary', {}, direct.length + ' packages'),
@@ -1436,7 +1457,9 @@ async function recipePage(id, query, token, presetAction = null) {
           baseId: base.value,
           sourceId: source.value,
           packages: [...selectedVersions.values()],
-          dependencyReviewId: resolve.checked ? approved.id : null,
+          dependencyReviewId: resolve.checked && matches(approved) ? approved.id : null,
+          pendingTargetFramework: this.needsReview ? framework.value : undefined,
+          selectedArchivesOnly: !resolve.checked && saved?.pendingTargetFramework ? true : undefined,
           startup: startup.input(),
           shellsJson: mode.value === 'custom' ? shells.value : null
         };
@@ -1477,16 +1500,17 @@ async function recipePage(id, query, token, presetAction = null) {
   }
 
   async function showReview() {
+    notice();
     reviewing = true;
     buildBlocked = false;
     error.textContent = '';
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
-    const prepare = cloudWorkspace && recipe && !editing && state.settings.predictiveWorkers;
+    const prepare = cloudWorkspace && recipe && !recipe.isDraft && !editing && state.settings.predictiveWorkers;
     form.replaceChildren(...drafts.map(draft => node('section', { class: 'image-review', 'aria-label': draft.imageName.value },
       draft.imageSummary())), ...(prepare ? [workerHint] : []), error,
-      node('div', { class: 'journey-actions' }, back, editing ? save : null, control));
+      node('div', { class: 'journey-actions' }, back, save, retry, control));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
-      editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value, form);
+      reviewDescription, form);
     drafts.forEach(draft => draft.review());
     if (prepare) void prepareWorker(workerHint);
     await resolvePending();
@@ -1498,32 +1522,29 @@ async function recipePage(id, query, token, presetAction = null) {
   }, true);
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (drafts.some(d => d.busy) || saving || (buildBlocked && !editing && event.submitter?.value !== 'review')) return;
-    if (editing && event.submitter === submit && submit.value !== 'review') return;
+    if (drafts.some(d => d.busy) || saving) return;
+    if (event.submitter === submit && (editing || buildBlocked || drafts.some(d => d.needsReview))) return;
     if (!reviewing && !validateImages()) return;
     if (!reviewing && (event.submitter !== save || save.hidden)) {
       if (!reviewNext.disabled) await showReview();
       return;
     }
     const push = pendingPush;
-    if (event.submitter?.value === 'review') {
-      await resolvePending();
-      return;
-    }
-    if (drafts.some(d => d.needsReview || !d.count)) return;
+    const savingDraft = drafts.some(d => d.needsReview);
+    if (drafts.some(d => !d.count) || savingDraft && event.submitter !== save) return;
     error.textContent = '';
     saving = true;
     changed();
     try {
       const [first, ...others] = drafts.map(draft => draft.input());
-      const saved = !editing && !drafts.some(d => d.approvalChanged)
+      const saved = !editing && !savingDraft && !drafts.some(d => d.approvalChanged)
         ? recipe : await api('/editions' + (recipe ? '/' + recipe.id : ''), {
           ...first, name: name.value, imageName: named ? first.name : undefined,
           additionalImages: named ? others : undefined
         });
       if (event.submitter === submit) await startBuild(saved, push);
       else {
-        await navigate(directions('recipes', saved.id), 'Recipe saved.');
+        await navigate(directions('recipes', saved.id), saved.isDraft ? 'Draft saved.' : 'Recipe saved.');
       }
     } catch (failure) {
       error.textContent = failure.message;

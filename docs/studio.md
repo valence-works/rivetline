@@ -130,6 +130,12 @@ In an empty workspace, **Recipes** offers a guided [Hello sample](#start-with-th
 
 On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host definitions, host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
 
+### Save a recipe while dependencies are unresolved
+
+Choose **Save draft** while editing a manual recipe or after a failed dependency review. Each image still needs a base, platform, source and at least one selected package. Studio keeps the selected versions, target framework, startup and shell settings, and approvals that still match their images. You can leave **Resolve dependencies with NuGet** on.
+
+Open the **Draft** in **Recipes**. Images marked **Needs review** block building the entire recipe, including **Build & Push**. Choose **Review dependencies** to retry, or **Edit recipe** to change the inputs. If a dependency has no source rule, [find missing packages](#find-missing-packages-for-one-image). Approve each outstanding review and choose **Save changes**. **Review build** then becomes available. Existing builds keep their original inputs and results.
+
 ### Build several images from one manual recipe
 
 Open **Recipes**, select an existing manual recipe and choose **Edit recipe → Add image**. You can also add images while creating a new recipe. Studio keeps the first image’s settings and suggests a name from the recipe name.
@@ -139,7 +145,7 @@ Open **Recipes**, select an existing manual recipe and choose **Edit recipe → 
 3. Select **Review recipe** and approve each requested NuGet resolution. Save the recipe, then select **Review build → Build 2 images** for a pair. **Remove** affects only the draft until you save it. Previous builds keep their original outputs.
 4. Download the two OCI archives, one shared lock and one build receipt. The CI bundle replays the full recipe. When local registry publishing is enabled, **Build & Push** offers a separate repository for each image.
 
-Existing single-image recipes keep their original format. Backups with named images use schema version 2 so older versions of Studio reject them before they can lose an output. This version still imports version 1 backups.
+Workspace backups use schema version 3 when they contain drafts, version 2 for named images without drafts, and version 1 otherwise. Older readers reject newer formats to protect unresolved dependencies and additional images. Studio imports all three versions.
 
 ## Application bundles
 

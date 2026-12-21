@@ -61,7 +61,7 @@ try
     Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
 
     await CheckManualImagesAsync();
-    Console.WriteLine("Passed manual image editing, backup, Trash and hosted platform policy.");
+    Console.WriteLine("Passed manual image editing, draft build guards, backup, Trash and hosted platform policy.");
     await CheckHostDefinitionsAsync();
     Console.WriteLine("Passed host library, backup, dependency boundaries, stale edits and Trash.");
     await CheckApplicationBundlesAsync();
@@ -361,6 +361,39 @@ async Task CheckManualImagesAsync()
     Reject<ArgumentException>(() => hosted.HostedBuildEdition(mixed.Id));
     hosted.Save(mixed.Id, pair with { AdditionalImages = [second with { BaseId = Guid.Empty, Platform = "linux/amd64", Startup = null }] });
     Check(hosted.HostedBuildEdition(mixed.Id).AdditionalImages?.Count == 1, "Validate cloud policy for all manual images");
+
+    // A draft is a per-image request for resolution, even when only a secondary image is pending.
+    var pending = pair with { Name = "Incomplete", AdditionalImages = [second with { PendingTargetFramework = "net9.0" }] };
+    var draft = workspace.Create(pending);
+    Check(draft.IsDraft && draft.PendingTargetFramework is null, "A pending secondary image blocks the entire recipe");
+    try
+    {
+        await workspace.QueueBuildAsync(draft.Id, null, default);
+        throw new InvalidOperationException("Queued an unresolved recipe");
+    }
+    catch (ArgumentException e) when (e.Message.Contains("portal") && e.Message.Contains("draft")) { }
+    Check(workspace.Builds(draft.Id).Count == 0, "Draft rejection happens before build allocation");
+    Reject<ArgumentException>(() => workspace.Save(draft.Id, pair with { Name = draft.Name }));
+    Reject<ArgumentException>(() => workspace.Create(input with { Name = "Broken", PendingTargetFramework = "invalid" }));
+    Reject<ArgumentException>(() => workspace.Create(input with { Name = "Contradictory", PendingTargetFramework = "net10.0",
+        DependencyReviewId = Guid.NewGuid() }));
+    var duplicate = workspace.Duplicate(draft.Id, "Still incomplete");
+    Check(duplicate.IsDraft && duplicate.AdditionalImages?.Single().PendingTargetFramework == "net9.0",
+        "Variants preserve outstanding dependency reviews");
+    var singleDraft = workspace.Create(input with { Name = "Single draft", PendingTargetFramework = "net8.0" });
+    Check(workspace.Duplicate(singleDraft.Id, "Copy draft").PendingTargetFramework == "net8.0", "Primary draft survives duplication");
+    await using var draftBackup = workspace.ExportWorkspace(default);
+    await using var draftDestination = Local("manual-draft-restore");
+    var destination = draftDestination.Services.GetRequiredService<Workspace>();
+    await destination.ImportWorkspaceAsync(draftBackup, default);
+    Check(destination.GetEdition(draft.Id).IsDraft && destination.GetEdition(singleDraft.Id).PendingTargetFramework == "net8.0" &&
+        destination.GetEdition(draft.Id).AdditionalImages!.Single().Startup!.Feeds.Single().Id == feedId,
+        "Backups preserve draft state, target frameworks and startup configuration");
+    var archives = workspace.Save(singleDraft.Id, input with { Name = singleDraft.Name, SelectedArchivesOnly = true });
+    Check(!archives.IsDraft, "Only an explicit choice switches a draft to selected archives");
+    var cloudDraft = hosted.Create(pending with { AdditionalImages = [second with { BaseId = Guid.Empty,
+        Platform = "linux/amd64", Startup = null, PendingTargetFramework = "net10.0" }] });
+    Reject<ArgumentException>(() => hosted.HostedBuildEdition(cloudDraft.Id));
 }
 
 async Task CheckHostDefinitionsAsync()
