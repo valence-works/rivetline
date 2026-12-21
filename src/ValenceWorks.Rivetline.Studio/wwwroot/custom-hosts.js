@@ -1,3 +1,4 @@
+import { catalogCheck, requiredPins } from './feature-dependencies.js';
 // The form collects names and choices. Studio resolves image and package identities on the worker.
 export function customHosts(ui, controls, done, editor) {
   const { state, node, panel, api, p, button, label, browsePackages } = ui;
@@ -28,7 +29,7 @@ export function customHosts(ui, controls, done, editor) {
     model.platform = ui.design.selection.platform;
     design.version = design.version.replace(/\d+$/, patch => String(Number(patch) + 1));
   }
-  let primary = custom.hosts.find(h => h.id === custom.primary) || custom.hosts[0], inventory, selection;
+  let primary = custom.hosts.find(h => h.id === custom.primary) || custom.hosts[0], inventory, selection, manifestHints;
   // Dependency decisions apply only to the same image and architecture.
   const baseKey = h => model.platform + '@' + h.image;
   const reviewedBase = new WeakMap(custom.hosts.map(h => [h, baseKey(h)]));
@@ -288,6 +289,7 @@ export function customHosts(ui, controls, done, editor) {
         const result = await api('/application-bundles/discover', { reference: '', revision: '', platform: model.platform, sources: {}, targets: {}, custom });
         if (!current()) return;
         selection = result.selection;
+        manifestHints = result.manifestHints ?? [];
         inventory = result.hosts;
         for (const h of inventory) {
           h.features.push(...h.provided.map(id => ({ id, requires: [], publicBooleanSettings: [], packageId: null })));
@@ -312,30 +314,23 @@ export function customHosts(ui, controls, done, editor) {
       }
       function update() {
         count.textContent = h.enabled.length + ' of ' + h.features.length + ' features always on';
-        const pins = new Map(h.packages.map(pin => [pin.id.toLowerCase(), pin]));
-        const needed = ids => {
-          const seen = new Set();
-          function include(id) {
-            const pin = pins.get(id.toLowerCase());
-            if (!pin || seen.has(pin.id)) return;
-            seen.add(pin.id);
-            (pin.dependencies || []).forEach(include);
-          }
-          h.features.filter(f => ids.includes(f.id) && f.packageId).forEach(f => include(f.packageId));
-          return seen;
-        };
-        h.requiredPins = needed;
-        const stock = needed(h.enabled);
+        const stock = requiredPins(h, h.enabled);
         h.packages.forEach(pin => { pin.optional = !stock.has(pin.id); });
         design.enabled[h.id] = h.enabled;
       }
       draw(); update();
-      return panel(selection.targets[h.id], stack(count, filter, rows,
+      return panel(selection.targets[h.id], stack(count, catalogCheck(ui, h.issues), filter, rows,
         ...(custom.hosts.find(host => host.id === h.id).baseDependencies || []).map(pin => hint('Provided by the base · ' + pin.id + ' ' + pin.version)),
         h.packages.length ? more('Packages available to bake · ' + h.packages.length, h.packages.map(pin => p(pin.id + ' ' + pin.version + ' · ' + pin.source))) : null));
     }
     show(3, 'What should always be enabled?', 'Checked features go into every preset. Leave features unchecked to map them to capabilities.',
-      stack(inventory.map(hostCard)), inputs, 'Map capabilities', () => {
+      stack(manifestHints.length ? panel('Other manifest files found', stack(
+        hint('Studio checked ' + custom.manifest + '. Choose another file to return to inputs, then discover features again for all hosts.'),
+        actions(...manifestHints.map(file => button('Use ' + file, () => {
+          controls.markChanged();
+          custom.manifest = file;
+          inputs();
+        }))))) : null, inventory.map(hostCard)), inputs, 'Map capabilities', () => {
         if (!inventory.some(h => h.features.some(f => !h.enabled.includes(f.id))))
           throw Error('Leave at least one feature available for your first capability. You can also go back and add a package or a built-in feature.');
         design.enabled = Object.fromEntries(inventory.map(h => [h.id, h.enabled]));

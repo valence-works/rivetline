@@ -81,7 +81,13 @@ internal sealed partial class Workspace
         var output = await stdout;
         var error = await stderr;
         if (process.ExitCode == 2)
-            throw new ArgumentException(JsonNode.Parse(error)!["message"]!.GetValue<string>());
+        {
+            var failure = JsonNode.Parse(error)!;
+            var message = (string)failure["message"]!;
+            if ((string?)failure["code"] == "missing-feature-package")
+                message = $"A required feature package is absent from the host plan. {message} Review the provider package on that host or remove the requesting feature.";
+            throw new ArgumentException(message);
+        }
         if (process.ExitCode != 0)
             throw new ArgumentException("Keelchart could not plan this recipe. Check the worker installation.");
         return JsonNode.Parse(output)!;
@@ -271,6 +277,7 @@ internal sealed partial class Workspace
             var id = (string)target!["id"]!;
             if (id != (string?)before!["id"] || (string?)target["host"] != (string?)before["host"])
                 throw new ArgumentException("The planned hosts differ from the preset.");
+            ValidateManifestRules(target, intent, compositionRoot, token);
             if (id == App.Primary || JsonNode.DeepEquals(target, before)) continue;
             // Keep unselected targets byte-for-byte unchanged, even on profiles with multiple writable hosts.
             if (TargetOptions(id) is null || !Document("mappings")["rules"]!.AsArray().Any(rule =>
@@ -286,6 +293,33 @@ internal sealed partial class Workspace
                 if ((string?)asset!["packageId"] == addon.Id) primary["assets"]!.AsArray().Add(asset.DeepClone());
         }
         return (plan, baseline, available, addon);
+    }
+
+    // Every consumer, including capability preview and save, must check the final host selection.
+    private void ValidateManifestRules(JsonNode target, Composition intent, string pair, CancellationToken token)
+    {
+        var key = (string)target["id"]!;
+        if (key != App.Primary && App.AdditionalTargets?.ContainsKey(key) != true) return;
+        // An alternate pair can use a different package directory from the mounted default.
+        var feed = $"archives/{key}/{ApplicationProfile.Relative((string?)target["packageSource"])}";
+        var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        var closure = target["closure"]!.AsArray();
+        var providers = closure.Select(f => (string?)f!["packageId"]).OfType<string>().ToHashSet();
+        var manifests = new Dictionary<string, DiscoveredFeature>();
+        foreach (var package in packages.Where(p => providers.Contains(p.Id)))
+        {
+            token.ThrowIfCancellationRequested();
+            var name = new PackageSelection(package.Id, package.Version).FileName;
+            if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
+            var path = key == App.Primary ? ArchivePath(package, Entries(intent), pair, feed) : Path.Combine(pair, feed, name);
+            if (HashPackage(path) != "sha512:" + package.Sha512)
+                throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
+            foreach (var feature in InspectArchive(package, path, options: TargetOptions(key)).Features)
+                if (!manifests.TryAdd(feature.ManifestId, feature))
+                    throw new ArgumentException($"Duplicate manifest ID {feature.ManifestId} on {key}. Select one package provider.");
+        }
+        FeatureDependencies.FromInventory(App.Targets[key], closure, manifests)
+            .Validate(Names(target["enabled"]!), packages);
     }
 
     private async Task<string> ProjectTargetAsync(JsonNode target, TargetRecipe spec, string input,

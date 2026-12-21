@@ -57,6 +57,33 @@ For mounted folders and uploads, the totals count distinct package IDs, their ve
 
 If a profile pins different bytes for the same package version, check the selected feed and publisher before proceeding. Studio skips that suggestion. An exact package match is still just one input to the composition review.
 
+## Start with suggested contributions
+
+Select an installed application, then open **Explore → Capabilities → Suggest contributions**. In hosted Studio, use a custom application as a workspace owner. You can also start from a package in **Explore → Packages** or an existing selection in **Explore → Features**.
+
+1. Search for a behavior such as `user tasks`. Studio groups suggestions by host and package version. Expand the technical name to see required features and public switches.
+2. Select behaviors on Backend and Studio. **Show selected** keeps your choices together across searches and hosts. When a known mapping spans several available features, **Select all** lets you review the group together.
+3. Choose **Review contributions**. Check the names and decide which mappings to reuse. Studio proposes a new declaration when no existing mapping fits your selection. Selecting a broader mapping can add features, settings or files.
+4. Name the capability and check the plan for each host. **Create capability** saves the validated definitions together. **Create recipe** starts with that capability selected. Review and save the recipe separately.
+
+Suggestions use compatible, optional features from verified package manifests. An Elsa 4 package can supply `elsa-package.json` alone. Studio does not need `acs-contributions.json`. A suggestion is a starting point for review. Only the application author can determine which host behaviors belong together. Built-in and manually declared features remain available through the regular editor.
+
+When designing a new application, Studio can flag a root file such as `elsa-package.json` if the configured file is missing. Choose **Use elsa-package.json**, then **Discover features** again to check that convention on all hosts. At **Map capabilities to hosts**, choose **Suggest contributions** inside a capability. **Add to capability** fills the draft with editable host mappings. Check required assets and settings before exporting.
+
+## Understand automatic dependencies
+
+Studio follows each selected feature’s required features on the same host. It includes their pinned provider packages and follows the reviewed NuGet dependency graph. A feature supplied by the base image needs no additional package. Optional requirements remain optional. Studio does not activate the rest of a capability just because it shares a package.
+
+In **Review host plan**, expand **Automatically included** to see each new requirement, what requested it and which package provides it. Expand **Added packages** for the complete package change. For example, Elsa’s **Reusable Graph release verification** requires **WorkflowReleaseRuntime**, which requires **WorkflowReleaseVerification**, which needs **WorkflowReleaseTransport**. Two pinned release packages provide those three features.
+
+Studio checks the catalog during discovery, application import and package review. Findings for unused features can be reviewed without selecting them. The worker checks the actual selection again before saving or building.
+
+- For a missing primary-host provider, choose **Find package**, select the source and **Scan packages**. Review one compatible provider, resolve the package set and choose **Use reviewed packages**. Returning to the feature list keeps your selection. Additional hosts use the application’s pinned inventory and require an updated bundle.
+- If two packages provide the same feature, choose one in the package list and resolve again. For cycles or version mismatches, use a corrected compatible package. For conflicting features, remove one selection or choose a narrower mapping.
+- **Remove requesting feature** returns to the remaining selections. **Back to features** lets you adjust them yourself.
+
+A successful review verifies declared requirements. Runtime smoke checks can still uncover dependencies that authors omitted from manifests.
+
 ## Create a capability from features
 
 Open **Explore → Features** on a local worker with an [application profile](studio.md#application-profiles). Studio lists the primary host and any additional hosts enabled by the application. Use **Filter by host** to narrow the list. It reads package metadata without loading assemblies. Browsing does not scan every archive on your connected feeds.

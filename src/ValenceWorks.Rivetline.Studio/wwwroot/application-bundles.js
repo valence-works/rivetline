@@ -1,3 +1,4 @@
+import { catalogCheck } from './feature-dependencies.js';
 import { applicationLibrary } from './application-library.js';
 import { applicationDesigner } from './application-designer.js';
 import { bundleCreator } from './bundle-creator.js';
@@ -41,7 +42,7 @@ export async function applicationBundles(ui, current, creating) {
     return node('section', { class: 'panel' },
       node('div', { class: 'bundle-title' }, node('h2', {}, bundle.name), node('span', { class: 'hint' }, 'v' + bundle.version),
         status(installed ? 'Installed' : 'Checked')),
-      facts, node('h3', {}, 'Build inputs'), variants,
+      facts, catalogCheck(ui, bundle.catalogIssues), node('h3', {}, 'Build inputs'), variants,
       node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Bundle details'),
         node('dl', { class: 'stack' }, field('Application ID', bundle.id), field('ZIP digest', node('code', {}, bundle.sha256)),
           field('Planner revision', node('code', {}, bundle.plannerRevision)))),

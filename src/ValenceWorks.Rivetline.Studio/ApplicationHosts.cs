@@ -19,7 +19,7 @@ internal sealed record HostLookup(string Reference);
 internal sealed record HostSelection(string Reference, string Platform, Dictionary<string, Guid> Sources,
     Dictionary<string, string> Targets, string Revision, CustomApplication? Custom = null);
 internal sealed record HostScan(HostDefinition Host, string[] Enabled, string[] Disabled, DiscoveredFeature[] Features,
-    Dictionary<string, string> Archives, string[]? Provided = null);
+    Dictionary<string, string> Archives, string[]? Provided = null, CatalogIssue[]? Diagnostics = null);
 
 internal sealed partial class Workspace
 {
@@ -111,7 +111,7 @@ internal sealed partial class Workspace
                 selection,
                 hosts = scans.Select(s => new
                 {
-                    s.Host.Id, s.Enabled, s.Disabled, features = s.Host.Id == contract.Primary || s.Host.Options != null ? s.Features : [], packages = s.Host.Pins,
+                    s.Host.Id, s.Enabled, s.Disabled, issues = CatalogIssues(s), features = s.Host.Id == contract.Primary || s.Host.Options != null ? s.Features : [], packages = s.Host.Pins,
                     assets = s.Host.Assets.Where(a => s.Host.Pins.Any(p => p.Optional && p.Id == a.PackageId))
                 })
             };
@@ -149,11 +149,12 @@ internal sealed partial class Workspace
                         throw new ArgumentException($"The bytes for {pin.Id} {pin.Version} from {source.Name} do not match this host. Check the source.");
                     archives[pin.Id] = path;
                 });
-            var features = host.Pins.SelectMany(pin => InspectArchive(pin.Archive, archives[pin.Id], options: host.Options, contract: contract).Features)
+            var metadata = host.Pins.Select(pin => InspectArchive(pin.Archive, archives[pin.Id], options: host.Options, contract: contract)).ToArray();
+            var features = metadata.SelectMany(p => p.Features)
                 .OrderBy(f => f.Id, StringComparer.Ordinal).ToArray();
-            if (features.DistinctBy(f => f.Id).Count() != features.Length)
-                throw new ArgumentException($"Multiple packages declare the same feature for {host.Label}.");
-            scans.Add(new(host, enabled, disabled, features, new(archives)));
+            if (features.GroupBy(f => f.Id).FirstOrDefault(g => g.Count() > 1) is { } duplicate)
+                throw new ArgumentException($"{host.Label} · Choose one provider for {duplicate.Key} from {string.Join(", ", duplicate.Select(f => f.PackageId))} and discover again.");
+            scans.Add(new(host, enabled, disabled, FeatureDependencies.ResolveNames(features), new(archives), Diagnostics: ManifestIssues(host.Label, metadata).ToArray()));
         }
         return scans.ToArray();
     }

@@ -102,18 +102,20 @@ internal sealed partial class Workspace
         }
         custom = custom with { Hosts = hosts.ToArray() };
         var selection = new HostSelection("", platform, [], hosts.ToDictionary(h => h.Id, h => Label(h.Label, "host")), "", custom);
-        var (_, scans, revision) = InspectDesign(selection, token);
+        var hints = new SortedSet<string>(StringComparer.Ordinal);
+        var (_, scans, revision) = InspectDesign(selection, token, hints);
         return new
         {
             selection = selection with { Revision = revision },
+            manifestHints = hints,
             hosts = scans.Select(s => new
             {
-                s.Host.Id, s.Enabled, s.Disabled, s.Features, s.Provided, packages = s.Host.Pins, assets = s.Host.Assets
+                s.Host.Id, s.Enabled, s.Disabled, issues = CatalogIssues(s), s.Features, s.Provided, packages = s.Host.Pins, assets = s.Host.Assets
             })
         };
     }
 
-    private (HostContract Contract, HostScan[] Scans, string Revision) InspectDesign(HostSelection selection, CancellationToken token)
+    private (HostContract Contract, HostScan[] Scans, string Revision) InspectDesign(HostSelection selection, CancellationToken token, SortedSet<string>? manifestHints = null)
     {
         lock (edits) CheckInstall();
         var custom = selection.Custom!;
@@ -132,6 +134,7 @@ internal sealed partial class Workspace
         {
             var pins = new List<HostPin>();
             var features = new List<DiscoveredFeature>();
+            var diagnostics = new List<CatalogIssue>();
             var archives = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (host.Packages.Length > 0)
             {
@@ -157,7 +160,8 @@ internal sealed partial class Workspace
                         p.Dependencies.Keys.Where(included.Contains).ToArray());
                     pins.Add(pin);
                     archives.Add(p.Id, path);
-                    var metadata = InspectArchive(pin.Archive, path, options: host.Options, contract: contract);
+                    var metadata = InspectArchive(pin.Archive, path, options: host.Options, contract: contract, manifestHints: manifestHints);
+                    diagnostics.AddRange(ManifestIssues(host.Label, [metadata]));
                     var namesForPackage = host.PackageFeatures?.SingleOrDefault(m =>
                         string.Equals(p.Id, m.PackageId, StringComparison.OrdinalIgnoreCase));
                     if (namesForPackage is null)
@@ -174,13 +178,15 @@ internal sealed partial class Workspace
                     }
                 }
             }
-            var names = features.Select(f => f.Id).Concat(host.Provided).ToArray();
-            if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != names.Length ||
-                features.DistinctBy(f => f.ManifestId).Count() != features.Count)
-                throw new ArgumentException($"Multiple declarations supply the same feature for {host.Label}.");
+            var duplicates = features.Select(f => (f.Id, f.PackageId)).Concat(host.Provided.Select(id => (Id: id, PackageId: "base image")))
+                .GroupBy(f => f.Id, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1);
+            if (duplicates is not null)
+                throw new ArgumentException($"{host.Label} · Choose one provider for {duplicates.Key} from {string.Join(", ", duplicates.Select(f => f.PackageId))}. Remove the other declarations and discover again.");
+            if (features.DistinctBy(f => f.ManifestId).Count() != features.Count)
+                throw new ArgumentException($"Duplicate manifest IDs on {host.Label}. Choose one provider per feature and discover again.");
             var definition = new HostDefinition(host.Id, host.Label, host.Image, host.ProfileDirectory + "/" + host.PackageFolder,
                 pins.ToArray(), [], host.Options);
-            scans.Add(new(definition, [], [], features.OrderBy(f => f.Id, StringComparer.Ordinal).ToArray(), archives, host.Provided));
+            scans.Add(new(definition, [], [], FeatureDependencies.ResolveNames(features.OrderBy(f => f.Id, StringComparer.Ordinal)), archives, host.Provided, diagnostics.ToArray()));
         }
         var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(new { custom, selection.Platform, PlannerRevision,
             inputs = scans.Select(s => s.Host) }, Json));
@@ -215,8 +221,16 @@ internal sealed partial class Workspace
         pins.OrderBy(p => p.Id, StringComparer.Ordinal).ToDictionary(p => p.Id,
             p => (p.Dependencies ?? []).Order(StringComparer.Ordinal).ToArray(), StringComparer.OrdinalIgnoreCase);
 
-    private static HashSet<string> RequiredPins(HostScan scan, string[] features) =>
-        RequiredPins(PackageEdges(scan.Host.Pins), scan.Features.Where(f => features.Contains(f.Id)).Select(f => f.PackageId));
+    private static CatalogIssue[] CatalogIssues(HostScan scan) =>
+        [.. scan.Diagnostics ?? [], .. FeatureDependencies.FromScan(scan).Audit(scan.Host.Pins.Select(p => p.Archive))];
+
+    private static HashSet<string> RequiredPins(HostScan scan, string[] features)
+    {
+        var graph = FeatureDependencies.FromScan(scan);
+        var needed = RequiredPins(PackageEdges(scan.Host.Pins), graph.Owners(features));
+        graph.Validate(features, scan.Host.Pins.Where(p => needed.Contains(p.Id) || !p.Optional).Select(p => p.Archive));
+        return needed;
+    }
 
     private static HashSet<string> RequiredPins(Dictionary<string, string[]> pins, IEnumerable<string> roots)
     {

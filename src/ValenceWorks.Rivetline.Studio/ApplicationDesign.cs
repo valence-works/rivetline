@@ -197,10 +197,11 @@ internal sealed partial class Workspace
                 mapping.Settings.Any(s => !s.Value || !scan.Enabled.Contains(s.Feature)) ||
                 mapping.Settings.Any(s => !scan.Features.Any(f => f.Id == s.Feature && f.PublicBooleanSettings.Contains(s.Name))))
                 throw new ArgumentException("Map each contribution to discovered features and public settings on its host.");
+            var required = FeatureDependencies.FromScan(scan).RequiredFeatures(mapping.Features);
             var ids = RequiredPins(scan, mapping.Features);
             var packages = scan.Host.Pins.Where(p => p.Optional && ids.Contains(p.Id)).Select(p => p.Archive).ToArray();
             var expected = scan.Host.Assets.Where(a => packages.Any(p => p.Id == a.PackageId) &&
-                (a.RequiredBy is null || mapping.Features.Contains(a.RequiredBy))).ToArray();
+                (a.RequiredBy is null || required.Contains(a.RequiredBy))).ToArray();
             var assets = expected.Where(a => mapping.Assets.Contains(a.Entry))
                 .Select(a => new { a.PackageId, a.Entry, a.Destination, a.Sha256 }).ToArray();
             if (assets.Length != mapping.Assets.Length || mapping.Assets.Except(assets.Select(a => a.Entry)).Any() ||

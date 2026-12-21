@@ -1,3 +1,5 @@
+import { catalogCheck, requiredFeatures, requiredPins } from './feature-dependencies.js';
+import { suggestContributions, suggestedName } from './manifest-suggestions.js';
 import { protectChanges } from './unsaved.js';
 import { customHosts } from './custom-hosts.js';
 
@@ -66,6 +68,15 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     const target = choices.find(h => h.id === match.primary) ?? choices[0];
     return { group, title: '', target: target?.id ?? match.primary, features: [], assets: [], settings: [] };
   }
+  function optionalPackages(host, roots) {
+    const ids = requiredPins(host, roots);
+    return host.packages.filter(pin => pin.optional && ids.has(pin.id));
+  }
+  function availableAssets(host, roots) {
+    const required = requiredFeatures(host, roots);
+    const optional = optionalPackages(host, roots);
+    return host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || required.has(a.requiredBy)));
+  }
   function hostSummary(host) {
     const name = selection.targets[host.id];
     const pins = host.packages;
@@ -103,9 +114,8 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       }
       function details() {
         const picked = host.features.filter(f => part.features.includes(f.id));
-        const ids = host.requiredPins?.(part.features) ?? new Set(picked.map(f => f.packageId));
-        const optional = host.packages.filter(p => p.optional && ids.has(p.id));
-        const assets = host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || part.features.includes(a.requiredBy)));
+        const optional = optionalPackages(host, part.features);
+        const assets = availableAssets(host, part.features);
         part.assets = part.assets.filter(entry => assets.some(a => a.entry === entry));
         selected.replaceChildren(part.features.length ? p(part.features.join(' · '), 'author-picked') : hint('Choose at least one feature.'));
         extra.replaceChildren(...optional.map(a => hint('Adds ' + a.id + ' ' + a.version)),
@@ -148,6 +158,43 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
   }
 
   const capabilityNames = () => [design.capability, ...design.otherCapabilities];
+  function suggestions(group, parts) {
+    const entries = inventory.flatMap(host => host.features
+      .filter(f => f.packageId && f.manifestId && !f.manifestId.startsWith('cshells:') &&
+        !host.enabled.includes(f.id) && !parts.some(c => c.target === host.id && c.features.includes(f.id)))
+      .map(f => ({ feature: { ...f, target: host.id }, host: selection.targets[host.id],
+        version: host.packages.find(pin => pin.id === f.packageId).version })));
+    if (!entries.length) return null;
+    return button('Suggest contributions', () =>
+      suggestContributions(ui, page, entries, add, 'Add to capability'));
+
+    function add(picks) {
+      controls.markChanged();
+      const names = new Set(design.contributions.map(c => c.title.trim().toLowerCase()));
+      const empty = parts.filter(c => !c.title.trim() && !c.features.length && !c.assets.length && !c.settings.length);
+      const added = [];
+      for (const { feature, host } of picks) {
+        const part = empty.shift() ?? newPart(group);
+        const base = suggestedName(feature);
+        let title = base;
+        for (let n = 1; names.has(title.toLowerCase()); n++) {
+          const suffix = n === 1 ? ' · ' + host.slice(0, 25) : ' ' + n;
+          title = base.slice(0, 60 - suffix.length) + suffix;
+        }
+        names.add(title.toLowerCase());
+        Object.assign(part, { title, target: feature.target, features: [feature.id] });
+        if (!design.contributions.includes(part)) design.contributions.push(part);
+        added.push(part);
+      }
+      if (!capabilityNames()[group].trim()) {
+        const title = suggestedName(picks[0].feature);
+        if (!group) design.capability = title;
+        else design.otherCapabilities[group - 1] = title;
+      }
+      editMapping(added[0]);
+    }
+  }
+
   function capability(group) {
     const parts = design.contributions.filter(c => c.group === group);
     if (editing?.group !== group && capabilityNames()[group].trim() && parts.every(c => c.title.trim() && c.features.length)) {
@@ -166,7 +213,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     });
     const mappings = design.contributions.flatMap((part, i) => part.group === group ? [contribution(part, i)] : []);
     return node('section', { class: 'stack design-capability' },
-      panel('Capability ' + (group + 1), stack(name, group === 0
+      panel('Capability ' + (group + 1), stack(name, suggestions(group, parts), group === 0
         ? field(design, 'description', 'What does it do?', { required: false, maxlength: 300 })
         : actions(remove))),
       mappings, actions(button('Add contribution', () => {
@@ -184,7 +231,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     design.otherCapabilities ??= [];
     design.otherPresets ??= [];
     show(steps.length - 3, 'Map capabilities to hosts', 'A capability is one choice for the user. Add a contribution for each host that needs to change.',
-      stack(panel('What’s already included', ...inventory.map(hostSummary)),
+      stack(panel('What’s already included', ...inventory.map(hostSummary), catalogCheck(ui, inventory.flatMap(h => h.issues ?? []))),
         capabilityNames().map((_, group) => capability(group)),
         actions(button('Add capability', () => {
           design.otherCapabilities.push('');
@@ -199,7 +246,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         for (const part of design.contributions) {
           if (!part.features.length) throw new Error('Choose a feature for each contribution.');
           const host = inventory.find(h => h.id === part.target);
-          const missing = host.assets.find(a => part.features.includes(a.requiredBy) && !part.assets.includes(a.entry));
+          const missing = availableAssets(host, part.features).find(a => a.requiredBy && !part.assets.includes(a.entry));
           if (missing) {
             editMapping(part);
             throw new Error('Include ' + missing.entry + ' for ' + part.title + '.');
@@ -284,8 +331,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         hostSummary(host),
         ...design.contributions.filter(c => c.target === host.id).map(c => stack(node('h3', {}, capabilityNames()[c.group] + ' · ' + c.title),
           p(c.features.join(' · ')),
-          ...host.packages.filter(pin => pin.optional && (host.requiredPins?.(c.features).has(pin.id) ??
-            host.features.some(f => f.packageId === pin.id && c.features.includes(f.id))))
+          ...optionalPackages(host, c.features)
             .map(pin => hint('Adds ' + pin.id + ' ' + pin.version + ' from ' + pin.source)),
           ...c.settings.map(s => hint(s.feature + ' · ' + s.name + ' enabled')),
           ...c.assets.map(entry => hint('Include ' + entry)))),

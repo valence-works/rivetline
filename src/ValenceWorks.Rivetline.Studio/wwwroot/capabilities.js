@@ -40,7 +40,8 @@ export async function capabilityEditor(ui, recreate, use) {
   const save = button('Save capability', persist, 'primary');
   const form = node('div', {}, panel('Identity', node('div', { class: 'stack' }, label('Capability name', title),
     node('div', { class: 'fields' }, label('Identifier', id), label('Version', version)))),
-    panel('Contributions', link('Create contribution', '#/contributions/new'), search, ...rows));
+    panel('Contributions', node('div', { class: 'actions' }, link('Create contribution', '#/contributions/new'),
+      link('Start from package features', '#/explore/features?suggest=true')), search, ...rows));
   page.replaceChildren(form, node('aside', {}, panel(`${app.name} preview`, summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', '#/capabilities', 'button')))));
   let timer, turn = 0, reviewed;

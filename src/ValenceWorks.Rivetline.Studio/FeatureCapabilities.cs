@@ -28,6 +28,8 @@ internal sealed partial class Workspace
         var inventories = targets.ToDictionary(id => id, id => Discovery(id == App.Primary ? selection.ReviewId : null, id));
         if (selection.GraphSha256 != inventories.GetValueOrDefault(App.Primary)?.GraphSha256)
             throw new ArgumentException("The selected package graph changed. Review the packages again.");
+        var graphs = inventories.ToDictionary(pair => pair.Key,
+            pair => FeatureDependencies.FromInventory(App.Targets[pair.Key], pair.Value.Features));
         var drafts = selection.Drafts.Select(draft =>
         {
             var inventory = inventories[draft.Target ?? App.Primary];
@@ -41,10 +43,12 @@ internal sealed partial class Workspace
                 .Select(s => new FeatureSetting(draft.Feature, s.Key, s.Value)).ToArray();
             if (settings.Select(s => s.Name).Except(Names(feature["publicBooleanSettings"]!)).Any())
                 throw new ArgumentException($"Choose public Boolean settings for {draft.Feature}.");
+            var providers = graphs[draft.Target ?? App.Primary].Owners([draft.Feature]);
+            var needsReview = inventory.Packages.Any(p => !p.Staged && providers.Contains(p.Package.Id));
             var binding = new HostBinding(inventory.Host, [draft.Feature],
                 owner.Staged && !owner.Included ? [owner.Package.Id] : [], settings,
-                draft.IncludeAssembly ? [owner.Package.Id] : [], owner.Staged ? null : inventory.ReviewId,
-                owner.Staged ? null : inventory.GraphSha256, pin);
+                draft.IncludeAssembly ? [owner.Package.Id] : [], needsReview ? inventory.ReviewId : null,
+                needsReview ? inventory.GraphSha256 : null, pin);
             var item = new LocalContribution(draft.Id, selection.Version, Label(draft.Title, "contribution"),
                 draft.Description?.Trim(), [], binding);
             CheckContribution(item);

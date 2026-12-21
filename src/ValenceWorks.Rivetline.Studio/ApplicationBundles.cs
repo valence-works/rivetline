@@ -14,7 +14,7 @@ internal sealed record ApplicationTarget(string Name, string Platform, string Ba
 internal sealed record ApplicationVariant(string Name, string? Revision, ApplicationTarget[] Targets, string? Repository = null);
 internal sealed record ApplicationSummary(string Id, string Version, string Name, string Sha256, string PlannerRevision,
     string[] Templates, string[] Presets, string Capability, string[] Contributions, ApplicationVariant[] Variants,
-    string[]? AdditionalCapabilities = null, string[]? HostMappings = null);
+    string[]? AdditionalCapabilities = null, string[]? HostMappings = null, CatalogIssue[]? CatalogIssues = null);
 internal sealed record InstalledBundle(ApplicationSummary Summary, HostTemplate[] Templates, LocalPreset[] Presets)
 {
     internal string PlannerRevision => Summary.PlannerRevision;
@@ -286,10 +286,12 @@ internal sealed partial class Workspace
             var id = (string)c!["id"]!;
             return (string?)App.Labels[id]?["title"] ?? id;
         }).ToArray();
+        var issues = new[] { App.Primary }.Concat(App.AdditionalTargets?.Keys.AsEnumerable() ?? [])
+            .SelectMany(id => Discovery(null, id).Issues).ToArray();
         var summary = new ApplicationSummary(manifest.Id, manifest.Version, manifest.Name, digest, manifest.PlannerRevision,
             templates, [App.Name, .. manifest.Presets.Select(p => p.Name)], App.Capability,
             [.. contributions, .. Contributions().Select(c => c.Title)], variants.ToArray(),
-            LocalCapabilities().Select(c => c.Title).ToArray(), LocalMappings().Select(m => m.Name).ToArray());
+            LocalCapabilities().Select(c => c.Title).ToArray(), LocalMappings().Select(m => m.Name).ToArray(), issues);
         return new(summary, manifest.Templates, Definitions());
 
         async Task ValidateVariantAsync(HostPair? pair)
