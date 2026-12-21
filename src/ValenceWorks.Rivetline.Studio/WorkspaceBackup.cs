@@ -37,7 +37,7 @@ internal sealed partial class Workspace
                 var sources = PackageSources().ToArray();
                 var bases = BaseImages().Where(image => !image.BuiltIn).ToArray();
                 var recipes = Editions().ToArray();
-                var reviews = recipes.Select(recipe => recipe.DependencyReviewId).Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
+                var reviews = recipes.SelectMany(Images).Select(image => image.DependencyReviewId).Concat(Contributions().Select(c => c.Mapping?.ReviewId)).OfType<Guid>().Distinct()
                     .Select(GetDependencyReview).ToArray();
                 using var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
                 var archives = new List<BackupArchive>();
@@ -60,7 +60,9 @@ internal sealed partial class Workspace
                     }
                 }
 
-                var manifest = new WorkspaceBackup(1, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
+                // V1 readers would silently discard the additional outputs.
+                var version = recipes.Any(recipe => recipe.ImageName is not null) ? 2 : 1;
+                var manifest = new WorkspaceBackup(version, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
                     archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray(),
                     CanManageTemplates ? Preferences() : null, SavedHosts());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
@@ -180,7 +182,7 @@ internal sealed partial class Workspace
 
     private void ValidateBackup(WorkspaceBackup backup)
     {
-        if (backup.SchemaVersion != 1)
+        if (backup.SchemaVersion is not (1 or 2))
             throw new ArgumentException("This Studio version does not support the backup format.");
         if (backup.Bases is null || backup.Sources is null || backup.Recipes is null || backup.SourceRules is null ||
             backup.Reviews is null || backup.Archives is null || backup.StockImage is null || !IsExactPackage(backup.Sample))
@@ -207,8 +209,8 @@ internal sealed partial class Workspace
         foreach (var source in sources.Values)
             ValidateBackupSource(source);
 
-        if ((backup.StockImage != BaseImage && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.BaseId == Guid.Empty)) ||
-            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.Any(recipe => recipe.Composition is null && recipe.SourceId == Guid.Empty)))
+        if ((backup.StockImage != BaseImage && backup.Recipes.SelectMany(Images).Any(recipe => recipe.BaseId == Guid.Empty)) ||
+            (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.SelectMany(Images).Any(recipe => recipe.SourceId == Guid.Empty)))
             throw new ArgumentException("The backup uses a different built-in base or sample package. Import it with the matching Studio version.");
         bases.Add(Guid.Empty, StockBase);
         sources.Add(Guid.Empty, SampleSource);
@@ -248,38 +250,44 @@ internal sealed partial class Workspace
                 ValidateComposition(intent);
                 if ((intent.HostPair is null ? recipe.Platform != PrimaryRecipe.Platform : !Platforms.Contains(recipe.Platform)) || recipe.BaseId != Guid.Empty || recipe.SourceId != Guid.Empty ||
                     recipe.HelloEnabled || recipe.Packages is not null || recipe.DependencyReviewId is not null ||
-                    recipe.ShellsJson is not null || recipe.Startup is not null)
+                    recipe.ShellsJson is not null || recipe.Startup is not null || recipe.ImageName is not null || recipe.AdditionalImages is not null)
                     throw new ArgumentException("Invalid application recipe in backup.");
                 continue;
             }
-            if (!bases.TryGetValue(recipe.BaseId, out var image) || !image.Platforms.Contains(recipe.Platform) ||
-                !sources.TryGetValue(recipe.SourceId, out var source))
-                throw new ArgumentException($"Recipe '{recipe.Name}' refers to an unavailable base image, platform, or package source.");
-            var requested = recipe.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
-            ValidatePackageSelection(requested);
-            if (recipe.ShellsJson is not null)
+            if (recipe.AdditionalImages is not null && recipe.ImageName is null ||
+                backup.SchemaVersion == 1 && recipe.ImageName is not null)
+                throw new ArgumentException("Invalid named images in the workspace backup.");
+            foreach (var target in Images(recipe))
             {
-                using var document = JsonDocument.Parse(recipe.ShellsJson);
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
-                    throw new ArgumentException($"Recipe '{recipe.Name}' has invalid shell settings.");
-            }
+                if (!bases.TryGetValue(target.BaseId, out var image) || !image.Platforms.Contains(target.Platform) ||
+                    !sources.TryGetValue(target.SourceId, out var source))
+                    throw new ArgumentException($"Recipe '{recipe.Name}' refers to an unavailable base image, platform, or package source.");
+                var requested = target.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
+                ValidatePackageSelection(requested);
+                if (target.ShellsJson is not null)
+                {
+                    using var document = JsonDocument.Parse(target.ShellsJson);
+                    if (document.RootElement.ValueKind != JsonValueKind.Object)
+                        throw new ArgumentException($"Recipe '{recipe.Name}' has invalid shell settings.");
+                }
 
-            var baked = requested.Select(package => package.Id);
-            if (recipe.DependencyReviewId is { } reviewId)
-            {
-                if (!reviews.TryGetValue(reviewId, out var review) ||
-                    !ReviewMatches(review, recipe.BaseId, recipe.SourceId, recipe.Platform, requested))
-                    throw new ArgumentException($"Recipe '{recipe.Name}' is missing its approved dependency review.");
-                baked = review.Packages.Select(package => package.Id);
-            }
-            else if (source.Kind == FeedKind.Offline && !source.BuiltIn && requested.Any(package =>
-                !archives.ContainsKey(new BackupArchive(BackupArchiveKind.Source, source.Id, package, "").EntryPath)))
-                throw new ArgumentException($"Recipe '{recipe.Name}' is missing a package from its upload source.");
+                var baked = requested.Select(package => package.Id);
+                if (target.DependencyReviewId is { } reviewId)
+                {
+                    if (!reviews.TryGetValue(reviewId, out var review) ||
+                        !ReviewMatches(review, target.BaseId, target.SourceId, target.Platform, requested))
+                        throw new ArgumentException($"Recipe '{recipe.Name}' is missing its approved dependency review.");
+                    baked = review.Packages.Select(package => package.Id);
+                }
+                else if (source.Kind == FeedKind.Offline && !source.BuiltIn && requested.Any(package =>
+                    !archives.ContainsKey(new BackupArchive(BackupArchiveKind.Source, source.Id, package, "").EntryPath)))
+                    throw new ArgumentException($"Recipe '{recipe.Name}' is missing a package from its upload source.");
 
-            if (recipe.Startup is { } startup)
-            {
-                ValidateBackupStartup(startup, sources);
-                ValidateStartup(image, startup, baked);
+                if (target.Startup is { } startup)
+                {
+                    ValidateBackupStartup(startup, sources);
+                    ValidateStartup(image, startup, baked);
+                }
             }
         }
     }

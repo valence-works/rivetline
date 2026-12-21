@@ -1,4 +1,4 @@
-// The same frame is used by the profile planner and single-image editor.
+// The same frame is used by the profile planner and manual recipe editor.
 // Moving between steps reuses the live controls so Back never saves a draft.
 export function journey({ node, heading, view }, step, title, description, ...children) {
   const names = ['Starting point', 'Customize', 'Review'];

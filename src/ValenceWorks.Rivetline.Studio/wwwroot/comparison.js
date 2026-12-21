@@ -8,7 +8,8 @@ function keysOf(before, after) {
 }
 
 // Compare the saved intent before the resulting hashes. Do not display arbitrary shell configuration or feed URLs.
-function settingChanges(a, b) {
+function settingChanges(prior, current) {
+  const a = prior.edition, b = current.edition;
   const changes = [];
   function check(name, from, to) {
     if (from !== to) changes.push({ name, from, to });
@@ -18,15 +19,25 @@ function settingChanges(a, b) {
   const pins = items => (items ?? []).map(item => item.id + ' ' + item.version).sort().join(', ') || 'None';
   check('Recipe name', a.name, b.name);
   if (!a.composition && !b.composition) {
-    check('Shell configuration', shell(a), shell(b));
-    if (a.shellsJson && b.shellsJson && a.shellsJson !== b.shellsJson)
-      check('Custom shell settings', 'Previous configuration', 'Configuration changed');
-    if (!a.shellsJson && !b.shellsJson && typeof a.helloEnabled === 'boolean' && typeof b.helloEnabled === 'boolean')
-      check('Hello endpoint', enabled(a.helloEnabled), enabled(b.helloEnabled));
-    check('Resolve dependencies', enabled(a.dependencyReviewId), enabled(b.dependencyReviewId));
-    check('Startup packages', pins(a.startup?.packages), pins(b.startup?.packages));
-    const feeds = edition => edition.startup?.feeds.map(feed => feed.name).join(', ') || 'None';
-    check('Startup feeds', feeds(a), feeds(b));
+    const named = a.imageName || b.imageName;
+    const images = ({ edition, receipt }) => byKey([edition, ...(edition.additionalImages ?? [])],
+      image => image === edition ? edition.imageName ?? (named ? receipt.targets[0]?.name : '') : image.name);
+    const before = images(prior), after = images(current);
+    for (const name of keysOf(before, after)) {
+      const a = before.get(name), b = after.get(name);
+      // The receipt comparison already reports added and removed targets.
+      if (!a || !b) continue;
+      const imageChange = (label, from, to) => check(name ? name + ' · ' + label : label, from, to);
+      imageChange('Shell configuration', shell(a), shell(b));
+      if (a.shellsJson && b.shellsJson && a.shellsJson !== b.shellsJson)
+        imageChange('Custom shell settings', 'Previous configuration', 'Configuration changed');
+      if (!a.shellsJson && !b.shellsJson && typeof a.helloEnabled === 'boolean' && typeof b.helloEnabled === 'boolean')
+        imageChange('Hello endpoint', enabled(a.helloEnabled), enabled(b.helloEnabled));
+      imageChange('Resolve dependencies', enabled(a.dependencyReviewId), enabled(b.dependencyReviewId));
+      imageChange('Startup packages', pins(a.startup?.packages), pins(b.startup?.packages));
+      const feeds = edition => edition.startup?.feeds.map(feed => feed.name).join(', ') || 'None';
+      imageChange('Startup feeds', feeds(a), feeds(b));
+    }
   } else {
     const preset = c => c?.localPreset ?? c?.preset ?? 'Manual';
     check('Preset', preset(a.composition), preset(b.composition));
@@ -154,7 +165,7 @@ function showComparison(ui, build, previous, content, compareWith) {
   const result = node('div', { class: 'comparison', 'aria-live': 'polite' });
   function compare() {
     const prior = previous[pick.selectedIndex];
-    const changes = [...settingChanges(prior.edition, build.edition), ...receiptChanges(prior.receipt, build.receipt)];
+    const changes = [...settingChanges(prior, build), ...receiptChanges(prior.receipt, build.receipt)];
     const left = prior.receipt, right = build.receipt;
     const comparable = left.lockSha256 && right.lockSha256;
     const sameLock = comparable && left.lockSha256 === right.lockSha256;

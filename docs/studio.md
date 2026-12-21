@@ -130,6 +130,17 @@ In an empty workspace, **Recipes** offers a guided [Hello sample](#start-with-th
 
 On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host definitions, host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
 
+### Build several images from one manual recipe
+
+Open **Recipes**, select an existing manual recipe and choose **Edit recipe → Add image**. You can also add images while creating a new recipe. Studio keeps the first image’s settings and suggests a name from the recipe name.
+
+1. Give each image a unique output name, such as `backend` or `studio`. Use **Edit** beside an image to switch between them. Changes stay in the draft.
+2. Choose a pinned base, platform, package source and at least one package for each image. Configure dependency resolution, startup packages and shell settings separately for each host. Manual images use the standard CShells host layout. For custom paths or capability mappings, use [Application Designer](#create-an-application-from-base-images-and-feeds).
+3. Select **Review recipe** and approve each requested NuGet resolution. Save the recipe, then select **Review build → Build 2 images** for a pair. **Remove** affects only the draft until you save it. Previous builds keep their original outputs.
+4. Download the two OCI archives, one shared lock and one build receipt. The CI bundle replays the full recipe. When local registry publishing is enabled, **Build & Push** offers a separate repository for each image.
+
+Existing single-image recipes keep their original format. Backups with named images use schema version 2 so older versions of Studio reject them before they can lose an output. This version still imports version 1 backups.
+
 ## Application bundles
 
 Use **Administration → Application** to add an application to a generic local Studio. An application ZIP carries its own templates, presets, capabilities, contributions, host mappings, package archives and build contexts. A base can travel inside the ZIP as an OCI layout or be referenced by an immutable registry digest. Installing leaves your manual recipes, connections and build history in place.

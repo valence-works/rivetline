@@ -9,11 +9,14 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record EditionInput(string Name, string Platform, bool HelloEnabled,
     Guid? BaseId = null, Guid? SourceId = null, IReadOnlyList<PackageSelection>? Packages = null, string? ShellsJson = null,
-    Guid? DependencyReviewId = null, StartupInput? Startup = null, Composition? Composition = null);
+    Guid? DependencyReviewId = null, StartupInput? Startup = null, Composition? Composition = null,
+    string? ImageName = null, IReadOnlyList<ManualImageInput>? AdditionalImages = null, string? PreviousImageName = null);
 internal sealed record EditionName(string Name);
 internal sealed record Edition(Guid Id, string Name, string Platform, bool HelloEnabled,
     Guid BaseId = default, Guid SourceId = default, IReadOnlyList<PackageSelection>? Packages = null,
-    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null, Composition? Composition = null);
+    string? ShellsJson = null, bool Archived = false, Guid? DependencyReviewId = null, StartupProfile? Startup = null, Composition? Composition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ImageName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ManualImage>? AdditionalImages = null);
 internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
@@ -72,11 +75,11 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             throw new ArgumentException("Restore this recipe before creating a variant.");
         if (original.Composition is { } intent)
             return Create(new EditionInput(name, original.Platform, false, Composition: intent with { Approval = null }));
-        return Create(new EditionInput(name, original.Platform, original.HelloEnabled,
-            original.BaseId, original.SourceId, original.Packages, original.ShellsJson, original.DependencyReviewId,
-            original.Startup is { } startup ? new StartupInput(true, startup.Feeds.Select(feed =>
-                new StartupFeedInput(feed.Id, feed.CredentialVariable, feed.Connected ? null : feed.Name,
-                    feed.Connected ? null : feed.ServiceIndex)).ToArray(), startup.Packages) : null));
+        var images = Images(original).Select(image => image.Copy()).ToArray();
+        var first = images[0];
+        return Create(new EditionInput(name, first.Platform, first.HelloEnabled, first.BaseId, first.SourceId,
+            first.Packages, first.ShellsJson, first.DependencyReviewId, first.Startup,
+            ImageName: original.ImageName, AdditionalImages: images[1..]));
     }
 
     internal Edition GetEdition(Guid id) => Read<Edition>(EditionPath(id));
@@ -111,7 +114,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         if (recipe.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
-        IEnumerable<string> targets = [TargetName(recipe.Name)];
+        IEnumerable<string> targets = Images(recipe).Select(image => image.Name);
         try
         {
             if (recipe.Composition is null && approval is not null)
@@ -288,13 +291,28 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         var input = Input(build.Id);
         if (edition.Composition is not null)
             return Path.Combine(input, "recipe.json");
-        var context = Directory.CreateDirectory(Path.Combine(input, "context")).FullName;
-        var feed = Directory.CreateDirectory(Path.Combine(input, "feed")).FullName;
+        var images = Images(edition);
+        var targets = new List<object>();
+        foreach (var image in images)
+            targets.Add(await StageImageAsync(image, input, images.Length > 1, progress, token));
+        var recipe = Path.Combine(input, "recipe.json");
+        Write(recipe, new { schemaVersion = 1, application = new { id = edition.Id.ToString("D") }, targets });
+        return recipe;
+    }
+
+    private async Task<object> StageImageAsync(ManualImage target, string input, bool multiple,
+        IProgress<DistributionBuildProgress> progress, CancellationToken token)
+    {
+        var contextPath = multiple ? $"contexts/{target.Name}" : "context";
+        var feedPath = multiple ? $"feeds/{target.Name}" : "feed";
+        var inventoryPath = multiple ? $"inventories/{target.Name}.json" : "inventory.json";
+        var context = Directory.CreateDirectory(Path.Combine(input, contextPath)).FullName;
+        var feed = Directory.CreateDirectory(Path.Combine(input, feedPath)).FullName;
         File.Copy(Path.Combine(sample, "Dockerfile"), Path.Combine(context, "Dockerfile"));
-        var image = GetBase(edition.BaseId);
+        var image = GetBase(target.BaseId);
         string? baseLayout = null;
         var packages = new List<object>();
-        if (edition.DependencyReviewId is { } reviewId)
+        if (target.DependencyReviewId is { } reviewId)
         {
             var review = GetDependencyReview(reviewId);
             foreach (var package in review.Packages)
@@ -307,55 +325,45 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         }
         else
         {
-            var source = GetSource(edition.SourceId);
-            foreach (var package in edition.Packages ?? [SamplePackage])
+            var source = GetSource(target.SourceId);
+            foreach (var package in target.Packages ?? [SamplePackage])
             {
                 var archive = Path.Combine(feed, package.FileName);
                 File.Copy(await AcquirePackageAsync(source, package, token), archive);
                 packages.Add(new { package.Id, package.Version, hash = HashPackage(archive) });
             }
         }
-        Write(Path.Combine(input, "inventory.json"), new
+        Write(Path.Combine(input, inventoryPath), new
         {
             schemaVersion = "2.0",
             packages
         });
-        File.WriteAllText(Path.Combine(context, "shells.json"), edition.ShellsJson ?? HelloShells(edition.HelloEnabled));
-        if (edition.Startup is { } startup)
+        File.WriteAllText(Path.Combine(context, "shells.json"), target.ShellsJson ?? HelloShells(target.HelloEnabled));
+        if (target.Startup is { } startup)
             StageStartup(context, startup);
-        if (edition.DependencyReviewId is not null || edition.Startup is not null)
+        if (target.DependencyReviewId is not null || target.Startup is not null)
         {
-            baseLayout = "base";
-            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, TargetName(edition.Name)));
-            await CaptureBaseAsync(image.Reference, input, token);
+            baseLayout = multiple ? $"bases/{target.Name}" : "base";
+            progress.Report(new DistributionBuildProgress(DistributionBuildPhase.BaseResolution, target.Name));
+            await CaptureBaseAsync(image.Reference, input, baseLayout, target.Name, token);
         }
-        var recipe = Path.Combine(input, "recipe.json");
-        Write(recipe, new
+        return new
         {
-            schemaVersion = 1,
-            application = new { id = edition.Id.ToString("D") },
-            targets = new[]
-            {
-                new
-                {
-                    name = TargetName(edition.Name), platform = edition.Platform, baseImage = image.Reference, context = "context", baseLayout,
-                    packageInventory = "inventory.json", packageFeed = "feed", allowPrerelease = true
-                }
-            }
-        });
-        return recipe;
+            name = target.Name, platform = target.Platform, baseImage = image.Reference, context = contextPath, baseLayout,
+            packageInventory = inventoryPath, packageFeed = feedPath, allowPrerelease = true
+        };
     }
 
-    private static async Task CaptureBaseAsync(string reference, string input, CancellationToken token)
+    private static async Task CaptureBaseAsync(string reference, string input, string layout, string target, CancellationToken token)
     {
         try
         {
             // Preserve a multi-platform index and its original digest for strict replay.
-            await Command.RunAsync("regctl", ["image", "copy", reference, "ocidir://base:pinned"], input, token);
+            await Command.RunAsync("regctl", ["image", "copy", reference, $"ocidir://{layout}:pinned"], input, token);
         }
         catch (CommandFailure failure)
         {
-            throw new DistributionBuildException(new DistributionBuildFailure(DistributionBuildPhase.BaseResolution, null,
+            throw new DistributionBuildException(new DistributionBuildFailure(DistributionBuildPhase.BaseResolution, target,
                 DistributionFailureCategory.Integrity, "Could not copy the pinned base image for offline replay. Check registry access and platform availability.",
                 failure.ExitCode));
         }
@@ -411,49 +419,14 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 CheckReference(intent);
                 if (input.Platform != CompositionPlatform(intent.HostPair) || input.HelloEnabled || input.BaseId is not null ||
                     input.SourceId is not null || input.Packages is not null || input.ShellsJson is not null ||
-                    input.Startup is not null || input.DependencyReviewId is not null)
+                    input.Startup is not null || input.DependencyReviewId is not null || input.ImageName is not null ||
+                    input.AdditionalImages is not null || input.PreviousImageName is not null)
                     throw new ArgumentException("Use only preset composition inputs for this preset.");
                 var composed = new Edition(id, name, input.Platform, false, Composition: intent);
                 Write(EditionPath(id), composed);
                 return composed;
             }
-            var image = GetBase(input.BaseId ?? current?.BaseId ?? Guid.Empty);
-            var source = GetSource(input.SourceId ?? current?.SourceId ?? Guid.Empty);
-            if (!image.Platforms.Contains(input.Platform) || image.Archived && current?.BaseId != image.Id)
-                throw new ArgumentException("Choose an available base image that supports the target platform.");
-            if (source.Archived && current?.SourceId != source.Id)
-                throw new ArgumentException("Choose an active package source.");
-            var requested = input.Packages ?? (source.BuiltIn ? [SamplePackage] : []);
-            ValidatePackageSelection(requested);
-            var existing = current?.SourceId == source.Id ? current.Packages ?? (source.BuiltIn ? [SamplePackage] : []) : [];
-            if (source.Archived && requested.Any(package => !existing.Any(candidate => SamePackage(candidate, package))))
-                throw new ArgumentException("Restore this package source before selecting more packages from it.");
-            if (source.Kind == FeedKind.Offline)
-            {
-                var available = Packages(source.Id);
-                if (requested.Any(package => !available.Any(candidate => SamePackage(candidate, package))
-                    && !(PackageInTrash(source, package) && existing.Any(candidate => SamePackage(candidate, package)))))
-                    throw new ArgumentException("Choose package versions available in this upload source. Restore deleted versions to use them in new recipes.");
-            }
-            var shells = input.ShellsJson?.Trim();
-            if (!string.IsNullOrEmpty(shells))
-            {
-                using var document = JsonDocument.Parse(shells);
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
-                    throw new ArgumentException("Shell settings must be a JSON object.");
-            }
-            var saved = new Edition(id, name, input.Platform, input.HelloEnabled, image.Id, source.Id, requested,
-                string.IsNullOrEmpty(shells) ? null : shells, current?.Archived ?? false, input.DependencyReviewId ?? current?.DependencyReviewId);
-            var review = saved.DependencyReviewId is { } reviewId ? GetDependencyReview(reviewId) : null;
-            if (review is not null && !ReviewMatches(review, image.Id, source.Id, input.Platform, requested))
-                throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
-            if (review is not null)
-                foreach (var reviewSource in review.Packages.Select(package => package.SourceId).Distinct())
-                    GetSource(reviewSource);
-            var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup, current?.Startup);
-            if (startup is not null)
-                ValidateStartup(image, startup, review?.Packages.Select(package => package.Id) ?? requested.Select(package => package.Id));
-            saved = saved with { Startup = startup };
+            var saved = SaveManualImages(id, name, input, current);
             Write(EditionPath(id), saved);
             return saved;
         }
