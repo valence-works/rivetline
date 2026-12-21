@@ -17,6 +17,11 @@ public sealed class CoreFeature : IShellFeature
             {
                 await next(context);
             }
+            catch (DependencyResolutionException error)
+            {
+                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await context.Response.WriteAsJsonAsync(new { error = error.Message, canSearch = error.CanSearch });
+            }
             catch (Exception error) when (error is ArgumentException or BadHttpRequestException or JsonException)
             {
                 context.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -47,6 +52,8 @@ public sealed class CoreFeature : IShellFeature
         api.MapPost("/dependency-source-rules", (SourceRule[] rules, Workspace workspace) => workspace.SaveSourceRules(rules));
         api.MapPost("/dependency-reviews", (DependencyRequest request, Workspace workspace, CancellationToken token) =>
             workspace.ReviewDependenciesAsync(request, token));
+        api.MapPost("/dependency-reviews/search", (DependencySearch search, Workspace workspace, CancellationToken token) =>
+            workspace.ReviewDependenciesAsync(search.Request, token, search.AdditionalSourceIds ?? []));
         api.MapGet("/dependency-reviews/{id:guid}", (Guid id, Workspace workspace) => workspace.GetDependencyReview(id));
         api.MapGet("/bases", (Workspace workspace) => workspace.BaseImages());
         api.MapPost("/bases", (BaseImageInput input, Workspace workspace) => workspace.RegisterBase(input));

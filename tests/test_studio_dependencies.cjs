@@ -21,6 +21,7 @@ async function verify(page, origin, cloud) {
   const errors = [];
   const reviews = [];
   const saves = [];
+  const searches = [];
   let rules = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(15000);
@@ -39,8 +40,14 @@ async function verify(page, origin, cloud) {
       }
       if (path === 'dependency-reviews') {
         reviews.push(body);
-        if (!rules.length) return route.fulfill({ status: 400, json: { error: 'No trusted source for Public.Shared.' } });
+        if (!rules.length) return route.fulfill({ status: 400, json: { error: 'No trusted source for Public.Shared.', canSearch: true } });
         return route.fulfill({ json: { id: 'approval-' + reviews.length, request: body, packages } });
+      }
+      if (path === 'dependency-reviews/search') {
+        searches.push(body);
+        if (!body.additionalSourceIds.includes('public'))
+          return route.fulfill({ status: 400, json: { error: 'Still missing Public.Shared.', canSearch: true } });
+        return route.fulfill({ json: { id: 'recovered', request: body.request, packages } });
       }
       if (path === 'editions') {
         saves.push(body);
@@ -121,6 +128,37 @@ async function verify(page, origin, cloud) {
   await page.getByText('Review resolved packages').waitFor();
   assert.equal(reviews.length, 4, 'Source edits must require a fresh resolution for unapproved packages.');
   assert.equal(saves.length, 1);
+
+  // The first image has a pending review. Resolve only the second and approve each independently.
+  rules = [];
+  await click('Back');
+  await click('Add image');
+  await page.getByLabel('Image name').fill('studio');
+  await page.getByLabel('Include Contoso.Tools').check();
+  await click('Review recipe');
+  const studio = page.getByRole('region', { name: 'studio', exact: true });
+  const first = page.getByRole('region', { name: 'demo', exact: true });
+  await studio.getByRole('heading', { name: 'Resolution failed for studio' }).waitFor();
+  assert.equal(await first.getByRole('alert').count(), 0);
+  assert.equal(await studio.getByLabel('NuGet.org').isChecked(), false);
+  await fit();
+  await click('Find missing packages');
+  await studio.getByText('Still missing Public.Shared.').waitFor();
+  await studio.getByLabel('NuGet.org').check();
+  await click('Find missing packages');
+  await studio.getByRole('heading', { name: 'Review resolved packages for studio' }).waitFor();
+  assert.deepEqual(searches, [[], ['public']].map(additionalSourceIds => ({ request: reviews[4], additionalSourceIds })));
+  assert.equal(reviews.length, 5);
+  assert.deepEqual(rules, []);
+  await studio.getByRole('button', { name: 'Approve resolution' }).click();
+  await studio.getByText('22 packages approved for studio').waitFor();
+  assert(await page.getByText('Save recipe').isHidden());
+  await first.getByRole('button', { name: 'Approve resolution' }).click();
+  await click('Save recipe');
+  await page.getByText('Choose a unique name.').waitFor();
+  assert.equal(saves[1].dependencyReviewId, 'approval-4');
+  assert.equal(saves[1].additionalImages[0].dependencyReviewId, 'recovered');
+  assert.deepEqual(saves[1].additionalImages[0].packages, [root]);
   assert.deepEqual(errors, []);
 }
 

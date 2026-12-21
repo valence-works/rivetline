@@ -164,7 +164,7 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .status.pushed, .status.verified, .status.passed, .status.active { background: var(--accent-soft); color: var(--accent-text); }
 .status.failed, .status.interrupted { background: var(--error-bg); color: var(--error); }
 .pills > p { overflow-wrap: anywhere; }
-.status.waiting, .status.running, .status.queued { background: var(--warning-bg); color: var(--warning); }
+.status.draft, .status.waiting, .status.running, .status.queued { background: var(--warning-bg); color: var(--warning); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, .39fr); gap: 1rem; align-items: start; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; margin-top: .85rem; }
 .field { display: grid; gap: .4rem; min-width: 0; font-size: .8375rem; font-weight: 500; }

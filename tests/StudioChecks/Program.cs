@@ -60,6 +60,8 @@ try
     await CheckApplicationTargetsAsync();
     Console.WriteLine("Passed opt-in host mappings and legacy application profile serialization.");
 
+    await CheckManualImagesAsync();
+    Console.WriteLine("Passed manual image editing, draft build guards, backup, Trash and hosted platform policy.");
     await CheckHostDefinitionsAsync();
     Console.WriteLine("Passed host library, backup, dependency boundaries, stale edits and Trash.");
     await CheckApplicationBundlesAsync();
@@ -297,6 +299,101 @@ async Task CheckApplicationTargetsAsync()
         }
         catch (ArgumentException e) when (e.Message.Contains("predates saved package dependencies")) { }
     }
+}
+
+async Task CheckManualImagesAsync()
+{
+    WebApplication Local(string name)
+    {
+        var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, name);
+        return StudioHosting.Build(builder);
+    }
+
+    await using var worker = Local("manual-images");
+    var workspace = worker.Services.GetRequiredService<Workspace>();
+    var input = new EditionInput("My service", "linux/amd64", true);
+    var single = workspace.Create(input);
+    await using var legacy = workspace.ExportWorkspace(default);
+    var otherBase = workspace.RegisterBase(new("Second host", Workspace.BaseImage, ["linux/arm64"]));
+    var feedId = Guid.NewGuid();
+    var startup = new StartupInput(true, [new(feedId, null, "Deploy", "https://example.test/nuget/index.json")],
+        [new(feedId, "Deploy.Package", "1.0.0")]);
+    var second = new ManualImageInput("portal", "linux/arm64", false, otherBase.Id, Guid.Empty, null, "{}", null, startup);
+    var pair = input with { ImageName = "api", AdditionalImages = [second] };
+    var saved = workspace.Save(single.Id, pair);
+    Check(saved.Id == single.Id && saved.HelloEnabled && saved.Startup is null &&
+        saved.AdditionalImages?.Single().Startup?.Feeds.Single().Id == feedId, "Keep independent startup settings");
+    Reject<ArgumentException>(() => workspace.Save(single.Id, input));
+    foreach (var invalid in new[] { "api", "../bad", "A", "", new string('a', 64) })
+        Reject<ArgumentException>(() => workspace.Save(single.Id, pair with { AdditionalImages = [second with { Name = invalid }] }));
+    Reject<ArgumentException>(() => workspace.Save(single.Id, pair with { AdditionalImages = [second with { Platform = "linux/amd64" }] }));
+    Reject<ArgumentException>(() => workspace.Save(single.Id, pair with { AdditionalImages = [second with { ShellsJson = "[]" }] }));
+    Check(workspace.GetEdition(single.Id).AdditionalImages?.Single().Name == "portal", "Rejected edits are atomic");
+
+    var copy = workspace.Duplicate(saved.Id, "Another service");
+    Check(copy.ImageName == "api" && copy.AdditionalImages?.Single().Startup?.Feeds.Single().Id == feedId,
+        "A variant preserves the complete set of named images");
+    await using var backup = workspace.ExportWorkspace(default);
+    await using var target = Local("manual-restore");
+    var restored = target.Services.GetRequiredService<Workspace>();
+    Check((await restored.ImportWorkspaceAsync(backup, default)).Recipes == 2, "Restore multi-image recipes");
+    backup.Position = 0;
+    Check((await restored.ImportWorkspaceAsync(backup, default)).Recipes == 0, "Multi-image restore is idempotent");
+    var image = restored.GetEdition(saved.Id).AdditionalImages!.Single();
+    Check(image.BaseId == otherBase.Id && image.Startup?.Packages.Single().Id == "Deploy.Package", "Restore second image settings");
+    restored.ArchiveBase(otherBase.Id, true);
+    var plan = restored.PreviewTrashDeletion(new(false, [new(TrashItemKind.BaseImage, otherBase.Id)]));
+    Check(plan.Entries.Single().BlockedBy?.Contains(saved.Name) == true, "Protect bases used only by secondary images");
+
+    var remaining = workspace.Save(saved.Id, new(saved.Name, second.Platform, false, second.BaseId, second.SourceId,
+        ShellsJson: second.ShellsJson, ImageName: "web", AdditionalImages: [], PreviousImageName: second.Name));
+    Check(remaining.ImageName == "web" && remaining.Startup?.Feeds.Single().Id == feedId && remaining.AdditionalImages is null,
+        "Removing the first image keeps the renamed second image's settings");
+    await using var oldTarget = Local("manual-v1");
+    var oldWorkspace = oldTarget.Services.GetRequiredService<Workspace>();
+    Check((await oldWorkspace.ImportWorkspaceAsync(legacy, default)).Recipes == 1 &&
+        oldWorkspace.Editions().Single().ImageName is null, "Restore unnamed single-image backups");
+
+    await using var cloud = StudioHosting.Build(Builder(cloud: true));
+    var hosted = cloud.Services.GetRequiredService<CloudWorkspaceAccess>().Open(Guid.NewGuid(), null);
+    var mixed = hosted.Create(pair with { AdditionalImages = [second with { BaseId = Guid.Empty, Startup = null }] });
+    Reject<ArgumentException>(() => hosted.HostedBuildEdition(mixed.Id));
+    hosted.Save(mixed.Id, pair with { AdditionalImages = [second with { BaseId = Guid.Empty, Platform = "linux/amd64", Startup = null }] });
+    Check(hosted.HostedBuildEdition(mixed.Id).AdditionalImages?.Count == 1, "Validate cloud policy for all manual images");
+
+    // A draft is a per-image request for resolution, even when only a secondary image is pending.
+    var pending = pair with { Name = "Incomplete", AdditionalImages = [second with { PendingTargetFramework = "net9.0" }] };
+    var draft = workspace.Create(pending);
+    Check(draft.IsDraft && draft.PendingTargetFramework is null, "A pending secondary image blocks the entire recipe");
+    try
+    {
+        await workspace.QueueBuildAsync(draft.Id, null, default);
+        throw new InvalidOperationException("Queued an unresolved recipe");
+    }
+    catch (ArgumentException e) when (e.Message.Contains("portal") && e.Message.Contains("draft")) { }
+    Check(workspace.Builds(draft.Id).Count == 0, "Draft rejection happens before build allocation");
+    Reject<ArgumentException>(() => workspace.Save(draft.Id, pair with { Name = draft.Name }));
+    Reject<ArgumentException>(() => workspace.Create(input with { Name = "Broken", PendingTargetFramework = "invalid" }));
+    Reject<ArgumentException>(() => workspace.Create(input with { Name = "Contradictory", PendingTargetFramework = "net10.0",
+        DependencyReviewId = Guid.NewGuid() }));
+    var duplicate = workspace.Duplicate(draft.Id, "Still incomplete");
+    Check(duplicate.IsDraft && duplicate.AdditionalImages?.Single().PendingTargetFramework == "net9.0",
+        "Variants preserve outstanding dependency reviews");
+    var singleDraft = workspace.Create(input with { Name = "Single draft", PendingTargetFramework = "net8.0" });
+    Check(workspace.Duplicate(singleDraft.Id, "Copy draft").PendingTargetFramework == "net8.0", "Primary draft survives duplication");
+    await using var draftBackup = workspace.ExportWorkspace(default);
+    await using var draftDestination = Local("manual-draft-restore");
+    var destination = draftDestination.Services.GetRequiredService<Workspace>();
+    await destination.ImportWorkspaceAsync(draftBackup, default);
+    Check(destination.GetEdition(draft.Id).IsDraft && destination.GetEdition(singleDraft.Id).PendingTargetFramework == "net8.0" &&
+        destination.GetEdition(draft.Id).AdditionalImages!.Single().Startup!.Feeds.Single().Id == feedId,
+        "Backups preserve draft state, target frameworks and startup configuration");
+    var archives = workspace.Save(singleDraft.Id, input with { Name = singleDraft.Name, SelectedArchivesOnly = true });
+    Check(!archives.IsDraft, "Only an explicit choice switches a draft to selected archives");
+    var cloudDraft = hosted.Create(pending with { AdditionalImages = [second with { BaseId = Guid.Empty,
+        Platform = "linux/amd64", Startup = null, PendingTargetFramework = "net10.0" }] });
+    Reject<ArgumentException>(() => hosted.HostedBuildEdition(cloudDraft.Id));
 }
 
 async Task CheckHostDefinitionsAsync()

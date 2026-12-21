@@ -263,3 +263,39 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .host-facts { grid-template-columns: 10rem minmax(0, 1fr); align-items: baseline; }
   .host-facts dd + dt { margin-top: 0; }
 }
+
+/* Manual recipes keep one set of image inputs in view at a time. */
+.image-heading, .image-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+}
+.image-heading { margin: 1.5rem 0 1rem; }
+.image-heading h2, .image-heading p, .image-row p { margin: 0; }
+.image-heading > div, .image-row > div:first-child { flex: 1 1 17rem; min-width: 0; }
+.image-list { margin-bottom: 1.2rem; }
+.image-row {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: .7rem 1rem;
+  border-radius: .65rem;
+}
+.image-row + .image-row { margin-top: .5rem; }
+.image-row[aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.image-row .actions { margin: 0; }
+.image-editing { color: var(--accent-text); font-size: .88rem; font-weight: 550; }
+.image-review + .image-review { margin-top: 1.4rem; }
+.image-review .dependency-review:empty { display: none; }
+.image-review .dependency-review:not(:empty) {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.image-review .dependency-review > .panel { padding: 0; border: 0; margin: 0; box-shadow: none; }
+.image-review .dependency-review .actions { margin-top: 1rem; }
+.recovery-feeds { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
+.recovery-feeds legend { padding: 0; font-size: .88rem; font-weight: 500; }
+.recovery-feeds .check, .recovery-feeds .hint { margin-top: .45rem; }

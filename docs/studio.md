@@ -130,6 +130,23 @@ In an empty workspace, **Recipes** offers a guided [Hello sample](#start-with-th
 
 On smaller screens, open **Menu** to navigate. **Library → Host setup** groups host definitions, host pairs, host mappings and shared catalogs. **Administration → Connections** groups package sources and container registries. The available sections depend on the workspace. The theme switch in the top bar remembers your light or chalkboard preference in this browser.
 
+### Save a recipe while dependencies are unresolved
+
+Choose **Save draft** while editing a manual recipe or after a failed dependency review. Each image still needs a base, platform, source and at least one selected package. Studio keeps the selected versions, target framework, startup and shell settings, and approvals that still match their images. You can leave **Resolve dependencies with NuGet** on.
+
+Open the **Draft** in **Recipes**. Images marked **Needs review** block building the entire recipe, including **Build & Push**. Choose **Review dependencies** to retry, or **Edit recipe** to change the inputs. If a dependency has no source rule, [find missing packages](#find-missing-packages-for-one-image). Approve each outstanding review and choose **Save changes**. **Review build** then becomes available. Existing builds keep their original inputs and results.
+
+### Build several images from one manual recipe
+
+Open **Recipes**, select an existing manual recipe and choose **Edit recipe → Add image**. You can also add images while creating a new recipe. Studio keeps the first image’s settings and suggests a name from the recipe name.
+
+1. Give each image a unique output name, such as `backend` or `studio`. Use **Edit** beside an image to switch between them. Changes stay in the draft.
+2. Choose a pinned base, platform, package source and at least one package for each image. Configure dependency resolution, startup packages and shell settings separately for each host. Manual images use the standard CShells host layout. For custom paths or capability mappings, use [Application Designer](#create-an-application-from-base-images-and-feeds).
+3. Select **Review recipe** and approve each requested NuGet resolution. Save the recipe, then select **Review build → Build 2 images** for a pair. **Remove** affects only the draft until you save it. Previous builds keep their original outputs.
+4. Download the two OCI archives, one shared lock and one build receipt. The CI bundle replays the full recipe. When local registry publishing is enabled, **Build & Push** offers a separate repository for each image.
+
+Workspace backups use schema version 3 when they contain drafts, version 2 for named images without drafts, and version 1 otherwise. Older readers reject newer formats to protect unresolved dependencies and additional images. Studio imports all three versions.
+
 ## Application bundles
 
 Use **Administration → Application** to add an application to a generic local Studio. An application ZIP carries its own templates, presets, capabilities, contributions, host mappings, package archives and build contexts. A base can travel inside the ZIP as an OCI layout or be referenced by an immutable registry digest. Installing leaves your manual recipes, connections and build history in place.
@@ -633,6 +650,12 @@ For recipes that supply their own inventory, the worker acquires the selected ve
 5. From the verified build, select **Download lock** or **Download CI bundle**. The bundle includes the recipe, pinned base image as an OCI layout, exact direct and transitive archives, hashes, and the reviewed source provenance. The recipe and bundle contain no feed URLs or credentials.
 
 Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
+
+### Find missing packages for one image
+
+If dependencies have no source rule, **Review recipe** names the affected image and offers **Find missing packages** inside its card. Studio checks the image’s package source first. Select any additional feeds you trust and Studio will try them in the order shown. When available, **Connect NuGet.org** adds that feed to the workspace and includes it in this search. Selected feeds can see the package IDs they receive. Set rules for private package names before searching.
+
+The search respects existing rules, including a default `*` rule. If a mapped package is missing, check its assigned source or version. Studio keeps the selected versions and resolves transitive dependencies for this image only. Check the versions, sources and dependency paths, then **Approve resolution** and save the recipe. This pins the reviewed archives without changing workspace rules or startup feeds.
 
 ## Allow additional packages at startup
 
