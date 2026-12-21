@@ -8,13 +8,6 @@ internal sealed partial class Workspace
     private readonly HashSet<string> approvedImages = config.GetSection("Cloud:ApprovedBaseImages")
         .Get<string[]>()?.ToHashSet(StringComparer.Ordinal) ?? [];
 
-    private void CheckHostedFeed(string location)
-    {
-        if (hostedWorkspace && (!location.StartsWith("https://", StringComparison.Ordinal) ||
-            !approvedFeedEndpoints.Contains(location)))
-            throw new FeedConnectionException("Choose a NuGet service index approved for Rivetline Studio Cloud.");
-    }
-
     private void CheckHostedBase(string reference)
     {
         if (!RequiresRegistryPull(reference) || HasRegistryPin(reference)) return;
@@ -44,7 +37,7 @@ internal sealed partial class Workspace
             if (source.Kind == FeedKind.Folder && image.DependencyReviewId is null)
                 throw new ArgumentException("Add the package archives to an upload source or restore an approved dependency review.");
             if (source.Kind == FeedKind.NuGet && image.DependencyReviewId is null)
-                CheckHostedFeed(source.Location!);
+                CheckHostedFeed(source);
         }
         return edition;
     }

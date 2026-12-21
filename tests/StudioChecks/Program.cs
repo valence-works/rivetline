@@ -151,6 +151,7 @@ try
             HasRoute(cloud, "/api/w/{workspaceId:guid}/registries") == ((mask & 6) != 0) &&
             !HasRoute(cloud, "/api/registries"), "Hosted connection flags");
     }
+    await CloudFeedCheck.RunAsync();
     var connected = Builder(cloud: true);
     connected.Configuration["Cloud:GitSync"] = connected.Configuration["Cloud:RegistryPublishing"] = "true";
     connected.Configuration["Cloud:RegistryBases"] = "true";

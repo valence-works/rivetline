@@ -34,6 +34,7 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
+const nuget = 'https://api.nuget.org/v3/index.json';
 const applicationSections = ['presets', 'capabilities', 'mappings', 'contributions'];
 const cloudSections = new Set(['applications', 'hosts', ...applicationSections, 'inspect', 'repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
@@ -1281,7 +1282,6 @@ async function recipePage(id, query, token, presetAction = null) {
         return panel(title, alert, p('Check source rules or go back to change the package versions or target framework. Your selections are preserved.', 'hint'), rules);
 
       const choices = state.sources.filter(item => !item.archived && item.id !== request.sourceId);
-      const nuget = 'https://api.nuget.org/v3/index.json';
       const offerNuGet = (!cloudWorkspace || state.settings.approvedFeeds?.includes(nuget)) &&
         !state.sources.some(item => item.location === nuget || item.name.toLowerCase() === 'nuget.org');
       const connect = node('input', { type: 'checkbox' });
@@ -1787,12 +1787,62 @@ function credentialFields() {
   };
 }
 
+function connectHostedFeed() {
+  const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, Product features' });
+  const providers = {
+    'Azure Artifacts': ['https://pkgs.dev.azure.com/org/project/_packaging/feed/nuget/v3/index.json',
+      'In Azure Artifacts, choose Connect to feed → dotnet. Paste the source URL and use a token with Packaging Read access.'],
+    'Feedz': ['https://f.feedz.io/organization/repository/nuget/index.json',
+      'Copy the NuGet v3 URL from Connect in your Feedz repository. Use a token with package read access.'],
+    'GitHub Packages': ['https://nuget.pkg.github.com/owner/index.json',
+      'Use your GitHub username and a classic personal access token with read:packages access.']
+  };
+  const endpoints = state.settings.approvedFeeds ?? [];
+  const provider = node('select', { required: true }, new Option('Choose a feed', ''),
+    ...(state.settings.privateFeeds ? Object.keys(providers).map(key => new Option(key + ' · Private', key)) : []),
+    endpoints.map(endpoint => new Option(endpoint === nuget ? 'NuGet.org' : endpoint, endpoint)));
+  const url = node('input', { type: 'url', required: true, maxlength: 2048, spellcheck: false, autocomplete: 'off' });
+  const hint = p('', 'hint');
+  const custom = node('div', { class: 'stack' }, label('NuGet v3 index URL', url), hint);
+  const credentials = credentialFields();
+  const auth = node('input', { type: 'checkbox' });
+  const optional = node('label', { class: 'check' }, auth, 'This feed requires sign-in');
+  const vault = p('Studio keeps credentials in Azure Key Vault. Workspace members can download packages included in builds and backups.', 'hint');
+  const details = node('div', { class: 'stack' }, custom, label('Package source name', name), optional, credentials.fields, vault);
+  function showFields() {
+    const privateFeed = !!providers[provider.value];
+    details.hidden = name.disabled = !provider.value;
+    custom.hidden = url.disabled = !privateFeed;
+    optional.hidden = privateFeed || !state.settings.feedOwner;
+    const required = privateFeed || auth.checked;
+    credentials.fields.hidden = vault.hidden = !required;
+    for (const input of credentials.fields.querySelectorAll('input')) input.disabled = !required;
+  }
+  provider.addEventListener('change', () => {
+    url.value = '';
+    auth.checked = false;
+    for (const input of credentials.fields.querySelectorAll('input')) input.value = '';
+    if (providers[provider.value]) [url.placeholder, hint.textContent] = providers[provider.value];
+    name.value = provider.value === nuget ? 'NuGet.org' : '';
+    showFields();
+  });
+  auth.addEventListener('change', showFields);
+  showFields();
+  task('Connect a NuGet feed', [label('Feed provider', provider), details], 'Verify and connect', async () => {
+    const selected = providers[provider.value];
+    const location = selected ? url.value.trim() : provider.value;
+    if (selected && new URL(location).origin !== new URL(selected[0]).origin)
+      throw new Error('Use the NuGet v3 URL from ' + provider.value + '.');
+    const source = await api('/package-sources', { name: name.value, kind: 'NuGet', location,
+      protocol: 3, credentials: selected || auth.checked ? credentials.value() : null });
+    await navigate(directions('sources', source.id), 'Feed connected. Set trusted dependency sources before resolving across feeds.');
+  });
+}
+
 function connectFeed() {
+  if (cloudWorkspace) return connectHostedFeed();
   const name = node('input', { required: true, maxlength: 60, placeholder: 'For example, NuGet.org' });
-  const url = cloudWorkspace && state.settings.approvedFeeds?.length
-    ? node('select', { required: true }, new Option('Select an approved feed', ''),
-      state.settings.approvedFeeds.map(endpoint => new Option(endpoint, endpoint)))
-    : node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
+  const url = node('input', { type: 'url', required: true, maxlength: 2048, placeholder: 'https://api.nuget.org/v3/index.json', spellcheck: false });
   const protocol = node('select', {}, new Option('NuGet v3', '3'), new Option('NuGet v2 (legacy)', '2'));
   const requiresAuth = node('input', { type: 'checkbox' });
   const credentials = credentialFields();
@@ -1818,7 +1868,7 @@ function connectFolder() {
 
 function updateCredentials(source) {
   const credentials = credentialFields();
-  task('Update feed credentials', [credentials.fields], 'Save credentials', async () => {
+  task('Update feed credentials', [p(source.location, 'hint'), credentials.fields], 'Save credentials', async () => {
     await api('/package-sources/' + source.id + '/credentials', credentials.value());
     await route();
     notice('Feed credentials updated.');
@@ -1843,17 +1893,28 @@ function sourcesPage(id) {
   if (id) {
     const source = state.sources.find(entry => entry.id === id);
     if (!source) throw new Error('This package source could not be found.');
+    const canManage = !cloudWorkspace || state.settings.feedOwner;
+    const ownerOnly = source.authenticated && !canManage;
     view.replaceChildren(...[heading(source.name, source.archived ? 'This package source is in Trash.' : 'Browse available packages and start a recipe from this source.',
       [
         source.kind === 'Offline' && !source.builtIn && !source.archived ? button('Add package archive', () => addArchive(source)) : null,
-        !source.archived && source.kind === 'NuGet' && source.location.startsWith('https://')
+        canManage && !source.archived && source.kind === 'NuGet' && source.location.startsWith('https://')
           ? button('Update credentials', () => updateCredentials(source)) : null,
-        !source.archived && state.settings.templates.manual ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
-        button(source.archived ? 'Restore package source' : 'Delete package source',
+        cloudWorkspace && canManage && source.authenticated && !source.archived
+          ? button('Disconnect feed', () => task('Disconnect ' + source.name, [
+            p('This removes saved access to this feed. Existing package archives, reviews and builds stay in the workspace.'),
+            p('Choose Update credentials to reconnect.', 'hint')
+          ], 'Disconnect feed', async () => {
+            await api('/package-sources/' + id + '/disconnect', {});
+            await navigate('#/sources', 'Feed disconnected. Revoke the read token at your provider when it is no longer needed.');
+          })) : null,
+        !ownerOnly && !source.archived && state.settings.templates.manual ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?source=' + id) : null,
+        ownerOnly ? null : button(source.archived ? 'Restore package source' : 'Delete package source',
           () => archiveTask('sources', id, source.name, source.archived))
       ]),
     source.location && (source.kind !== 'Folder' || source.archived) ? panel('Connection', definitions([['Type', sourceType(source)], ['Location', node('code', {}, source.location)]], 'source-connection')) : null,
-    source.archived ? null : panel('Packages',
+    ownerOnly ? p('Ask a workspace owner to browse this private feed or update its credentials.', 'hint') :
+      source.archived ? null : panel('Packages',
       link('Explore packages', '#/explore/packages?source=' + source.id), browsePackages(source))].filter(Boolean));
     return;
   }

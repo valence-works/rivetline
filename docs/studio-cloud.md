@@ -10,6 +10,22 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## Connect a private NuGet feed
+
+In **Package sources → Connect NuGet feed**, a workspace owner can choose a supported private provider, paste its NuGet v3 service index, and supply a username and a read token. Choose **Verify and connect**, then browse packages or use **Find exact ID**. The service index must be reachable over public HTTPS. The packages can stay private.
+
+| Provider | Example service index | Read credentials |
+| --- | --- | --- |
+| [Azure Artifacts](https://learn.microsoft.com/en-us/azure/devops/artifacts/nuget/dotnet-setup?view=azure-devops) | `https://pkgs.dev.azure.com/org/project/_packaging/feed/nuget/v3/index.json` | A nonempty username and a short-lived Packaging Read token. Omit the project segment for an organization feed. |
+| Feedz | `https://f.feedz.io/org/repo/nuget/index.json` | Use the download credentials shown by the provider for your repository. |
+| [GitHub Packages](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry) | `https://nuget.pkg.github.com/owner/index.json` | Your GitHub username and a classic token with `read:packages`. |
+
+For a private feature that uses public dependencies, connect **NuGet.org** separately. Open **Package sources → Set trusted dependency sources**. Assign your internal prefix (for example, `Contoso.*`) to the private source and `*` to NuGet.org. Studio pins each selected root to the source you selected. An exact or more specific rule wins over a catch-all. Map every internal prefix before resolving so internal names stay on the private source.
+
+Select the feature and a [registered base image](#bring-a-base-image-from-docker-hub-or-azure-container-registry). Choose **Review dependencies**, check the resolved sources and versions, approve the package list, then save and build. The CI bundle includes the approved package bytes and any staged private image layers. Keep the bundle private. Locked replay uses the archived inputs without the original feed or registry credentials.
+
+Studio stores private feed credentials in Azure Key Vault and checks the workspace, source ID and destination before use. NuGet restore uses an isolated temporary configuration on the web service. Credentials stay out of recipes, backups, Batch jobs, locks and replay bundles. Members with access to artifacts or backups can read included packages. **Update credentials** verifies a replacement before saving. **Disconnect feed** removes saved access while preserving previous reviews and builds. Revoke the original token at the provider. Reconnect after transferring a backup to another workspace.
+
 ## Bring a base image from Docker Hub or Azure Container Registry
 
 1. As a workspace owner, open **Base images → Add from registry**. You can also start in **Explore → Images**.
@@ -85,6 +101,8 @@ After pending pushes finish, use **Update credentials** or **Remove** on the con
 ### Operator configuration
 
 Before downgrading to a single-image publisher, let active pushes finish and check that no build has a pending publication. Older publishers cannot process paired pushes or preserve confirmation history on retry.
+
+Private feed connections default off. Set `Cloud__PrivateFeeds=true` (Bicep parameter `privateFeeds`) and include the workspace in `Cloud__ConnectionWorkspaces`. The built-in private providers accept only their managed v3 endpoints. Other trusted HTTPS endpoints require operator approval through `approvedFeeds`. Self-hosted workers keep their existing feed options.
 
 Git sync, registry pulls and publishing default off. Enable them independently with `Cloud__GitSync=true`, `Cloud__RegistryBases=true` and `Cloud__RegistryPublishing=true`. Set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryBases`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
 
