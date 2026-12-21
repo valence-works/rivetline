@@ -98,7 +98,7 @@ internal sealed partial class Workspace
         if (source.Kind == FeedKind.NuGet)
         {
             source = source with { Location = ValidateRemote(source.Location, source.Protocol, input.Credentials) };
-            CheckHostedFeed(source.Location);
+            CheckHostedFeed(source);
             await remote.CheckAsync(source, input.Credentials, token);
         }
         else if (source.Kind == FeedKind.Folder && input.Credentials is null)
@@ -111,7 +111,7 @@ internal sealed partial class Workspace
             if (PackageSources().Any(entry => entry.Name.Equals(source.Name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A package source with that name already exists.");
             if (input.Credentials is { } credentials)
-                secrets.Save(source.Id, credentials);
+                secrets.Save(source.Id, BindCredentials(source, credentials));
             try
             {
                 Write(SourcePath(source.Id), source);
@@ -131,6 +131,8 @@ internal sealed partial class Workspace
         lock (edits)
         {
             var source = GetSource(id) with { Archived = archived };
+            if (hostedWorkspace && source.Authenticated && !canManageTemplates)
+                throw new FeedConnectionException("Only a workspace owner can manage a private feed.");
             if (source.BuiltIn)
                 Write(SampleSourceVisibility, archived);
             else

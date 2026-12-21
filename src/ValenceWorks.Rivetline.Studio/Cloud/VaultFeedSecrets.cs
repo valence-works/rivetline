@@ -15,7 +15,7 @@ internal sealed class VaultFeedSecrets(Guid workspace, SecretClient vault, strin
                 throw Unavailable();
             return JsonSerializer.Deserialize<FeedCredentials>(secret.Value) ?? throw Unavailable();
         }
-        catch (RequestFailedException error) when (error.Status == StatusCodes.Status404NotFound)
+        catch (RequestFailedException error) when (error.Status is StatusCodes.Status404NotFound or StatusCodes.Status403Forbidden)
         {
             throw Unavailable();
         }
@@ -38,7 +38,7 @@ internal sealed class VaultFeedSecrets(Guid workspace, SecretClient vault, strin
         {
             return vault.GetSecret(Key(id)).Value.Properties.Enabled != false;
         }
-        catch (RequestFailedException error) when (error.Status == StatusCodes.Status404NotFound)
+        catch (RequestFailedException error) when (error.Status is StatusCodes.Status404NotFound or StatusCodes.Status403Forbidden)
         {
             return false;
         }

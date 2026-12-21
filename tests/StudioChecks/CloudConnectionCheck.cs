@@ -48,6 +48,14 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         var path = $"/api/w/{a}";
         client.DefaultRequestHeaders.Add("X-Rivetline-Studio", "1");
         Check((await client.GetAsync(path + "/registries")).StatusCode == HttpStatusCode.Unauthorized);
+        var feed = new SourceInput("Internal", FeedKind.NuGet,
+            "https://pkgs.dev.azure.com/team/project/_packaging/private/nuget/v3/index.json", 3, new("test", "fixture"));
+        config["Cloud:PrivateFeeds"] = "true";
+        Account = member;
+        Check((await client.PostAsJsonAsync(path + "/package-sources", feed)).StatusCode == HttpStatusCode.BadRequest);
+        Account = owner;
+        Check((await client.PostAsJsonAsync($"/api/w/{b}/package-sources", feed)).StatusCode == HttpStatusCode.BadRequest);
+        Check((await client.GetFromJsonAsync<JsonElement>(path + "/settings")).GetProperty("privateFeeds").GetBoolean());
         var pin = new RegisterCloudBase("Test", "docker.io/team/demo@sha256:" + new string('a', 64), Guid.Empty);
         Account = owner;
         Check((await client.PostAsJsonAsync($"/api/w/{b}/bases/registry", pin)).StatusCode == HttpStatusCode.Forbidden);

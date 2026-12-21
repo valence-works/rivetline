@@ -132,6 +132,11 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
 
         var api = CoreFeature.MapWorkspaceApi(app, "/api/w/{workspaceId:guid}");
         CloudConnectionRoutes.Map(app, api);
+        api.MapPost("/package-sources/{id:guid}/disconnect", (Guid id, Workspace workspace) =>
+        {
+            workspace.DisconnectFeed(id);
+            return Results.Ok(new { disconnected = true });
+        });
         if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 })
         {
             var profile = app.Services.GetRequiredService<CloudWorkspaceAccess>().Open(Guid.Empty, null, application: "foundation");
