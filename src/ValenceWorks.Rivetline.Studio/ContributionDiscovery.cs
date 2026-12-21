@@ -61,8 +61,9 @@ internal sealed partial class Workspace
                 (string?)manifest["package"]?["version"] != package.Version)
                 return Result([], "The manifest and package identities differ.");
             var features = new List<DiscoveredFeature>();
-            var defaults = manifest["compatibility"]?["runtimeKinds"] is JsonArray hosts ? Names(hosts)
-                : file == "elsa-package.json" ? ["elsa.server"] : Array.Empty<string>();
+            // The profile defines the default runtime. A package can narrow or override it per feature.
+            string[] defaults = manifest["compatibility"]?["runtimeKinds"] is JsonArray hosts ? Names(hosts)
+                : [contract?.RuntimeKind ?? App.RuntimeKind];
             foreach (var f in manifest["features"]?.AsArray() ?? [])
             {
                 var id = (string?)f?["extensions"]?["cshellsFeatureName"];

@@ -300,7 +300,8 @@ internal sealed partial class Workspace
     {
         var key = (string)target["id"]!;
         if (key != App.Primary && App.AdditionalTargets?.ContainsKey(key) != true) return;
-        var feed = ApplicationProfile.Relative(TargetSpec(key).PackageFeed);
+        // An alternate pair can use a different package directory from the mounted default.
+        var feed = $"archives/{key}/{ApplicationProfile.Relative((string?)target["packageSource"])}";
         var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
         var closure = target["closure"]!.AsArray();
         var providers = closure.Select(f => (string?)f!["packageId"]).OfType<string>().ToHashSet();

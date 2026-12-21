@@ -34,7 +34,7 @@ def verify(origin, build):
         name = "Orders." + role
         data = io.BytesIO(package_fixture(name, "Orders.Shared"))
         manifest = dict(schemaVersion="1.0", package=dict(id=name, version="1.0.0"), features=[
-            dict(id=name + ".Feature", displayName="Process orders", compatibility=dict(runtimeKinds=[role]),
+            dict(id=name + ".Feature", displayName="Process orders",
                  extensions=dict(cshellsFeatureName="Orders" + role.title()))])
         with zipfile.ZipFile(data, "a") as archive:
             # Supply the Web feature name in Studio, and discover the API feature automatically.
@@ -71,6 +71,10 @@ def verify(origin, build):
     assert any(p["package"]["id"] == "Orders.api" for p in discovered)
     found = next(f for f in api(origin, "/discovery?target=api")["features"] if f["id"] == "OrdersApi")
     assert found["manifestVerified"]
+    # No runtimeKinds in the manifest. The application defines the primary runtime.
+    inspection = api(origin, "/discovery/inspect", dict(sourceId=source["id"], allRuntimes=True,
+                                                       package=dict(id="Orders.api", version="1.0.0")))
+    assert inspection["features"][0]["runtimeKinds"] == ["api"]
     assert not any(p["hasAssembly"] for p in discovered)
     manual = next(f for f in api(origin, "/discovery?target=web")["features"] if f["id"] == "OrdersWeb")
     assert not manual.get("manifestVerified")
