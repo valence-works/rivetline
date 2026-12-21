@@ -34,7 +34,7 @@ Cloud accepts Designer bundles up to 256 MiB with the same trusted planner revis
 4. Choose **Save recipe → Review build → Approve and build**. Both Linux AMD64 images use one Preview build. If the plan has changed, review the new inputs before approving again.
 5. On the verified build, download **Backend OCI** (`server.oci.tar`) and **Studio OCI** (`studio.oci.tar`). One receipt and one lock cover both images. **Download CI bundle** includes the recipe, packaged inputs, contexts and lock for replay.
 
-Cloud registry publishing currently handles a single image. To promote the pair, use your own pipeline and verify both archives against the shared receipt first. The Preview build does not publish images or run the application.
+A Preview build creates the archives without running or publishing them. A workspace owner can [publish both images](#publish-a-verified-image) from that build or promote the pair through a pipeline.
 
 ## From a first build to CI
 
@@ -57,12 +57,18 @@ Studio reads the branch when you open or reload it. There is no background mirro
 
 ### Publish a verified image
 
-1. Open **Connections → Container registries → Add registry**. Choose Docker Hub and enter a namespace, Docker ID and token, or choose Azure Container Registry and enter its public login server, scoped username and token. Grant read access for digest verification and write access to the intended repository. Azure private endpoints and custom registry hosts are outside this Preview.
-2. Open **Builds**, select a verified Linux AMD64 build outside Trash and choose **Push to registry**. Review the destination, repository visibility and tag. Prefer a new tag. A push can replace an existing tag.
-3. Studio checks the saved archive hash, uploads the original image, then verifies the remote manifest digest. Copy the pinned reference from the build. Publishing consumes no new build credit and requests no Batch VM.
-4. If interrupted or unverified, check the tag at the registry before retrying. The build remains verified. Once pending pushes finish, use **Update credentials** or **Remove** on the connection. Removal leaves published images intact.
+1. Open **Connections → Container registries → Add registry**. Choose Docker Hub and enter a namespace, Docker ID and token, or choose Azure Container Registry and enter its public login server, scoped username and token. Grant read access for digest verification and write access to each intended repository. Azure private endpoints and custom registry hosts are outside this Preview.
+2. Open **Builds**, select a verified Linux AMD64 build outside Trash and choose **Push to registry**. Select one registry. For a paired build, choose a separate repository for each image and a shared tag. For example, in the `demo` namespace, use `elsa-backend` and `elsa-studio` with the tag `preview-1`.
+3. Review both destinations, check repository visibility and use **Check existing tags** before choosing **Push images**. A push can replace an existing tag. Studio verifies every archive hash against the receipt before it uploads anything. It then uploads each original image and checks the remote manifest digest. Publishing uses no new build credit or Batch VM.
+4. Under **Registry push**, use **Copy pinned reference** for each verified image. Wait for all images to be verified before deploying the set.
+
+Registry writes are separate. If a push fails or is interrupted, the build stays verified and an earlier image may already be available. Check the remote tags, then choose **Retry push**. For unchanged destinations, Studio first rechecks previously confirmed tags without uploading those images again. You can still copy a previously verified digest while its current tag is unconfirmed. If a confirmed tag moved or disappeared, review the registry or choose a fresh tag for the set.
+
+After pending pushes finish, use **Update credentials** or **Remove** on the connection. Removal leaves published images intact.
 
 ### Operator configuration
+
+Before downgrading to a single-image publisher, let active pushes finish and check that no build has a pending publication. Older publishers cannot process paired pushes or preserve confirmation history on retry.
 
 Both capabilities default off. Set `Cloud__GitSync=true` or `Cloud__RegistryPublishing=true` and set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
 

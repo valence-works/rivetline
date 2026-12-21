@@ -7,6 +7,8 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 internal static class HostedArtifacts
 {
     // Keep existing single-image URLs. Only the server can map a download key to an artifact.
+    internal static string ImageKey(int count, string target) => count == 1 ? "oci" : "oci-" + target;
+
     internal static Dictionary<string, string> Files(DistributionBuildReceipt receipt)
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -14,7 +16,7 @@ internal static class HostedArtifacts
             ["lock"] = "distribution.lock.json", ["bundle"] = "replay.zip", ["receipt"] = "build-receipt.json"
         };
         foreach (var target in receipt.Targets)
-            files.Add(receipt.Targets.Count == 1 ? "oci" : "oci-" + target.Name, target.Archive);
+            files.Add(ImageKey(receipt.Targets.Count, target.Name), target.Archive);
         return files;
     }
 
