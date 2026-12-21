@@ -10,9 +10,25 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## Create your own application
+
+Open **Applications** in a workspace. **Base images & packages** lets you build a single image without installing an application. **Elsa 4 Foundation** appears as an optional starting point when the operator supplies it. Picking an application in one browser tab leaves other tabs on their current version.
+
+1. As a workspace owner, open **Applications → Create application**. Give it a name, ID and version such as `1.0.0`.
+2. Add a host for each image. Select the stock CShells host or an approved, pinned Linux AMD64 base. To reuse a host, save it first in **Host setup → Host definitions**. The runtime kind, shell and Nuplane directories must match the image.
+3. Choose packages from a connected source, or enter features already present in the image. Studio inspects the packages and resolves dependencies. Only declare built-in features that the image actually provides.
+4. Choose baseline features, map optional features to contributions and capabilities, and name the presets. Review each host and choose **Check and export**.
+5. Download the bundle, then select **Review installation**. Confirm that you trust the contents and select **Install application**. Choose a template, save a recipe, review its image plan and approve the build.
+
+Applications share workspace feeds, base images, reusable host definitions and build history. Each installed version has its own recipe list, preset and capability library, host mappings and recipe templates. Members can use installed versions. Owners can create, import, download, archive and restore them. **Create new version** copies an application designed here. It leaves existing recipes on their original version. Archives can be restored from **Applications**.
+
+To transfer a version, use **Download bundle** and **Import bundle** in the receiving workspace. A bundle contains the checked release, including its packaged inputs. Treat it as private. Imported releases keep their published design and do not carry the original workspace's editable draft. A workspace backup covers shared resources and the selected version's recipes and local definitions. Install the matching bundle before restoring that backup.
+
+Cloud accepts Designer bundles up to 256 MiB with the same trusted planner revision, approved image pins and generated copy-only build files. Authoring does not run your application. Readiness settings travel with the bundle for use on a local worker. Test your runtime separately.
+
 ## Build Elsa Backend and Studio together
 
-1. Open **Explore → Foundations**. On **Elsa 4 Foundation**, expand **Pinned images** for the approved Docker Hub references or choose **Inspect preset** to see the composition. There is no need to register individual images or connect a feed first.
+1. Go to **Applications → Elsa 4 Foundation → Open application**. Under **Explore → Foundations**, expand **Pinned images** for the approved Docker Hub references or choose **Inspect preset** to see the composition. There is no need to register individual images or connect a feed first.
 2. Select **Create recipe** and name the recipe. Leave **Run on a schedule** off for Core or enable it for recurring starts and the Timer activity. **Explore → Capabilities** shows the effect of this choice.
 3. Choose **Review recipe**. The reviewed Core profile contains 156 Backend packages and 2 Studio packages. Scheduling adds one Backend package. Expand **Technical details** to inspect versions, hashes and features for each host.
 4. Choose **Save recipe → Review build → Approve and build**. Both Linux AMD64 images use one Preview build. If the plan has changed, review the new inputs before approving again.
@@ -100,6 +116,10 @@ psql -X -v workspace="$WORKSPACE_ID" -v build="$BUILD_ID" -v recipe="$RECIPE_SHA
 ```
 
 Supply the full hash including `sha256:`. The script requires a matching failed, unarchived build and an idle workspace. It reuses the saved input, build ID and history. The dispatcher uses a fresh Batch job, which can incur compute costs. It verifies output against the original staged targets and recipe hash. Check the original build in Studio for the verified receipt. If the script reports no matching row, recheck the record before retrying.
+
+## Enable the application library
+
+Set the Bicep parameter `applicationLibrary` or the environment variable `Cloud__ApplicationLibrary` to `true`. The default is off. Supply a trusted Keelchart installation using `Cloud__PlannerRoot` (a directory with `cli/keelchart.dll` and `revision`). It defaults to the existing operator profile directory when configured. For a generic installation, supply just the planner and leave `Cloud__ApplicationProfile` unset. Keep the planner read-only. Workspaces cannot upload a planner. The existing Preview limits, source and base allowlists and isolated build workers continue to apply.
 
 ## Install a hosted application profile
 

@@ -21,7 +21,10 @@ internal sealed partial class CloudBuildJobs(NpgsqlDataSource data, BlobServiceC
     internal async Task<StudioBuild> StageAsync(Guid workspaceId, Workspace workspace, Guid editionId, CancellationToken token, string? approval = null)
     {
         var edition = workspace.HostedBuildEdition(editionId);
-        var build = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Queued);
+        var build = new StudioBuild(Guid.NewGuid(), edition, DateTimeOffset.UtcNow, BuildStatus.Queued)
+        {
+            ApplicationKey = workspace.SelectedApplication
+        };
         await using var connection = await data.OpenConnectionAsync(token);
         await using var transaction = await connection.BeginTransactionAsync(token);
         await RequireCapacityAsync(transaction, workspaceId, token);

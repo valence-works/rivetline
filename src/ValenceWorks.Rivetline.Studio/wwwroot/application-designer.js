@@ -244,7 +244,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
   let repositoryId = '';
   async function summary() {
     let repositories = [], warning;
-    if (state.settings.gitRecipes) {
+    if (state.settings.gitRecipes && !state.settings.applicationLibrary) {
       try { repositories = await api('/git-repositories'); }
       catch { warning = hint('Could not load Git connections. You can still build without Git.'); }
       if (!current()) return;
@@ -302,7 +302,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         });
         page.replaceChildren(heading('Your application is ready', 'All presets passed composition checks. Install the application to create a recipe and build its images.'),
           describe(result.summary, false), panel('Portable bundle', stack(hint(result.name + ' · ' + (result.bytes / 1048576).toFixed(1) + ' MiB'),
-            actions(primaryLink('Download bundle', '/api' + path + 'download/' + result.id), install, button('Edit choices', summary)), error)));
+            actions(primaryLink('Download bundle', ui.apiUrl(path + 'download/' + result.id)), install, button('Edit choices', summary)), error)));
         window.scrollTo(0, 0);
       }, 'Checking all presets, package hashes and the portable ZIP with the receiving planner…');
   }

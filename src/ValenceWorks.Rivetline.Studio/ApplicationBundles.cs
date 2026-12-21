@@ -27,10 +27,10 @@ internal sealed partial class Workspace
 
     private readonly SemaphoreSlim applicationGate = new(1, 1);
     private volatile PendingApplication? pendingApplication;
-    private string ApplicationDirectory => Path.Combine(root, "application");
-    private string ReviewDirectoryPath => Path.Combine(root, ".application-review");
+    private string ApplicationDirectory => Path.Combine(applicationRoot, "application");
+    private string ReviewDirectoryPath => Path.Combine(applicationRoot, ".application-review");
     private static string PlannerRoot(IConfiguration config) => Path.GetFullPath(
-        (config.GetValue("Cloud:Enabled", false) ? config["Cloud:ApplicationProfile"] : config["RIVETLINE_KEELCHART"]) ?? "/keelchart");
+        (config.GetValue("Cloud:Enabled", false) ? config["Cloud:PlannerRoot"] ?? config["Cloud:ApplicationProfile"] : config["RIVETLINE_KEELCHART"]) ?? "/keelchart");
     private string? PlannerRevision => File.Exists(Path.Combine(planner, "cli", "keelchart.dll")) && File.Exists(Path.Combine(planner, "revision"))
         ? File.ReadAllText(Path.Combine(planner, "revision")).Trim() : null;
 
@@ -40,9 +40,19 @@ internal sealed partial class Workspace
         var pairs = Path.GetFullPath(config["RIVETLINE_COMPOSITION_PAIRS"] ?? "/composition-pairs");
         if (config.GetValue("Cloud:Enabled", false))
         {
-            // Hosted profiles come exclusively from the operator image. Never load a workspace bundle or its planner.
-            var hosted = config["Cloud:ApplicationProfile"] is { Length: > 0 } ? ApplicationProfile.Load(mount) : null;
-            return new(mount, pairs, hosted, null);
+            // The executable always comes from the operator mount. A saved version supplies data only.
+            if (config["Cloud:ApplicationKey"] is { } key && key != "foundation")
+            {
+                if (key is "generic" or "draft") return new(mount, pairs, null, null);
+                var installed = Path.Combine(ApplicationRoot(config), "application");
+                var record = Path.Combine(installed, "installed.json");
+                if (!File.Exists(record)) throw new ArgumentException("Choose an available application in this workspace.");
+                var directory = Path.Combine(installed, "profile");
+                return new(directory, Path.Combine(installed, "pairs"), ApplicationProfile.Load(directory), Read<InstalledBundle>(record));
+            }
+            var operatorRoot = config["Cloud:ApplicationProfile"] ?? mount;
+            var hosted = config["Cloud:ApplicationProfile"] is { Length: > 0 } ? ApplicationProfile.Load(operatorRoot) : null;
+            return new(operatorRoot, pairs, hosted, null);
         }
         var profile = ApplicationProfile.Load(mount);
         var folder = Path.Combine(Path.GetFullPath(config["RIVETLINE_WORKSPACE"] ?? "/workspace"), "application");
@@ -87,7 +97,12 @@ internal sealed partial class Workspace
                 await body.CopyToAsync(file, token);
             var digest = await DistributionFiles.HashAsync(upload, token);
             var manifest = await ExtractApplicationAsync(upload, stage, token);
-            File.Delete(upload);
+            if (cloudLibrary)
+            {
+                ValidateCloudBundle(stage, manifest);
+                File.Move(upload, Path.Combine(stage, "bundle.zip"));
+            }
+            else File.Delete(upload);
 
             var candidate = OpenBundleSource(stage);
             var bundle = await candidate.ValidateApplicationAsync(manifest, digest, token);
@@ -96,6 +111,7 @@ internal sealed partial class Workspace
             Write(Path.Combine(stage, "installed.json"), bundle);
             var confirmation = new BundleConfirmation(Guid.NewGuid(), digest);
             token.ThrowIfCancellationRequested();
+            if (cloudLibrary) Write(Path.Combine(stage, "confirmation.json"), confirmation);
             pendingApplication = new(confirmation, candidate.App, bundle);
             return new { confirmation, bundle.Summary };
         }
@@ -141,6 +157,13 @@ internal sealed partial class Workspace
                 lock (edits)
                 {
                     CheckInstall(review.Bundle.PlannerRevision);
+                    if (cloudLibrary)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        InstallCloudVersion(review);
+                        pendingApplication = null;
+                        return new { installed = true, key = review.Confirmation.Review };
+                    }
                     var next = new ActiveApplication(Path.Combine(ApplicationDirectory, "profile"),
                         Path.Combine(ApplicationDirectory, "pairs"), review.Profile, review.Bundle);
                     token.ThrowIfCancellationRequested();
@@ -183,7 +206,7 @@ internal sealed partial class Workspace
             throw new ArgumentException("This bundle requires a matching Keelchart planner. Ask the worker operator to mount the reviewed revision.");
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var remaining = MaxBackupBytes - manifest.Length;
+        var remaining = (cloudLibrary ? MaxCloudBundleBytes : MaxBackupBytes) - manifest.Length;
         var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
         foreach (var entry in zip.Entries)
             if (!entries.TryAdd(entry.FullName, entry))
@@ -198,7 +221,8 @@ internal sealed partial class Workspace
                 !names.Add(name) || !entries.Remove(name, out var entry) || entry.Length > remaining ||
                 ((entry.ExternalAttributes >> 16) & 0xf000) is not (0 or 0x8000) ||
                 file.Mode is not (384 or 420 or 493))
-                throw new ArgumentException("Use unique, regular application files under profile/ or pairs/ within the 2 GiB limit.");
+                throw new ArgumentException(cloudLibrary ? "Use unique, regular application files within the 256 MiB limit." :
+                    "Use unique, regular application files under profile/ or pairs/ within the 2 GiB limit.");
             if (parts[0] == "pairs")
             {
                 if (parts.Length < 3) throw new InvalidDataException();

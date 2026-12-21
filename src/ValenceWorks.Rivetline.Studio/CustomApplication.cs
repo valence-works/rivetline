@@ -15,7 +15,7 @@ internal sealed record DesignedHost(string Id, string Label, string Image, Addit
 
 internal sealed partial class Workspace
 {
-    private static void CheckDesign(CustomApplication app, string platform)
+    private void CheckDesign(CustomApplication app, string platform)
     {
         if (app.Source is { } source)
         {
@@ -24,6 +24,7 @@ internal sealed partial class Workspace
             catch (InvalidOperationException e) { throw new ArgumentException(e.Message); }
         }
         CheckHosts(app.Hosts, app.Primary, platform, app.Manifest, app.Probe);
+        foreach (var host in app.Hosts) CheckCloudHost(host, platform);
     }
 
     private static string DeclaredFeatureId(string target, string name) => $"cshells:{target}:{name}";

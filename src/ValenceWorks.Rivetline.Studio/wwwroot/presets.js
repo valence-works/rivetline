@@ -83,5 +83,5 @@ export function localCard(ui, entry) {
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?preset=' + encoded(key)),
       inspect, ui.state.settings.templates.canAdd ? link('Use as recipe template', '#/templates?add=' + encoded('preset:' + key), 'button') : null,
       ui.canPublish ? link('Publish', '#/catalogs/publish?kind=preset&key=' + encoded(key), 'button') : null,
-      link('Derive preset', deriveLink(key), 'button'), link('Export', '/api/presets/' + encoded(key) + '/export', 'button')));
+      link('Derive preset', deriveLink(key), 'button'), link('Export', ui.apiUrl('/presets/' + encoded(key) + '/export'), 'button')));
 }
