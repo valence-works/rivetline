@@ -12,7 +12,10 @@ using NuGet.Versioning;
 
 namespace ValenceWorks.Rivetline.Studio;
 
-internal sealed record FeedCredentials(string Username, string Secret);
+internal sealed record FeedCredentials(string Username, string Secret)
+{
+    public string? BoundFeed { get; init; }
+}
 internal sealed record PackageInventory(int Packages, int Versions, int Prereleases, bool HasMatchingPrereleases, MountedFolder? Folder);
 internal sealed record PackagePage(IReadOnlyList<PackageSelection> Packages, int? NextOffset = null, PackageInventory? Inventory = null);
 internal sealed class FeedConnectionException(string message) : ArgumentException(message);
@@ -78,7 +81,7 @@ internal sealed class FeedSecrets(string root, IDataProtectionProvider protectio
     private string SecretPath(Guid id) => Path.Combine(root, $"{id:N}.secret");
 }
 
-internal sealed class RemoteNuGet
+internal sealed class RemoteNuGet(Func<HttpClientHandler>? createIndexHandler = null)
 {
     private static readonly NuGet.Common.ILogger ProtocolLog = NullLogger.Instance;
 
@@ -89,7 +92,8 @@ internal sealed class RemoteNuGet
             {
                 // Check the address with the supplied credentials, rather than a cached service index.
                 var address = new Uri(source.Location!);
-                using var handler = new HttpClientHandler();
+                using var handler = createIndexHandler?.Invoke() ?? new HttpClientHandler();
+                handler.AllowAutoRedirect = !ManagedFeed.Supports(source.Location!);
                 if (credentials is not null)
                 {
                     var auth = new CredentialCache();
@@ -98,7 +102,14 @@ internal sealed class RemoteNuGet
                     handler.Credentials = auth;
                 }
                 using var client = new HttpClient(handler);
+                if (credentials is not null && ManagedFeed.Supports(source.Location!))
+                {
+                    var authBytes = System.Text.Encoding.UTF8.GetBytes($"{credentials.Username}:{credentials.Secret}");
+                    client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(authBytes));
+                }
                 using var response = await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, deadline);
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    throw new FeedConnectionException("Access denied. Check the feed URL, username and package read permission.");
                 response.EnsureSuccessStatusCode();
                 await using var stream = await response.Content.ReadAsStreamAsync(deadline);
                 using var index = await JsonDocument.ParseAsync(stream, cancellationToken: deadline);
@@ -216,12 +227,17 @@ internal sealed partial class Workspace
         var source = GetSource(id);
         if (source.Kind != FeedKind.NuGet)
             throw new FeedConnectionException("Credentials apply to a remote NuGet feed.");
-        CheckHostedFeed(ValidateRemote(source.Location, source.Protocol, credentials));
+        ArgumentNullException.ThrowIfNull(credentials);
+        source = source with { Location = ValidateRemote(source.Location, source.Protocol, credentials), Authenticated = true };
+        CheckHostedFeed(source);
         await remote.CheckAsync(source, credentials, token);
         lock (edits)
         {
-            source = GetSource(id) with { Authenticated = true };
-            secrets.Save(source.Id, credentials);
+            var current = GetSource(id);
+            if (current.Location != source.Location || current.Archived)
+                throw new FeedConnectionException("This feed changed. Reload the page before updating its credentials.");
+            source = current with { Authenticated = true };
+            secrets.Save(source.Id, BindCredentials(source, credentials));
             Write(SourcePath(source.Id), source);
             return source;
         }
@@ -284,8 +300,13 @@ internal sealed partial class Workspace
     private FeedCredentials? Credentials(PackageSourceEntry source)
     {
         if (source.Kind == FeedKind.NuGet)
-            CheckHostedFeed(source.Location!);
-        return source.Authenticated ? secrets.Read(source.Id) : null;
+            CheckHostedFeed(source);
+        if (!source.Authenticated) return null;
+        var credential = secrets.Read(source.Id);
+        if (hostedWorkspace && credential.BoundFeed != source.Location &&
+            (credential.BoundFeed is not null || !approvedFeedEndpoints.Contains(source.Location!)))
+            throw new FeedConnectionException("Reconnect this feed with credentials for its current address.");
+        return credential;
     }
 
     private static string ValidateRemote(string? location, int protocol, FeedCredentials? credentials)
@@ -296,7 +317,9 @@ internal sealed partial class Workspace
             || protocol is not (2 or 3))
             throw new FeedConnectionException("Enter an HTTP or HTTPS NuGet v2 or v3 source URL without credentials or query parameters.");
         if (credentials is not null && (address.Scheme != "https"
-            || string.IsNullOrWhiteSpace(credentials.Username) || string.IsNullOrEmpty(credentials.Secret)))
+            || string.IsNullOrWhiteSpace(credentials.Username) || string.IsNullOrWhiteSpace(credentials.Secret)
+            || credentials.Username.Length > 255 || credentials.Secret.Length > 4096 ||
+            credentials.Username.Contains(':') || credentials.Username.Any(char.IsControl) || credentials.Secret.Any(char.IsControl)))
             throw new FeedConnectionException("Authenticated feeds require HTTPS, a username, and a password or access token.");
         return address.AbsoluteUri;
     }

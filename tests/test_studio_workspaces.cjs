@@ -82,6 +82,58 @@ async function verify(page, origin) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function verifyPrivateFeeds(page, origin) {
+  const sources = [];
+  const posts = [];
+  const settings = { templates: { manual: true }, sampleSource: { id: 'zero' }, cloudConnections: true,
+    feedOwner: true, privateFeeds: true, approvedFeeds: ['https://api.nuget.org/v3/index.json'],
+    defaultPlatform: 'linux/amd64', platforms: ['linux/amd64'] };
+  await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
+  await page.route(origin + '/cloud/workspaces', route => route.fulfill({ json: [{ id: 'team', name: 'Team', role: 'Owner' }] }));
+  await page.route(origin + '/api/w/team/**', route => {
+    const key = new URL(route.request().url()).pathname.slice('/api/w/team/'.length);
+    if (key === 'package-sources' && route.request().method() === 'POST') {
+      const input = route.request().postDataJSON();
+      posts.push(input);
+      const { credentials, ...entry } = input;
+      sources.push({ id: 'private', authenticated: !!credentials, ...entry });
+      return route.fulfill({ json: sources[0] });
+    }
+    return route.fulfill({ json: ({ settings, 'package-sources': sources, 'package-sources/private/browse': { packages: [] } })[key] ?? [] });
+  });
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(origin + '/?workspace=team#/sources');
+  await click('Connect NuGet feed');
+  const provider = page.getByRole('combobox', { name: 'Feed provider' });
+  await provider.selectOption('Azure Artifacts');
+  await page.getByText(/Azure Key Vault/).waitFor();
+  assert(await page.locator('dialog[open]').evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
+  await page.getByLabel('Feed username').fill('reader');
+  await page.getByLabel(/Password or read token/).fill('discard');
+  await provider.selectOption('Feedz');
+  assert.equal(await page.getByLabel(/Password or read token/).inputValue(), '');
+  await provider.selectOption('Azure Artifacts');
+  await page.getByLabel('NuGet v3 index URL').fill('https://f.feedz.io/team/library/nuget/index.json');
+  await page.getByLabel('Package source name').fill('Internal packages');
+  await page.getByLabel('Feed username').fill('reader');
+  await page.getByLabel(/Password or read token/).fill('fixture-secret');
+  await click('Verify and connect');
+  await page.getByText('Use the NuGet v3 URL from Azure Artifacts.').waitFor();
+  assert.equal(posts.length, 0);
+  const location = 'https://pkgs.dev.azure.com/team/project/_packaging/private/nuget/v3/index.json';
+  await page.getByLabel('NuGet v3 index URL').fill(location);
+  await click('Verify and connect');
+  await page.getByRole('button', { name: 'Disconnect feed' }).waitFor();
+  assert.deepEqual(posts, [{ name: 'Internal packages', kind: 'NuGet', location,
+    protocol: 3, credentials: { username: 'reader', secret: 'fixture-secret' } }]);
+  assert(!await page.locator('body').evaluate(body => body.innerText.includes('fixture-secret')));
+  settings.privateFeeds = settings.feedOwner = false;
+  await page.goto(origin + '/?workspace=team&member=true#/sources');
+  await click('Connect NuGet feed');
+  assert.deepEqual(await page.locator('dialog select option').allTextContents(), ['Choose a feed', 'NuGet.org']);
+  await page.keyboard.press('Escape');
+}
+
 async function verifyRegistryBases(page, origin) {
   page.setDefaultTimeout(5000);
   const registry = { id: 'private', host: 'orders.azurecr.io', namespace: 'team', name: 'Orders ACR', authenticated: true };
@@ -233,10 +285,13 @@ async function verifySwitch(page, origin, width) {
     await verifyApplications(await browser.newPage(), process.argv[2]);
     for (const width of [1366, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });
+      const feedPage = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });
+      await verifyPrivateFeeds(feedPage, process.argv[2]);
+      await feedPage.close();
       await verifyRegistryBases(page, process.argv[2]);
       await page.close();
     }
-    console.log('Workspace suggestions, safe switching, returning users, owner connections, verified registry bases and scoped CI downloads passed.');
+    console.log('Workspace suggestions, safe switching, returning users, owner connections, private feed setup, verified registry bases and scoped CI downloads passed.');
   } finally {
     await browser.close();
   }

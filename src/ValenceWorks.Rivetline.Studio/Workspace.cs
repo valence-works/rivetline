@@ -56,6 +56,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         registryBases = registryBases is not null,
         workspaceImages = registryBases is null ? null : BaseImages().Where(b => !b.Archived && HasRegistryPin(b.Reference, b.Id))
             .Select(b => b.Reference).ToArray(),
+        privateFeeds = PrivateFeeds,
+        feedOwner = !hostedWorkspace || canManageTemplates,
         approvedFeeds = hostedWorkspace ? approvedFeedEndpoints : null,
         applicationBundles = CanAuthor,
         applicationLibrary = cloudLibrary,

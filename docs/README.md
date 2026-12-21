@@ -29,3 +29,7 @@ The SDK and .NET tool use the same builder. Choose the tool for shell scripts or
 - **An embedded build worker.** Call the SDK from a .NET application, retain the returned lock with the build record, and use the receipt to identify the outputs. The hosted [non-Elsa SDK example](https://github.com/valence-works/rivetline/actions/runs/49617262633) demonstrates this path on native Linux AMD64 and ARM64.
 
 See [CI and troubleshooting](ci-and-troubleshooting.md#qualification-status) for the scope of the Elsa evidence and the producer cutover hold.
+
+## Feature freeze
+
+As of 21 December 2026, private NuGet feeds complete the current Studio Preview scope. Keep new features on hold until the product owner reopens the roadmap. Continue fixes, security work, usability improvements within existing journeys, documentation and verification. Record where customers get stuck before proposing additions.
