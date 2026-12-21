@@ -37,7 +37,8 @@ internal sealed partial class Workspace
         }
         try
         {
-            var manifest = contract is not null ? Metadata(contract.Manifest) : PilotReady ? Metadata(App.Manifest) : null;
+            var file = contract?.Manifest ?? (PilotReady ? App.Manifest : null);
+            var manifest = file is null ? null : Metadata(file);
             // Only suggest file names. Changing the application contract requires a new discovery.
             if (manifest is null && manifestHints is not null)
                 foreach (var entry in archive.Entries)
@@ -60,12 +61,14 @@ internal sealed partial class Workspace
                 (string?)manifest["package"]?["version"] != package.Version)
                 return Result([], "The manifest and package identities differ.");
             var features = new List<DiscoveredFeature>();
+            var defaults = manifest["compatibility"]?["runtimeKinds"] is JsonArray hosts ? Names(hosts)
+                : file == "elsa-package.json" ? ["elsa.server"] : Array.Empty<string>();
             foreach (var f in manifest["features"]?.AsArray() ?? [])
             {
                 var id = (string?)f?["extensions"]?["cshellsFeatureName"];
                 var native = (string?)f?["id"];
                 if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(native)) continue;
-                var runtimes = f!["compatibility"]?["runtimeKinds"] is JsonArray kinds ? Names(kinds) : [];
+                var runtimes = f!["compatibility"]?["runtimeKinds"] is JsonArray kinds ? Names(kinds) : defaults;
                 if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(options?.RuntimeKind ?? contract?.RuntimeKind ?? App.RuntimeKind)) continue;
                 var categories = f["categories"] is JsonArray names ? Names(names)
                     : (string?)f["category"] is { } category ? [category] : Array.Empty<string>();
@@ -100,7 +103,7 @@ internal sealed partial class Workspace
                 features.Add(new(id, native, package.Id, requires.Distinct().ToArray(), settings, (string?)f["displayName"],
                     (string?)f["description"], runtimes, categories, rules.ToArray()));
             }
-            return Result(features.ToArray(), features.Count != 0 ? null
+            return Result(FeatureDependencies.ResolveNames(features), features.Count != 0 ? null
                 : allRuntimes || manifest["features"] is not JsonArray { Count: > 0 } ? "No declared features." : "No compatible target features.");
         }
         catch (Exception e) when (e is InvalidOperationException or JsonException or NullReferenceException or FormatException)
@@ -248,6 +251,13 @@ internal sealed partial class Workspace
                 }
                 features.Add(JsonSerializer.SerializeToNode(new { f.Id, f.ManifestId, f.PackageId, f.Requires, f.PublicBooleanSettings }, Json));
             }
+        }
+        var aliases = FeatureDependencies.Aliases(features);
+        foreach (var feature in features)
+        {
+            var requires = Names(feature!["requires"]!);
+            if (requires.Any(aliases.ContainsKey))
+                feature["requires"] = JsonSerializer.SerializeToNode(requires.Select(id => aliases.GetValueOrDefault(id, id)).Distinct());
         }
     }
 

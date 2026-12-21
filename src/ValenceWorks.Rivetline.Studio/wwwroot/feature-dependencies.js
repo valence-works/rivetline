@@ -46,15 +46,18 @@ export function catalogCheck({ node, p }, issues) {
 }
 
 // Preview which pinned packages a Designer mapping needs. The worker recomputes this before export.
-export function requiredPins(host, roots) {
+export function requiredFeatures(host, roots) {
   const features = new Map(host.features.map(f => [f.id, f]));
+  const ids = new Set(roots);
+  for (const id of ids)
+    for (const dependency of features.get(id)?.requires ?? []) ids.add(dependency);
+  return ids;
+}
+
+export function requiredPins(host, roots) {
   const pins = new Map(host.packages.map(p => [p.id.toLowerCase(), p]));
-  const ids = new Set(roots), pending = [], needed = new Set();
-  for (const id of ids) {
-    const feature = features.get(id);
-    if (feature?.packageId) pending.push(feature.packageId);
-    for (const dependency of feature?.requires ?? []) ids.add(dependency);
-  }
+  const ids = requiredFeatures(host, roots), needed = new Set();
+  const pending = host.features.filter(f => ids.has(f.id) && f.packageId).map(f => f.packageId);
   while (pending.length) {
     const pin = pins.get(pending.pop().toLowerCase());
     if (!pin || needed.has(pin.id)) continue;

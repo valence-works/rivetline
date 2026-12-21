@@ -21,14 +21,35 @@ internal sealed class FeatureDependencies
                 throw new ArgumentException($"{host} has multiple providers for {feature.Id}. Choose one of {entries[feature.Id].PackageId ?? "base image"} and {feature.PackageId ?? "base image"}, then discover again.");
     }
 
+    // A manifest reference may use the published ID or the CShells name. Never guess by suffix.
+    internal static DiscoveredFeature[] ResolveNames(IEnumerable<DiscoveredFeature> source)
+    {
+        var features = source.ToArray();
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in features)
+            if (!aliases.TryAdd(f.ManifestId, f.Id))
+                throw new ArgumentException($"Duplicate manifest ID {f.ManifestId}. Choose one provider and discover again.");
+        return features.Select(f => ResolveNames(f, aliases)).ToArray();
+    }
+
+    private static DiscoveredFeature ResolveNames(DiscoveredFeature f, Dictionary<string, string> aliases) =>
+        f with
+        {
+            Requires = f.Requires.Select(id => aliases.GetValueOrDefault(id, id)).Distinct().ToArray(),
+            Rules = f.Rules?.Select(r => r.FeatureId is { } id && aliases.TryGetValue(id, out var name)
+                ? r with { FeatureId = name } : r).ToArray()
+        };
+
     internal static FeatureDependencies FromScan(HostScan scan) => new(scan.Host.Label,
         scan.Features.Select(f => new Entry(f.Id, f.PackageId, f.Requires, f.Rules))
             .Concat(scan.Enabled.Concat(scan.Disabled).Concat(scan.Provided ?? []).Except(scan.Features.Select(f => f.Id))
                 .Select(id => new Entry(id, null, []))));
 
     internal static FeatureDependencies FromInventory(string host, JsonArray features,
-        IReadOnlyDictionary<string, DiscoveredFeature>? manifests = null) =>
-        new(host, features.Select(f =>
+        IReadOnlyDictionary<string, DiscoveredFeature>? manifests = null)
+    {
+        var aliases = Aliases(features);
+        return new(host, features.Select(f =>
         {
             var id = (string)f!["id"]!;
             var package = (string?)f["packageId"];
@@ -36,12 +57,23 @@ internal sealed class FeatureDependencies
             if ((string?)f["manifestId"] is { } key && manifests?.TryGetValue(key, out var metadata) == true &&
                 metadata.Id == id && metadata.PackageId == package)
             {
+                metadata = ResolveNames(metadata, aliases);
                 if (!requires.ToHashSet().SetEquals(metadata.Requires))
                     throw new ArgumentException($"{host} · {id} has different requirements in {package}. Rediscover the pinned packages and regenerate this application.");
                 return new Entry(id, package, requires, metadata.Rules);
             }
             return new Entry(id, package, requires);
         }));
+    }
+
+    internal static Dictionary<string, string> Aliases(JsonArray features)
+    {
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var f in features)
+            if ((string?)f!["manifestId"] is { } key && !aliases.TryAdd(key, (string)f["id"]!))
+                throw new ArgumentException($"Duplicate manifest ID {key}. Choose one provider and discover again.");
+        return aliases;
+    }
 
     // Explicit stack so a long or cyclic imported graph cannot exhaust the call stack.
     private Dictionary<string, Entry> Walk(IEnumerable<string> roots, Action<CatalogIssue> report)
@@ -84,6 +116,8 @@ internal sealed class FeatureDependencies
 
     private static void Reject(CatalogIssue issue) =>
         throw new ArgumentException($"{issue.Host} · {string.Join(" → ", issue.Chain)}. {issue.Message}");
+
+    internal HashSet<string> RequiredFeatures(IEnumerable<string> roots) => Walk(roots, Reject).Keys.ToHashSet();
 
     internal string[] Owners(IEnumerable<string> roots) =>
         Walk(roots, Reject).Values.Select(f => f.PackageId).OfType<string>().Distinct().ToArray();

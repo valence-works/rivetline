@@ -1,4 +1,4 @@
-import { catalogCheck, requiredPins } from './feature-dependencies.js';
+import { catalogCheck, requiredFeatures, requiredPins } from './feature-dependencies.js';
 import { suggestContributions, suggestedName } from './manifest-suggestions.js';
 import { protectChanges } from './unsaved.js';
 import { customHosts } from './custom-hosts.js';
@@ -72,6 +72,11 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     const ids = requiredPins(host, roots);
     return host.packages.filter(pin => pin.optional && ids.has(pin.id));
   }
+  function availableAssets(host, roots) {
+    const required = requiredFeatures(host, roots);
+    const optional = optionalPackages(host, roots);
+    return host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || required.has(a.requiredBy)));
+  }
   function hostSummary(host) {
     const name = selection.targets[host.id];
     const pins = host.packages;
@@ -110,7 +115,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       function details() {
         const picked = host.features.filter(f => part.features.includes(f.id));
         const optional = optionalPackages(host, part.features);
-        const assets = host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || part.features.includes(a.requiredBy)));
+        const assets = availableAssets(host, part.features);
         part.assets = part.assets.filter(entry => assets.some(a => a.entry === entry));
         selected.replaceChildren(part.features.length ? p(part.features.join(' · '), 'author-picked') : hint('Choose at least one feature.'));
         extra.replaceChildren(...optional.map(a => hint('Adds ' + a.id + ' ' + a.version)),
@@ -241,7 +246,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         for (const part of design.contributions) {
           if (!part.features.length) throw new Error('Choose a feature for each contribution.');
           const host = inventory.find(h => h.id === part.target);
-          const missing = host.assets.find(a => part.features.includes(a.requiredBy) && !part.assets.includes(a.entry));
+          const missing = availableAssets(host, part.features).find(a => a.requiredBy && !part.assets.includes(a.entry));
           if (missing) {
             editMapping(part);
             throw new Error('Include ' + missing.entry + ' for ' + part.title + '.');

@@ -154,7 +154,7 @@ internal sealed partial class Workspace
                 .OrderBy(f => f.Id, StringComparer.Ordinal).ToArray();
             if (features.GroupBy(f => f.Id).FirstOrDefault(g => g.Count() > 1) is { } duplicate)
                 throw new ArgumentException($"{host.Label} · Choose one provider for {duplicate.Key} from {string.Join(", ", duplicate.Select(f => f.PackageId))} and discover again.");
-            scans.Add(new(host, enabled, disabled, features, new(archives), Diagnostics: ManifestIssues(host.Label, metadata).ToArray()));
+            scans.Add(new(host, enabled, disabled, FeatureDependencies.ResolveNames(features), new(archives), Diagnostics: ManifestIssues(host.Label, metadata).ToArray()));
         }
         return scans.ToArray();
     }

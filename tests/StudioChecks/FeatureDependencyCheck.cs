@@ -17,6 +17,13 @@ internal static class FeatureDependencyCheck
             throw new Exception("Incomplete catalog findings.");
         if (!graph.Owners(["Order", "Store"]).SequenceEqual(["Orders", "Shared"]))
             throw new Exception("Shared providers must appear once. Built-ins have no archive.");
+        if (!graph.RequiredFeatures(["Order"]).SetEquals(["Order", "Archive", "Store", "BuiltIn"]))
+            throw new Exception("Designer assets must follow all required features, including transitive ones.");
+        var resolved = FeatureDependencies.ResolveNames([
+            new("Order", "Orders.Place", "Orders", ["Shared.Archive"], [], null, null, [], []),
+            new("Store", "Shared.Archive", "Shared", [], [], null, null, [], [])]);
+        if (!resolved[0].Requires.SequenceEqual(["Store"]))
+            throw new Exception("Host discovery must map references across packages by exact manifest ID.");
         graph.Validate(["Order"], pins);
         Reject(() => graph.Validate(["Order", "Old"], pins), "Conflicts with Archive");
         Reject(() => graph.Validate(["Order"], [pins[0], pins[1] with { Version = "3.0.0" }]), "[2.0,3.0)");

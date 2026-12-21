@@ -186,7 +186,7 @@ internal sealed partial class Workspace
                 throw new ArgumentException($"Duplicate manifest IDs on {host.Label}. Choose one provider per feature and discover again.");
             var definition = new HostDefinition(host.Id, host.Label, host.Image, host.ProfileDirectory + "/" + host.PackageFolder,
                 pins.ToArray(), [], host.Options);
-            scans.Add(new(definition, [], [], features.OrderBy(f => f.Id, StringComparer.Ordinal).ToArray(), archives, host.Provided, diagnostics.ToArray()));
+            scans.Add(new(definition, [], [], FeatureDependencies.ResolveNames(features.OrderBy(f => f.Id, StringComparer.Ordinal)), archives, host.Provided, diagnostics.ToArray()));
         }
         var revision = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(new { custom, selection.Platform, PlannerRevision,
             inputs = scans.Select(s => s.Host) }, Json));
