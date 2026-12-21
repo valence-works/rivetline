@@ -10,10 +10,12 @@ internal sealed partial class CloudBuildJobs
     {
         var workspace = store.WorkspaceId;
         var build = await GetAsync(new(workspace, id), token);
-        if (build is not { Status: BuildStatus.Verified, Receipt.Targets.Count: 1, Archived: false })
-            throw new ArgumentException("Choose a verified Preview image outside Trash.");
+        if (build is not { Status: BuildStatus.Verified, Receipt.Targets.Count: > 0, Archived: false })
+            throw new ArgumentException("Choose a verified Preview build outside Trash.");
         var push = Workspace.ValidatePush(store.Registry(input.RegistryId), input,
             build.Receipt.Targets.Select(t => t.Name), PushStatus.Queued);
+        if (build.Push is { Status: PushStatus.Failed or PushStatus.Interrupted } previous)
+            CloudPublication.ProtectConfirmedImages(push, previous);
         // All manual requests for this workspace serialize on the connection lock.
         await using var command = data.CreateCommand("""
             UPDATE rivetline.builds SET publish_owner = $3, publish_since = now(),
@@ -50,17 +52,6 @@ internal sealed class CloudPublisher(NpgsqlDataSource data, CloudBuildJobs jobs,
         }
     }
 
-    internal static async Task<ImagePush> ConfirmAsync(ImagePush push, TargetBuildReceipt target, string path,
-        Func<Task<string>> transfer, CancellationToken token)
-    {
-        var image = push.Images.Single();
-        if (image.Target != target.Name || await DistributionFiles.HashAsync(path, token) != target.ArchiveSha256)
-            throw new InvalidDataException();
-        var digest = await transfer();
-        if (digest != target.ImageManifestDigest) throw new InvalidDataException();
-        return push with { Status = PushStatus.Pushed, Images = [image with { Digest = digest }] };
-    }
-
     internal async Task RunNextAsync(CancellationToken token)
     {
         await using var claim = data.CreateCommand("""
@@ -92,7 +83,7 @@ internal sealed class CloudPublisher(NpgsqlDataSource data, CloudBuildJobs jobs,
             expired = reader.GetBoolean(5);
         }
         var push = build.Push!;
-        var path = Path.Combine(Path.GetTempPath(), $"publish-{Guid.NewGuid():N}.oci.tar");
+        var publication = new CloudPublication(push);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(20));
         var ct = timeout.Token;
@@ -101,38 +92,46 @@ internal sealed class CloudPublisher(NpgsqlDataSource data, CloudBuildJobs jobs,
             if (!CloudConnections.Enabled(services.GetRequiredService<IConfiguration>(), message.Workspace))
                 throw new InvalidDataException();
             if (expired) throw new OperationCanceledException("Expired publication");
-            if (build is not { Status: BuildStatus.Verified, Receipt.Targets.Count: 1, Archived: false } ||
+            if (build is not { Status: BuildStatus.Verified, Receipt.Targets.Count: > 0, Archived: false } ||
                 (await accounts.FindAsync(owner, message.Workspace, ct))?.Role != CloudAccounts.Owner)
                 throw new InvalidDataException();
             var store = new CloudConnections(message.Workspace, data, services);
             var entry = store.Registry(push.Registry.Id);
             if (entry != push.Registry) throw new InvalidDataException();
-            var target = build.Receipt.Targets.Single();
-            var image = push.Images.Single();
-            await jobs.Blob(message.Workspace, message.Build, "oci").DownloadToAsync(path, ct);
-            push = await ConfirmAsync(push, target, path, async () =>
-            {
-                var config = RegistryClient.Config(entry, store.Secrets("registry").Read(entry.Id));
-                await RegistryClient.Run(config, ct, "image", "import", image.Reference, path);
-                return await RegistryClient.Run(config, ct, "manifest", "head", image.Reference, "--require-digest");
-            }, ct);
+            var config = RegistryClient.Config(entry, store.Secrets("registry").Read(entry.Id));
+            await publication.PublishAsync(build.Receipt.Targets,
+                (key, path) => jobs.Blob(message.Workspace, message.Build, key).DownloadToAsync(path, ct),
+                (reference, path) => RegistryClient.Run(config, ct, "image", "import", reference, path),
+                reference => RegistryClient.Run(config, ct, "manifest", "head", reference, "--require-digest"),
+                progress => SaveAsync(progress, finished: false, ct), ct);
+            push = push with { Status = PushStatus.Pushed };
         }
         catch (Exception error)
         {
             logger.LogWarning("Could not confirm publication for {Build} ({Type}).", message.Build, error.GetType().Name);
             push = push with { Status = error is OperationCanceledException ? PushStatus.Interrupted : PushStatus.Failed,
-                Message = "Publication could not be verified. Check the remote tag and connection before retrying." };
+                Message = expired ? "Publication was interrupted. Check remote tags before retrying." : publication.Failure };
         }
-        finally { DistributionFiles.TryCleanup(() => File.Delete(path)); }
-        await using var finish = data.CreateCommand("""
-            UPDATE rivetline.builds SET publish_owner = NULL, publish_since = NULL,
-                document = jsonb_set(document, '{push}', $3::jsonb)
-            WHERE workspace_id = $1 AND id = $2 AND publish_since = $4
-            """);
-        finish.Parameters.AddWithValue(message.Workspace);
-        finish.Parameters.AddWithValue(message.Build);
-        finish.Parameters.AddWithValue(JsonSerializer.Serialize(push, CloudBuildJobs.Json));
-        finish.Parameters.AddWithValue(started);
-        await finish.ExecuteNonQueryAsync(CancellationToken.None);
+        await SaveAsync(push, finished: true, CancellationToken.None);
+
+        // Only the current claim can checkpoint a digest or release the workspace for another push.
+        async Task SaveAsync(ImagePush progress, bool finished, CancellationToken cancellation)
+        {
+            await using var save = data.CreateCommand("""
+                UPDATE rivetline.builds SET
+                    publish_owner = CASE WHEN $6 THEN NULL ELSE publish_owner END,
+                    publish_since = CASE WHEN $6 THEN NULL ELSE publish_since END,
+                    document = jsonb_set(document, '{push}', $3::jsonb)
+                WHERE workspace_id = $1 AND id = $2 AND publish_since = $4 AND publish_owner = $5
+                """);
+            save.Parameters.AddWithValue(message.Workspace);
+            save.Parameters.AddWithValue(message.Build);
+            save.Parameters.AddWithValue(JsonSerializer.Serialize(progress, CloudBuildJobs.Json));
+            save.Parameters.AddWithValue(started);
+            save.Parameters.AddWithValue(owner);
+            save.Parameters.AddWithValue(finished);
+            if (await save.ExecuteNonQueryAsync(cancellation) != 1 && !finished)
+                throw new InvalidOperationException("The publication claim expired.");
+        }
     }
 }

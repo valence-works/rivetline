@@ -34,6 +34,9 @@ const { chromium } = require('playwright');
   });
   let recipe, build;
   const queued = [];
+  const pushes = [];
+  const registry = { id: 'target', host: 'docker.io', namespace: 'demo', name: 'Demo' };
+  const manifest = name => 'sha256:' + (name === 'studio' ? 'b' : 'a').repeat(64);
   const button = name => page.getByRole('button', { name, exact: true });
   const link = name => page.getByRole('link', { name, exact: true });
   const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -52,10 +55,18 @@ const { chromium } = require('playwright');
       if (body && key === 'editions/r1/builds') {
         queued.push(url.searchParams.get('approval'));
         build = { id: 'b1', status: 'Verified', createdAt: new Date().toISOString(), edition: recipe,
-          receipt: { targets: review(true).plan.targets.map(t => ({ ...t, name: t.id, archive: t.id + '.oci.tar' })) } };
+          receipt: { targets: review(true).plan.targets.map(t => ({ ...t, name: t.id, archive: t.id + '.oci.tar', imageManifestDigest: manifest(t.id) })) } };
         return r.fulfill({ json: build });
       }
-      const json = { settings, bases, registries: [], 'package-sources': [], builds: [], editions: recipe ? [recipe] : [],
+      if (body && key === 'builds/b1/push') {
+        pushes.push(body);
+        const first = pushes.length === 1;
+        build.push = { registry, tag: body.tag, status: first ? 'Failed' : 'Pushed',
+          images: body.images.map(i => ({ ...i, reference: 'docker.io/demo/' + i.repository + ':' + body.tag,
+            digest: first && i.target === 'studio' ? null : manifest(i.target) })) };
+        return r.fulfill({ json: build, status: 202 });
+      }
+      const json = { settings, bases, registries: [registry], 'package-sources': [], builds: [], editions: recipe ? [recipe] : [],
         'builds/b1': build, 'editions/r1/builds': [build] }[key];
       if (!json) errors.push('Unexpected request to ' + key);
       return r.fulfill({ json: json || [] });
@@ -84,16 +95,41 @@ const { chromium } = require('playwright');
     await link('Backend OCI').waitFor();
     assert.deepEqual(queued, ['with-schedules']);
     assert.equal(recipe.composition.approval, queued[0]);
-    assert.equal(await button('Push to registry').count(), 0);
     for (const [label, key] of [['Backend OCI', 'oci-server'], ['Studio OCI', 'oci-studio'], ['Download lock', 'lock'],
       ['Download receipt', 'receipt'], ['Download CI bundle', 'bundle']])
       assert.equal(await link(label).first().getAttribute('href'), '/api/w/demo/builds/b1/downloads/' + key);
     await page.setViewportSize({ width: 390, height: 844 });
+    await button('Push to registry').click();
+    const dialog = page.locator('dialog');
+    await page.getByLabel('Repository for Backend').fill('backend');
+    await page.getByLabel('Repository for Studio').fill('studio');
+    await page.getByLabel('Tag').fill('demo-1');
+    for (const repo of ['backend', 'studio'])
+      await dialog.getByText('docker.io/demo/' + repo + ':demo-1', { exact: true }).waitFor();
+    assert(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await button('Push images').click();
+    await page.getByText('1 of 2 verified').waitFor();
+    assert.equal(await button('Copy pinned reference').count(), 1);
+    await page.reload();
+    await button('Retry push').click();
+    await dialog.getByText(/Previously published/).waitFor();
+    assert.equal(await page.getByLabel('Tag').inputValue(), 'demo-1');
+    await page.getByLabel('Tag').fill('next');
+    assert.equal(await dialog.getByText(/Previously published/).count(), 0);
+    await page.getByLabel('Tag').fill('demo-1');
+    await button('Push images').click();
+    await page.getByText('2 of 2 verified').waitFor();
+    assert.equal(await button('Copy pinned reference').count(), 2);
+    assert.deepEqual(pushes[0], { registryId: registry.id, tag: 'demo-1',
+      images: [{ target: 'server', repository: 'backend' }, { target: 'studio', repository: 'studio' }] });
+    assert.deepEqual(pushes, [pushes[0], pushes[0]]);
+    assert.equal(queued.length, 1);
+    await fits();
     await page.goto(origin + '/?workspace=demo#/explore/foundations');
     await link('Inspect preset').waitFor();
     await fits();
     assert.deepEqual(errors, []);
-    console.log('Passed hosted foundation discovery, review, approval and paired image download links.');
+    console.log('Passed hosted foundation discovery, review, approval, paired downloads, publishing and retry.');
   } catch (e) {
     console.error(errors, (await page.locator('body').innerText()).slice(-660));
     throw e;

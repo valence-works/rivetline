@@ -125,11 +125,14 @@ export async function choosePush(ui, name, targets, send, previous) {
     placeholder: '1.0.0', value: previous?.tag ?? '', spellcheck: false });
   const fields = (targets ?? [slug(name)]).map(target => {
     const saved = previous?.images.find(i => i.target === target);
+    const title = ui.displayTarget?.(target) ?? target;
     const repository = node('input', { required: true, spellcheck: false, maxlength: 240,
       pattern: '[a-z0-9]+(?:(?:[._]|/|__|-+)[a-z0-9]+)*', title: 'Enter a lowercase repository path.',
-      value: saved?.repository ?? (targets?.length > 1 ? slug(name) + '-' + slug(target) : slug(name)) });
-    return { target, repository, result: node('div') };
+      value: saved?.repository ?? (targets?.length > 1 ? slug(name) + '-' + slug(title) : slug(name)) });
+    return { target, title, repository, result: node('div') };
   });
+  const paired = fields.length > 1;
+  const retry = ui.state.settings.cloudConnections && ['Failed', 'Interrupted'].includes(previous?.status);
   const preview = node('div', { class: 'push-preview', 'aria-live': 'polite' });
   const selection = () => entries.find(e => e.id === registry.value);
   const repositoryPath = (selected, field) => [selected.namespace, field.repository.value].filter(Boolean).join('/');
@@ -159,7 +162,10 @@ export async function choosePush(ui, name, targets, send, previous) {
       else if (fields.some(other => other !== f && other.repository.value === repository))
         f.repository.setCustomValidity('Use a different repository for each image.');
       if (!f.repository.validity.valid) checkTag.disabled = true;
-      return node('div', {}, node('code', {}, full + ':' + (tag.value || '<tag>')), f.result);
+      const reference = full + ':' + (tag.value || '<tag>');
+      const recheck = retry && previous.images.some(i => i.target === f.target && i.reference === reference && (i.digest || i.verifyOnly));
+      return node('div', {}, node('code', {}, reference),
+        recheck ? p('Previously published. Studio will verify this tag again without uploading.', 'hint') : null, f.result);
     }));
   }
   async function browse(field, after, history = []) {
@@ -212,15 +218,17 @@ export async function choosePush(ui, name, targets, send, previous) {
   for (const field of fields) {
     field.results = node('div', { class: 'stack', 'aria-live': 'polite' });
     field.browse = button('Browse repositories', () => browse(field), 'text-action');
-    field.browse.setAttribute('aria-label', 'Browse repositories for ' + field.target);
+    field.browse.setAttribute('aria-label', 'Browse repositories for ' + field.title);
   }
   for (const field of [registry, tag, ...fields.map(f => f.repository)]) field.oninput = update;
   update();
   const title = previous === undefined ? 'Build & Push' : 'Push images';
   task(title, [label('Container registry', registry),
-    ...fields.map(f => node('div', {}, label('Repository for ' + f.target, f.repository), f.browse, f.results)),
-    label('Tag', tag), preview, node('div', {}, checkTag),
-    p('Only verified images will be uploaded. Existing tags may be replaced. Check repository visibility before pushing.', 'hint')],
+    ...fields.map(f => node('div', {}, label('Repository for ' + f.title, f.repository), f.browse, f.results)),
+    label('Tag', tag, paired ? 'One tag applies to all images. Choose a separate repository for each.' : null),
+    preview, node('div', {}, checkTag),
+    p(paired ? 'Studio checks all archives first. Each upload is separate, so one image may be published even if another fails. Check visibility and existing tags before pushing.'
+      : 'Only verified images will be uploaded. Existing tags may be replaced. Check repository visibility before pushing.', 'hint')],
     title, async () => {
       const images = fields.map(f => ({ target: f.target, repository: f.repository.value.trim() }));
       await send({ registryId: registry.value, images, tag: tag.value });
@@ -233,12 +241,16 @@ export async function choosePush(ui, name, targets, send, previous) {
 
 export function pushPanel(ui, push) {
   const { panel, p, node, status } = ui;
-  return panel('Registry push', node('div', { class: 'pills action-foot' }, status(push.status), p(push.registry.name)),
+  const paired = push.images.length > 1;
+  const count = push.images.filter(image => image.digest).length;
+  return panel('Registry push', node('div', { class: 'pills action-foot' }, status(push.status), p(push.registry.name),
+    paired ? p(count + ' of ' + push.images.length + ' verified', 'hint') : null),
     push.message ? p(push.message, 'form-error') : null,
     ...push.images.map(image => {
       const confirmed = image.digest && image.reference.endsWith(':' + push.tag);
       const pinned = confirmed ? image.reference.slice(0, -push.tag.length - 1) + '@' + image.digest : null;
-      return node('div', { class: 'push-preview action-foot' }, node('code', {}, image.reference),
+      return node('div', { class: 'push-preview action-foot' },
+        paired ? p(ui.displayTarget?.(image.target) ?? image.target) : null, node('code', {}, image.reference),
         pinned ? p('Verified digest', 'hint') : p(image.digest ? 'Verified · ' + image.digest : 'Remote digest unconfirmed', 'hint'),
         pinned ? copyValue(ui, pinned, 'Copy pinned reference') : null);
     }));

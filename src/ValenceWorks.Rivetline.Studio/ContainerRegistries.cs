@@ -8,7 +8,7 @@ internal sealed record RegisterRegistry(string Name, string Host, string? Namesp
 internal sealed record RegistryEntry(Guid Id, string Name, string Host, string Namespace, bool Authenticated);
 internal sealed record ImageDestination(string Target, string Repository);
 internal sealed record PushRequest(Guid RegistryId, string Tag, ImageDestination[] Images);
-internal sealed record PushedImage(string Target, string Repository, string Reference, string? Digest = null);
+internal sealed record PushedImage(string Target, string Repository, string Reference, string? Digest = null, bool VerifyOnly = false);
 internal enum PushStatus { Waiting, Queued, Running, Pushed, Failed, Skipped, Interrupted }
 internal sealed record ImagePush(RegistryEntry Registry, string Tag, PushedImage[] Images, PushStatus Status, string? Message = null)
 {

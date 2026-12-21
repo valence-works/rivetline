@@ -67,6 +67,7 @@ try
 
     await CloudApplicationCheck.RunAsync(Builder(cloud: true));
     await HostedFoundationCheck.RunAsync(Builder(cloud: true));
+    await CloudPublicationCheck.RunAsync();
     await BatchLauncherCheck.RunAsync();
     Console.WriteLine("Passed Azure Batch host task and job cleanup checks.");
 
