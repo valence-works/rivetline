@@ -53,7 +53,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   const author = button(presetAction ? 'Save preset' : 'Save as preset', () => savePreset(ui, draft, local, presetAction),
     presetAction ? 'primary' : '');
   author.disabled = true;
-  author.hidden = advanced.hidden = !!ui.hosted;
+  author.hidden = !!ui.hosted || ui.state.settings.applicationLibrary && !ui.state.settings.applicationOwner;
+  advanced.hidden = !!ui.hosted;
   const next = button('Review build', showReview, 'primary');
   next.disabled = true;
   function inspect(scope, authored) {
@@ -170,7 +171,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     const prepared = override(draft.settingOverride, [['Automatic', 'auto'], ['Enabled', 'true'], ['Disabled', 'false']],
       value => draft.settingOverride = value);
     controls.replaceChildren(p('Automatic follows the plan. Overrides stay in place when you change capabilities.', 'hint'),
-      data?.addOn || draft.package != null ? label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Package override', archive,
+      !ui.state.settings.applicationLibrary && (data?.addOn || draft.package != null) ? label(data?.addOn ? data.addOn.id + ' ' + data.addOn.version : 'Package override', archive,
         `${app.name} packages are pinned. Including the archive alone does not enable its features.`) : '',
       app.setting ? label(app.setting, prepared) : '', search, list,
       button('Reset overrides', () => {

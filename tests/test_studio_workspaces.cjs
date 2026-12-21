@@ -82,10 +82,55 @@ async function verify(page, origin) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 }
 
+async function verifyApplications(page, origin) {
+  page.setDefaultTimeout(5000);
+  const key = '6124118a-ea9e-40af-8525-c1665ef8573e';
+  const user = { id: 'existing', name: 'Team', role: 'Owner' };
+  const summary = { name: 'Orders', id: 'orders', version: '1.0.0', capability: 'Reporting',
+    variants: [{ name: 'Orders', targets: [{ name: 'API', platform: 'linux/amd64' }] }],
+    templates: ['Standard'], presets: ['Base'], contributions: ['List'] };
+  const requested = [];
+  await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
+  await page.route(origin + '/cloud/workspaces', route => route.fulfill({ json: [user] }));
+  await page.route(origin + '/api/w/existing/**', route => {
+    const url = new URL(route.request().url());
+    const applicationKey = url.searchParams.get('application') || 'generic';
+    const owner = user.role === 'Owner';
+    const name = url.pathname.split('/').pop();
+    requested.push([name, applicationKey]);
+    const settings = { applicationKey, applicationLibrary: true, applicationOwner: owner, applicationBundles: owner,
+      templates: { manual: true, hello: false }, sampleSource: { id: 'zero' }, platforms: ['linux/amd64'] };
+    const responses = { settings, applications: { applications: [{ key, summary, editable: true }],
+      foundation: { name: 'Optional foundation', targets: { server: 'Backend' }, capability: 'Timers' } },
+      'application-bundles': { plannerRevision: 'operator' } };
+    return route.fulfill({ json: responses[name] ?? [] });
+  });
+  await page.goto(origin + '/?workspace=existing#/applications');
+  const orders = page.locator('article').filter({ hasText: 'Orders' });
+  await page.getByRole('link', { name: 'Create application', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Optional foundation' }).waitFor();
+  const version = orders.getByRole('link', { name: 'Create new version' });
+  assert.equal(await version.getAttribute('href'), '#/applications/design?from=' + key);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  user.role = 'Member';
+  requested.length = 0;
+  await orders.getByRole('link', { name: 'Open application' }).click();
+  await page.waitForURL('**application=' + key + '#/recipes');
+  await page.locator('h1').waitFor();
+  await page.goto(origin + '/?workspace=existing&application=' + key + '#/applications');
+  await orders.waitFor();
+  assert(requested.some(([name]) => name === 'editions'));
+  assert(requested.every(([name, value]) => value === key && name !== 'application-bundles'));
+  assert.equal(await version.count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Create application', exact: true }).count(), 0);
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   try {
     await verify(await browser.newPage(), process.argv[2]);
+    await verifyApplications(await browser.newPage(), process.argv[2]);
     console.log('Workspace suggestions, returning users, owner connections and scoped CI downloads passed.');
   } finally {
     await browser.close();

@@ -299,3 +299,16 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
 .recovery-feeds { min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; }
 .recovery-feeds legend { padding: 0; font-size: .88rem; font-weight: 500; }
 .recovery-feeds .check, .recovery-feeds .hint { margin-top: .45rem; }
+.application-library { max-width: 56rem; }
+.application-library > h2 { margin: 2rem 0 .75rem; }
+.application-library > details { margin-top: 1.5rem; }
+.application-library .bundle-title + p { margin: .4rem 0; }
+.application-library .bundle-title h3 { margin: 0; }
+.application-library .page-title { flex-wrap: wrap; }
+.application-library .page-title .actions { margin-top: 0; }
+#navigation .application-selection {
+  padding: .25rem .7rem .6rem 2.2rem;
+  font-size: .79rem;
+  overflow-wrap: anywhere;
+  opacity: .85;
+}

@@ -11,7 +11,7 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
     internal static readonly object CatalogKey = new();
     private readonly string root = Path.GetFullPath(CloudAuthentication.Required(config, "Cloud:WorkspaceRoot"));
 
-    internal Workspace Open(Guid workspaceId, string? catalog, bool owner = false)
+    internal Workspace Open(Guid workspaceId, string? catalog, bool owner = false, string? application = null)
     {
         var scope = Path.Combine(root, workspaceId.ToString("N"));
         var workspaceSettings = new ConfigurationManager();
@@ -21,6 +21,11 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
             ["RIVETLINE_WORKSPACE"] = catalog ?? Path.Combine(scope, "catalog"),
             ["RIVETLINE_LOCAL_FEED_ROOT"] = Path.Combine(scope, "mounts")
         });
+        if (config.GetValue<bool>("Cloud:ApplicationLibrary"))
+        {
+            var key = Workspace.SelectApplication(workspaceSettings, application);
+            workspaceSettings.AddInMemoryCollection(new Dictionary<string, string?> { ["Cloud:ApplicationKey"] = key });
+        }
         IFeedSecrets credentials = services.GetService<SecretClient>() is { } vault
             ? new VaultFeedSecrets(workspaceId, vault)
             : new FeedSecrets(Path.Combine(scope, "credentials"),

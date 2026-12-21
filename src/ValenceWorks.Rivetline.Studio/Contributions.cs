@@ -20,7 +20,7 @@ internal sealed record FeatureSetting(string Feature, string Name, bool Value);
 
 internal sealed partial class Workspace
 {
-    private string ContributionFolder => Path.Combine(root, "contributions");
+    private string ContributionFolder => Path.Combine(applicationRoot, "contributions");
     private string ContributionPath(LocalContribution item) => Path.Combine(ContributionFolder, item.Key + ".json");
 
     internal LocalContribution[] Contributions()

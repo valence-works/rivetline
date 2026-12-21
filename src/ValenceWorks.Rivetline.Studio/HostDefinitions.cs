@@ -18,13 +18,14 @@ internal sealed partial class Workspace
             .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private static void CheckSavedHost(SavedHost saved, IEnumerable<Guid> sources)
+    private void CheckSavedHost(SavedHost saved, IEnumerable<Guid> sources)
     {
         var host = saved.Host;
         if (saved.Revision == Guid.Empty || host is null || host.ReviewId is not null ||
             Label(host.Label, "host") != host.Label || Label(saved.Name, "definition") != saved.Name)
             throw new ArgumentException("Check the definition and host names. Package reviews belong to the application.");
         CheckHosts([host], host.Id, saved.Platform, saved.Manifest, saved.Probe);
+        CheckCloudHost(host, saved.Platform);
         if (host.Packages.Length == 0 ? host.SourceId != Guid.Empty : host.SourceId == Guid.Empty || !sources.Contains(host.SourceId))
             throw new ArgumentException("Choose a package source with at least one package, or use only built-in features.");
     }

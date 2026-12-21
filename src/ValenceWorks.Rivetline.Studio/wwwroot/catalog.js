@@ -41,9 +41,9 @@ export async function catalogPage(ui, section, title) {
   const page = node('div', { class: 'catalog' });
   view.replaceChildren(heading(title, presets ? 'Choose a starting point for a new recipe.'
     : 'Explore what you can add to an application.', !app ? [] : presets
-      ? [link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui)),
+      ? [state.settings.applicationLibrary ? null : link('Shared catalogs', '#/catalogs', 'button'), button('Import preset', () => importPreset(ui)),
          primaryLink('Create preset', '#/presets/new')]
-      : [link('Shared catalogs', '#/catalogs', 'button'), link('Explore features', '#/explore/features', 'button'),
+      : [state.settings.applicationLibrary ? null : link('Shared catalogs', '#/catalogs', 'button'), link('Explore features', '#/explore/features', 'button'),
          primaryLink('Create capability', '#/capabilities/new')]), page);
   if (!app) {
     page.append(node('section', { class: 'panel stack' }, node('h2', {}, 'No application profile'),
@@ -55,7 +55,7 @@ export async function catalogPage(ui, section, title) {
   page.append(p('Loading the local catalog…', 'hint'));
   try {
     const [snapshot, locals, sources] = await Promise.all([api('/composition-inspection'),
-      api(presets ? '/presets' : '/capabilities'), api('/catalogs').catch(() => [])]);
+      api(presets ? '/presets' : '/capabilities'), state.settings.applicationLibrary ? [] : api('/catalogs').catch(() => [])]);
     const cardsUi = { ...ui, canPublish: sources.some(source => source.canPublish) };
     if (!page.isConnected) return;
     const entries = pilotEntries(snapshot);

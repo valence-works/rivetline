@@ -73,6 +73,14 @@ internal sealed partial class Workspace
     // Compile an editable design to the same Keelchart documents and SDK recipe that imports use.
     // Only IDs are selected by the browser. Bytes, hashes, destinations and settings come from
     // inspected packages and the worker's pinned host definition.
+    private static string HostDockerfile(string directory, string packages, string desired, string shell) => $"""
+        FROM rivetline-base
+        COPY --from=rivetline-packages / /{directory}/{packages}/
+        COPY {directory}/nuplane.lock.json {directory}/{desired} /{directory}/
+        COPY shells.json /{shell}/shells.json
+
+        """;
+
     private sealed class ApplicationAuthor(ApplicationDesign design, HostContract contract, string profile)
     {
         private readonly List<TargetRecipe> recipes = [];
@@ -147,14 +155,8 @@ internal sealed partial class Workspace
                 schemaVersion = "1.0", generatedAtUtc = "1970-01-01T00:00:00Z",
                 packages = stock.Select(p => new { p.Id, p.Version, sourceHint = host.Options.FeedName })
             });
-            var directory = host.ProfileDirectory;
-            File.WriteAllText(Path.Combine(context, "Dockerfile"), $"""
-                FROM rivetline-base
-                COPY --from=rivetline-packages / /{directory}/{host.PackageFolder}/
-                COPY {directory}/nuplane.lock.json {directory}/{host.Options.DesiredFile} /{directory}/
-                COPY shells.json /{host.ShellDirectory}/shells.json
-
-                """);
+            File.WriteAllText(Path.Combine(context, "Dockerfile"), HostDockerfile(host.ProfileDirectory,
+                host.PackageFolder, host.Options.DesiredFile, host.ShellDirectory));
         }
 
         private string[] PartIds(int group) => design.Contributions.Select((entry, index) => (entry, index))

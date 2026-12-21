@@ -1,10 +1,12 @@
+import { applicationLibrary } from './application-library.js';
 import { applicationDesigner } from './application-designer.js';
 import { bundleCreator } from './bundle-creator.js';
 
 export async function applicationBundles(ui, current, creating) {
   const { node, api, navigate, heading, panel, view, link, primaryLink, button, status, p, state } = ui;
   const path = '/application-bundles';
-  const info = await api(path);
+  const cloud = state.settings.applicationLibrary;
+  const info = cloud && !state.settings.applicationOwner ? {} : await api(path);
   if (!current()) return;
   const page = node('div', { class: 'application-bundle' });
   view.replaceChildren(page);
@@ -55,7 +57,8 @@ export async function applicationBundles(ui, current, creating) {
       cancel.disabled = submit.disabled = trust.disabled = true;
       error.textContent = '';
       try {
-        await api(path + (install ? '/install' : '/discard'), confirmation);
+        const result = await api(path + (install ? '/install' : '/discard'), confirmation);
+        if (cloud && result.key && current()) return location.assign(ui.openApplication(result.key, '#/recipes/new'));
         if (current()) await navigate('#/applications', install ? summary.name + ' is ready. Choose a template to create your first recipe.' : '');
       } catch (failure) {
         error.textContent = failure.message;
@@ -65,14 +68,19 @@ export async function applicationBundles(ui, current, creating) {
     }
     page.replaceChildren(title('Review application', 'Studio checked the files and planned each host. Review what this workspace will gain.'),
       describe(summary, false),
-      node('label', { class: 'check' }, trust, 'I trust this publisher and its build files. Studio supports one application per workspace.'),
+      node('label', { class: 'check' }, trust, cloud ? 'I trust this application and its package sources.' : 'I trust this publisher and its build files. Studio supports one application per workspace.'),
       p('File checks confirm integrity. Verify the ZIP digest with the publisher if you are unsure of its origin.', 'hint'),
       error, actions(submit, cancel));
     page.querySelector('h1').tabIndex = -1;
     page.querySelector('h1').focus({ preventScroll: true });
   }
 
+  if (cloud && (!state.settings.applicationOwner || !info.plannerRevision ||
+    !['design', 'import', 'review'].includes(creating) || creating === 'review' && !info.pending))
+    return applicationLibrary(ui, current, page, info, describe);
+
   if (creating === 'design') {
+    if (cloud && ui.from) ui.design = await api('/applications/' + encodeURIComponent(ui.from) + '/design');
     ui.hosts = (await api('/host-definitions')).filter(item => !item.archived);
     if (!current()) return;
     if (ui.requestedHost && !ui.hosts.some(h => h.id === ui.requestedHost))
@@ -90,7 +98,8 @@ export async function applicationBundles(ui, current, creating) {
     return;
   }
   if (info.pending) return review(info.pending);
-  page.append(title('Application', 'Define the hosts, capabilities and recipe templates for this workspace.'));
+  if (cloud) page.append(title('Import application', 'Choose a Designer bundle with approved Linux AMD64 base images.'));
+  else page.append(title('Application', 'Define the hosts, capabilities and recipe templates for this workspace.'));
   if (!info.plannerRevision) return page.append(setup(), actions(link('Manage host definitions', '#/hosts', 'button')));
 
   const file = node('input', { type: 'file', accept: '.zip,application/zip', 'aria-label': 'Application bundle' });
@@ -111,10 +120,13 @@ export async function applicationBundles(ui, current, creating) {
   submit.disabled = true;
   file.onchange = () => {
     const selected = file.files[0];
-    const tooBig = selected?.size > 2 * 1024 ** 3;
-    error.textContent = tooBig ? 'Choose a ZIP smaller than 2 GiB.' : '';
+    const tooBig = selected?.size > (cloud ? 256 * 1024 ** 2 : 2 * 1024 ** 3);
+    error.textContent = tooBig ? (cloud ? 'Choose a ZIP up to 256 MiB.' : 'Choose a ZIP smaller than 2 GiB.') : '';
     submit.disabled = !selected || tooBig;
   };
+  if (cloud) return page.append(panel('Application bundle',
+    node('div', { class: 'bundle-picker' }, file, p('ZIP file · Up to 256 MiB', 'hint')),
+    error, actions(submit, link('Cancel', '#/applications', 'button'), progress)));
   page.append(panel('Application Designer', p('Define your own hosts, map features to capabilities and choose the presets your team can build.'),
     actions(primaryLink('Design from scratch', '#/applications/design'), link('Host definitions', '#/hosts', 'button'))),
     panel('Start with a known image', p('Use the worker’s compatibility data to find matching hosts and pinned packages.', 'hint'),

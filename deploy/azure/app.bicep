@@ -9,6 +9,7 @@ param batchVmSize string = 'Standard_D2s_v3'
 param workerImageBlob string
 param workerGalleryImage string = ''
 param predictiveWorkers bool = false
+param applicationLibrary bool = false
 param gitSync bool = false
 param registryPublishing bool = false
 param connectionWorkspaces string = ''
@@ -87,6 +88,7 @@ resource application 'Microsoft.App/containerApps@2025-01-01' = {
           image: image
           env: concat([
             { name: 'Cloud__Enabled', value: 'true' }
+            { name: 'Cloud__ApplicationLibrary', value: string(applicationLibrary) }
             { name: 'Cloud__Issuer', value: oidcIssuer }
             { name: 'Cloud__ClientId', value: oidcClientId }
             { name: 'Cloud__ClientSecret', secretRef: 'oidc-secret' }

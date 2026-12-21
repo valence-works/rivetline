@@ -9,8 +9,8 @@ const searchable = value => value.toLowerCase().replace(/[\s._-]/g, '');
 
 export async function features(ui, page, params) {
   const { node, p, api, panel, link, button, definitions } = ui;
-  if (!app || ui.cloud) {
-    const canImport = !ui.cloud && ui.state.settings.applicationBundles;
+  if (!app || ui.cloud && !ui.state.settings.customApplication) {
+    const canImport = ui.state.settings.applicationLibrary || !ui.cloud && ui.state.settings.applicationBundles;
     return page.replaceChildren(panel('Application profile required',
       p(canImport ? 'Import an application to discover its features and review how they map to each host.'
         : 'Use a local worker with an application profile to discover features and review their host mappings.'),

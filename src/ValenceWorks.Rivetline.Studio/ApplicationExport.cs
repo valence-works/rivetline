@@ -10,7 +10,7 @@ internal sealed partial class Workspace
 {
     private sealed record PreparedApplication(Guid Id, string Path, string Name);
     private PreparedApplication? preparedApplication;
-    private string ExportDirectory => Path.Combine(root, ".application-exports");
+    private string ExportDirectory => Path.Combine(applicationRoot, ".application-exports");
 
     internal IResult DownloadApplication(Guid id)
     {
@@ -49,6 +49,7 @@ internal sealed partial class Workspace
             await source.PackApplicationAsync(plan, archive, token);
             var check = Path.Combine(scratch, "verify");
             var manifest = await ExtractApplicationAsync(archive, check, token);
+            if (cloudLibrary) ValidateCloudBundle(check, manifest);
             var digest = await DistributionFiles.HashAsync(archive, token);
             var verified = await OpenBundleSource(check).ValidateApplicationAsync(manifest, digest, token);
             var bytes = new FileInfo(archive).Length;
@@ -119,7 +120,7 @@ internal sealed partial class Workspace
     private async Task PackApplicationAsync(BundlePlan plan, string destination, CancellationToken token)
     {
         var files = new List<ApplicationFile>();
-        var remaining = MaxBackupBytes;
+        var remaining = cloudLibrary ? MaxCloudBundleBytes : MaxBackupBytes;
         await using var stream = File.Create(destination);
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
         {

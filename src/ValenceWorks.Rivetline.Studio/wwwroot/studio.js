@@ -33,7 +33,8 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
-const cloudSections = new Set(['inspect', 'repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
+const applicationSections = ['presets', 'capabilities', 'mappings', 'contributions'];
+const cloudSections = new Set(['applications', 'hosts', ...applicationSections, 'inspect', 'repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
 let listState = { query: '', selected: new Set() };
 
 function node(tag, attributes = {}, ...children) {
@@ -65,9 +66,18 @@ const sourceType = source => source.builtIn ? 'Built-in sample'
   : source.kind === 'NuGet' ? 'NuGet v' + source.protocol + (source.authenticated ? ' · Authenticated' : ' · Anonymous')
   : 'Uploaded archives';
 
+function apiUrl(path) {
+  const key = cloudWorkspace && new URLSearchParams(location.search).get('application');
+  return apiRoot + path + (key ? (path.includes('?') ? '&' : '?') + 'application=' + encodeURIComponent(key) : '');
+}
+
+function openApplication(key, route = '#/recipes') {
+  return '?workspace=' + cloudWorkspace.id + '&application=' + encodeURIComponent(key) + route;
+}
+
 async function api(path, body, signal) {
   const post = body !== undefined;
-  const response = await fetch(apiRoot + path, post ? {
+  const response = await fetch(apiUrl(path), post ? {
     method: 'POST',
     signal,
     headers: {
@@ -283,7 +293,7 @@ async function navigate(hash, message, error = false) {
   }
 }
 
-const registryUi = { state, api, button, heading, label, navigate, node, p, panel, showError, status, task, view };
+const registryUi = { state, api, apiUrl, openApplication, button, heading, label, navigate, node, p, panel, showError, status, task, view };
 
 async function startBuild(recipe, push) {
   const query = recipe.composition?.approval ? '?approval=' + encodeURIComponent(recipe.composition.approval) : '';
@@ -900,7 +910,7 @@ async function recipePage(id, query, token, presetAction = null) {
   async function chooseStart(resume) {
     const catalog = await api('/recipe-templates');
     if (pageChange === token)
-      startingPoints({ node, heading, view, link, p, navigate, bundles: state.settings.applicationBundles }, { catalog, profile: app, resume, query });
+      startingPoints({ node, heading, view, link, p, navigate, library: state.settings.applicationLibrary, bundles: state.settings.applicationBundles || state.settings.applicationLibrary }, { catalog, profile: app, resume, query });
   }
   const { manual, hello: offerHello } = state.settings.templates;
   if (!recipe && !presetAction && !query.size) return chooseStart();
@@ -915,7 +925,7 @@ async function recipePage(id, query, token, presetAction = null) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
       return view.replaceChildren(heading('Preset unavailable', 'Install the matching application profile to edit this recipe.'));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
-    if (cloudWorkspace && (key && key !== app.preset || query.has('pair') || recipe?.composition?.hostPair))
+    if (cloudWorkspace && (key && key !== app.preset && !state.settings.customApplication || query.has('pair') || recipe?.composition?.hostPair))
       return view.replaceChildren(heading('Foundation unavailable', 'Choose a foundation available in this workspace.',
         [link('Explore foundations', '#/explore/foundations', 'button')]));
     const local = key && key !== app.preset ? (await api('/presets')).find(p => p.key === key) : null;
@@ -927,7 +937,7 @@ async function recipePage(id, query, token, presetAction = null) {
     }
     const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
     const [capabilities, mappings, pairs] = await Promise.all([
-      pairId || cloudWorkspace ? [] : api('/capabilities'), pairId || cloudWorkspace ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
+      pairId || cloudWorkspace && !state.settings.customApplication ? [] : api('/capabilities'), pairId || cloudWorkspace && !state.settings.customApplication ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
     ]);
     if (pageChange !== token) return;
     const pair = pairs.find(p => p.id === pairId && p.registered);
@@ -941,7 +951,7 @@ async function recipePage(id, query, token, presetAction = null) {
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
-    return compositionEditor({ hosted: !!cloudWorkspace, chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+    return compositionEditor({ hosted: !!cloudWorkspace && !state.settings.customApplication, chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
@@ -1827,8 +1837,11 @@ function buildPage(id, token, compareWith) {
     output.details,
     compareBuilds({ ...registryUi, formatTime, link }, build, compareWith),
     image ? receiptDetails({ ...registryUi, definitions }, build.receipt) : null,
-    node('div', { class: 'actions action-foot' }, state.recipes.some(recipe => recipe.id === build.edition.id)
-      ? link('Open recipe', directions('recipes', build.edition.id)) : p('The recipe was permanently deleted.', 'hint'))),
+    node('div', { class: 'actions action-foot' }, state.settings.applicationLibrary && build.applicationKey && build.applicationKey !== state.settings.applicationKey
+      ? link('Open recipe in its application', openApplication(build.applicationKey, directions('recipes', build.edition.id)))
+      : state.recipes.some(recipe => recipe.id === build.edition.id)
+        ? link('Open recipe', directions('recipes', build.edition.id))
+        : state.settings.applicationLibrary ? link('Find the original application', '#/applications') : p('The recipe was permanently deleted.', 'hint'))),
     application || source ? panel('Build record', definitions([
       ...(application ? [['Application ID', application.id], ['Version', application.version],
         ['Content hash', node('code', {}, application.contentSha256)]] : []),
@@ -1952,10 +1965,12 @@ function backupsPage() {
     }
   });
 
-  view.replaceChildren(heading('Workspace backups', 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
-    panel('Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, host definitions, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
+  view.replaceChildren(heading('Workspace backups', state.settings.applicationLibrary
+    ? 'Back up shared workspace resources and recipes for the selected application. Download each application bundle separately from Applications.'
+    : 'Save the configuration of this workspace and restore it here or on another Studio instance.'),
+    panel(state.settings.applicationLibrary ? 'Export selected configuration' : 'Export this workspace', p('The ZIP contains local capabilities, contributions, host mappings, presets, recipes, base image pins, host definitions, package sources, saved source rules, and stored package archives for approved recipes and managed sources.', 'hint'),
       p('Keep the ZIP private if it contains private packages. Credentials, mounted folders, and build history stay in the original environment.', 'hint'),
-      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', apiRoot + '/workspace-backup'))),
+      node('div', { class: 'actions action-foot' }, primaryLink('Download workspace backup', apiUrl('/workspace-backup')))),
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
 }
 
@@ -1975,12 +1990,34 @@ async function route() {
     ]);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
-    for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+    for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles || settings.applicationLibrary], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
     if (cloudWorkspace && ((section === 'repositories' && !settings.gitRecipes) ||
         (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
+    if (cloudWorkspace) {
+      const library = document.querySelector('[data-section="applications"]');
+      const available = settings.customApplication && settings.applicationOwner;
+      for (const section of applicationSections)
+        document.querySelector('[data-section="' + section + '"]').hidden = !available;
+      for (const group of document.querySelectorAll('.nav-group'))
+        group.hidden = !group.querySelector('a:not([hidden])');
+      if (settings.applicationLibrary) {
+        sections.applications = 'Applications';
+        library.lastChild.textContent = 'Applications';
+        element('workspace-name').after(library);
+        let selected = element('application-selection');
+        if (!selected) {
+          selected = link('', '#/applications', 'application-selection');
+          selected.id = 'application-selection';
+          library.after(selected);
+        }
+        selected.textContent = settings.applicationLabel || settings.application?.name || 'Base images & packages';
+        selected.title = 'Switch application';
+      }
+      if (!available && applicationSections.includes(section)) return navigate('#/recipes');
+    }
     useApplication(settings.application);
     connection(true);
     if (section === 'hosts') {
@@ -1989,10 +2026,10 @@ async function route() {
         () => token === pageChange, id, locationUrl.searchParams);
     }
     if (section === 'applications') {
-      if (!settings.applicationBundles) return navigate('#/recipes');
+      if (!settings.applicationBundles && !settings.applicationLibrary) return navigate('#/recipes');
       breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : id === 'design' ? 'Design application' : null);
       return await applicationBundles({ ...registryUi, link, primaryLink, browsePackages, definitions,
-        requestedHost: locationUrl.searchParams.get('host') }, () => token === pageChange, id);
+        from: locationUrl.searchParams.get('from'), requestedHost: locationUrl.searchParams.get('host') }, () => token === pageChange, id);
     }
     if (section === 'templates') {
       if (!settings.templates.canManage) return navigate('#/recipes');
@@ -2012,7 +2049,7 @@ async function route() {
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
         settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));
-    if (cloudWorkspace && requested === 'inspect' && id !== app?.baseline && id !== app?.reference)
+    if (cloudWorkspace && !settings.customApplication && requested === 'inspect' && id !== app?.baseline && id !== app?.reference)
       return navigate('#/explore');
     if (section === 'catalogs') {
       breadcrumbs(section, id === 'publish' ? 'Publish' : id === 'review' ? 'Review import' : null);
@@ -2065,7 +2102,7 @@ async function route() {
     );
     breadcrumbs(section, detail);
     if (section === 'presets' || section === 'capabilities')
-      return catalogPage({ node, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
+      return catalogPage({ node, apiUrl, p, button, definitions, view, api, heading, link, primaryLink, label, task, state, navigate },
         section, sections[section]);
     if (section === 'repositories') return await repositoriesPage(
       { node, p, button, panel, definitions, view, api, apiRoot, heading, link, label, navigate, task, notice, state },
@@ -2091,7 +2128,7 @@ async function route() {
     if (!state.settings) connection(false);
     breadcrumbs(section);
     view.replaceChildren(heading('Workspace unavailable', error.message,
-      [button('Try again', route, 'primary'), link('All recipes', directions('recipes'), 'button')]));
+      [button('Try again', route, 'primary'), cloudWorkspace && location.search.includes('application=') ? link('Choose application', openApplication('generic', '#/applications'), 'button') : link('All recipes', directions('recipes'), 'button')]));
   }
 }
 

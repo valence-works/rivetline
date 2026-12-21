@@ -1,0 +1,151 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using ValenceWorks.Rivetline.Studio;
+using ValenceWorks.Rivetline.Studio.Cloud;
+using ValenceWorks.Rivetline.Studio.Hosting;
+
+internal static class CloudApplicationCheck
+{
+    internal static async Task RunAsync(WebApplicationBuilder builder)
+    {
+        var config = builder.Configuration;
+        config["Cloud:ApplicationLibrary"] = "true";
+        var profile = Environment.GetEnvironmentVariable("RIVETLINE_CHECK_PROFILE");
+        if (!string.IsNullOrEmpty(profile))
+        {
+            config["Cloud:ApplicationProfile"] = Path.GetFullPath(profile);
+            using var recipe = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(profile, "recipe.json")));
+            var index = 0;
+            foreach (var target in recipe.RootElement.GetProperty("targets").EnumerateArray())
+                config["Cloud:ApprovedBaseImages:" + index++] = target.GetProperty("baseImage").GetString();
+        }
+        await using var app = StudioHosting.Build(builder);
+        var access = app.Services.GetRequiredService<CloudWorkspaceAccess>();
+        var workspace = Guid.NewGuid();
+        Workspace Open(Guid? key = null) => access.Open(workspace, null, true, key?.ToString() ?? "generic");
+        Workspace Designer() => Open().Designer();
+        Reject(() => access.Open(workspace, null).Designer());
+        Reject(() => access.Open(workspace, null, true, "draft"));
+        Check(Document(access.Open(workspace, null).Settings).GetProperty("application").ValueKind == JsonValueKind.Null);
+        var host = new DesignedHost("api", "API", Workspace.BaseImage, new("orders.api", "default", "baked", "profile-desired.json"),
+            "app/profile", "app/profile", ["Orders"], Guid.Empty, []);
+        var definition = new SaveHost("Orders API", "linux/amd64", host, "package.json", null);
+        Reject(() => Open().SaveDefinition(null, definition with { Platform = "linux/arm64" }));
+        Reject(() => Open().SaveDefinition(null, definition with { Host = host with { Image = Workspace.BaseImage.Replace("ghcr.io", "example.org") } }));
+        Open().SaveDefinition(null, definition);
+        Check(Open().SavedHosts().Length == 1 && access.Open(Guid.NewGuid(), null).SavedHosts().Length == 0);
+        Console.WriteLine("Passed Cloud host policy, owner and workspace boundaries.");
+        if (string.IsNullOrEmpty(profile)) return;
+        Check(Document(access.Open(workspace, null, application: "foundation").Settings).GetProperty("application").ValueKind == JsonValueKind.Object);
+
+        var root = Directory.CreateTempSubdirectory("cloud-library-");
+        try
+        {
+            async Task<Guid> Publish(string id, string version)
+            {
+                var custom = new CustomApplication(null, "package.json", "api", [host]);
+                var discovery = await Designer().DiscoverHostsAsync(new("", "linux/amd64", [], [], "", custom), default);
+                var selection = Document(discovery).GetProperty("selection").Deserialize<HostSelection>(JsonSerializerOptions.Web)!;
+                var design = new ApplicationDesign(selection, id, id, version, "Base", "Full", "Orders", "",
+                    [new("List", "api", ["Orders"], [], [])], "Base", "Full", false, new() { ["api"] = [] });
+                var exported = Document(await Designer().DesignCloudApplicationAsync(design, default)).GetProperty("id").GetGuid();
+                var preview = Document(await Designer().ReviewCloudExportAsync(exported, default));
+                var confirmation = preview.GetProperty("confirmation").Deserialize<BundleConfirmation>(JsonSerializerOptions.Web)!;
+                Reject(() => Designer().FinishApplicationAsync(confirmation with { Review = Guid.NewGuid() }, true, default).GetAwaiter().GetResult());
+                var key = Document(await Designer().FinishApplicationAsync(confirmation, true, default)).GetProperty("key").GetGuid();
+                Check(Open().EditApplication(key).Id == id);
+                return key;
+            }
+            var first = await Publish("orders", "1.0.0");
+            var catalog = Path.Combine(config["Cloud:WorkspaceRoot"]!, workspace.ToString("N"), "catalog");
+            var exported = Path.Combine(catalog, "applications", first.ToString("N"), "application", "bundle.zip");
+            var recipient = Guid.NewGuid();
+            Workspace Recipient() => access.Open(recipient, null, true).Designer();
+            // The archive is portable. The unpublished editor state and workspace identities stay behind.
+            await using (var stream = File.OpenRead(exported))
+            {
+                var response = await Recipient().ReviewApplicationAsync(stream, default);
+                var confirmed = Document(response).GetProperty("confirmation").Deserialize<BundleConfirmation>(JsonSerializerOptions.Web)!;
+                await Recipient().FinishApplicationAsync(confirmed, true, default);
+                var imported = access.Open(recipient, null).Applications().Single();
+                Check(!imported.Editable && imported.Summary.Id == "orders");
+                Check(access.Open(recipient, null, application: imported.Key.ToString()).App.Preset == Open(first).App.Preset);
+            }
+
+            // A correctly re-hashed ZIP still has to meet hosted build policy.
+            var changed = Path.Combine(root.FullName, "changed.zip");
+            File.Copy(exported, changed);
+            using (var zip = ZipFile.Open(changed, ZipArchiveMode.Update))
+            {
+                var entry = zip.GetEntry("profile/api/Dockerfile")!;
+                using (var file = entry.Open())
+                {
+                    file.Seek(0, SeekOrigin.End);
+                    file.Write("# different convention"u8);
+                }
+                string hash;
+                using (var file = entry.Open()) hash = Convert.ToHexStringLower(SHA256.HashData(file));
+                using var manifest = zip.GetEntry("bundle.json")!.Open();
+                var json = JsonNode.Parse(manifest)!;
+                json["files"]!.AsArray().Single(f => (string?)f!["path"] == entry.FullName)!["sha256"] = hash;
+                manifest.SetLength(0);
+                manifest.Position = 0;
+                JsonSerializer.Serialize(manifest, json);
+            }
+            await using (var stream = File.OpenRead(changed))
+            {
+                try
+                {
+                    await access.Open(Guid.NewGuid(), null, true).Designer().ReviewApplicationAsync(stream, default);
+                    throw new InvalidOperationException("The cloud accepted a non-generated build file.");
+                }
+                catch (ArgumentException error) when (error.Message.StartsWith("Cloud accepts Designer", StringComparison.Ordinal)) { }
+            }
+            var second = await Publish("billing", "1.0.0");
+            var third = await Publish("orders", "1.0.1");
+            Check(Open().Applications().Length == 3 && Open(first).App.Preset != Open(second).App.Preset);
+            Reject(() => access.Open(Guid.NewGuid(), null, true, first.ToString()));
+            var intent = new Composition(Open(first).App.Preset, true, []);
+            var review = await Open(first).ReviewCompositionAsync(intent, default);
+            var saved = Open(first).Create(new("All orders", "linux/amd64", false, Composition: intent with { Approval = review.Digest }));
+            Check(Open(second).Editions().Count == 0 && Open(third).Editions().Count == 0 && Open().Editions().Count == 0);
+            Open().ArchiveApplication(first, true);
+            Reject(() => Open(first));
+            Open().ArchiveApplication(first, false);
+            // Cloud restores the same catalog at a fresh absolute path on every request.
+            var snapshot = Path.Combine(root.FullName, "catalog.zip");
+            var relocated = Path.Combine(root.FullName, "restored");
+            ZipFile.CreateFromDirectory(catalog, snapshot);
+            ZipFile.ExtractToDirectory(snapshot, relocated);
+            var active = access.Open(workspace, relocated, application: first.ToString());
+            var build = new StudioBuild(Guid.NewGuid(), active.HostedBuildEdition(saved.Id), DateTimeOffset.UtcNow, BuildStatus.Queued);
+            var input = Path.Combine(root.FullName, "input.zip");
+            var approved = await active.StageHostedInputAsync(build, review.Digest, input, default);
+            Console.WriteLine("Passed Cloud application creation, isolation, versions, archive/restore and approved staging.");
+            if (Environment.GetEnvironmentVariable("RIVETLINE_CHECK_PROFILE_BUILD") == "1")
+            {
+                var output = await CloudBuildTask.BuildArchiveAsync(input, root.FullName, default);
+                using var zip = ZipFile.OpenRead(output);
+                var receipt = await HostedArtifacts.ValidateAsync(zip, build with { HostedInput = approved }, default);
+                Console.WriteLine("Verified custom host OCI " + receipt.Targets.Single().Archive);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    private static JsonElement Document(object value) => JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);
+    private static void Check(bool success)
+    {
+        if (!success) throw new InvalidOperationException("Unexpected workspace application state.");
+    }
+    private static void Reject(Action action)
+    {
+        try { action(); }
+        catch (ArgumentException) { return; }
+        throw new InvalidOperationException("Expected a rejected application operation.");
+    }
+}

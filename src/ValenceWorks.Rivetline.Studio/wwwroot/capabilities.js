@@ -103,5 +103,5 @@ export function capabilityCard(ui, entry, snapshot, add) {
     p(provides(entry)), p(`Works with ${app.name} · ` + primary(snapshot.baseline).platform, 'hint'),
     node('div', { class: 'actions' }, primaryLink('Create recipe', '#/recipes/new?capability=' + encoded),
       add, inspect, ui.canPublish ? link('Publish', '#/catalogs/publish?kind=capability&key=' + encoded, 'button') : null,
-      link('Export plan', '/api/capabilities/' + encoded + '/export', 'button')));
+      link('Export plan', ui.apiUrl('/capabilities/' + encoded + '/export'), 'button')));
 }

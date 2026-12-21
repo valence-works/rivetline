@@ -53,7 +53,12 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         application = Presentation(),
         approvedImages = hostedWorkspace ? approvedImages : null,
         approvedFeeds = hostedWorkspace ? approvedFeedEndpoints : null,
-        applicationBundles = features?.ApplicationBundles == true,
+        applicationBundles = CanAuthor,
+        applicationLibrary = cloudLibrary,
+        applicationKey = SelectedApplication,
+        applicationLabel = cloudLibrary && active.Bundle?.Summary is { } summary ? $"{summary.Name} · v{summary.Version}" : null,
+        applicationOwner = cloudLibrary && canManageTemplates,
+        customApplication = IsCloudApplication,
         templates = TemplateSettings(),
         cloudConnections = hostedWorkspace,
         gitRecipes = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:GitSync") : features?.GitSync == true,
@@ -61,15 +66,15 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         runtimeValidation = features?.RuntimeValidation == true,
         baseImage = BaseImage,
         baseVersion = "0.1.0-preview.3",
-        platforms = Platforms,
-        defaultPlatform = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
+        platforms = hostedWorkspace ? ["linux/amd64"] : Platforms,
+        defaultPlatform = !hostedWorkspace && RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
         permanentTrash = config.GetValue("RIVETLINE_STUDIO_WORKER", false),
         sampleSource = GetSource(Guid.Empty),
         package = new { id = PackageId, version = PackageVersion, source = "Bundled Hello sample" }
     };
 
     internal IReadOnlyList<Edition> Editions() =>
-        ReadDirectory<Edition>(Path.Combine(root, "editions")).OrderBy(edition => edition.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        ReadDirectory<Edition>(Path.Combine(applicationRoot, "editions")).OrderBy(edition => edition.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
     internal Edition Create(EditionInput input) => Save(Guid.NewGuid(), input, creating: true);
 
@@ -209,7 +214,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 case TrashItemKind.Recipe:
                     ArchiveEdition(item.Id, false);
                     break;
-                case TrashItemKind.HostDefinition when features?.ApplicationBundles == true:
+                case TrashItemKind.HostDefinition when CanAuthor:
                     ArchiveDefinition(item.Id, false);
                     break;
                 case TrashItemKind.BaseImage:
@@ -482,7 +487,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     {
         lock (edits) return ReadDirectory<StudioBuild>(Path.Combine(root, "builds")).ToArray();
     }
-    private string EditionPath(Guid id) => Path.Combine(root, "editions", $"{id:N}.json");
+    private string EditionPath(Guid id) => Path.Combine(applicationRoot, "editions", $"{id:N}.json");
     private string BuildPath(Guid id) => Path.Combine(root, "builds", $"{id:N}.json");
     private string BuildDirectory(Guid id) => Path.Combine(root, "builds", $"{id:N}");
     private string Input(Guid id) => Path.Combine(BuildDirectory(id), "input");
