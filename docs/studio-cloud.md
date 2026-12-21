@@ -10,12 +10,28 @@ Studio Cloud Preview builds Linux AMD64 images. It supports the bundled Hello pa
 
 Run a recipe from Studio and download its verified OCI archive, lock, receipt, or CI replay bundle. See [Rivetline Studio](studio.md) for the recipe and build workflow.
 
+## Bring a base image from Docker Hub or Azure Container Registry
+
+1. As a workspace owner, open **Base images → Add from registry**. You can also start in **Explore → Images**.
+2. Choose **Docker Hub · Public** for anonymous access. For private images, choose **Connect registry** or select an existing connection. Read access is enough.
+   - For Docker Hub, enter your namespace, Docker ID and a read-only personal access token. Open private repositories by path.
+   - For ACR, enter the login server (for example, `orders.azurecr.io`), an optional repository prefix, and a repository token name and password or service principal client ID and secret. Limit pull access to the repositories you need. The login server and image data must be reachable over public HTTPS. The repository can stay private.
+3. Browse repositories and tags, or enter a path such as `team/backend` and a tag such as `1.2` or a full `sha256:` digest. **Look up** works with repository read access even when listing the entire registry is disabled.
+4. Choose **Register base image**. Check the registry and Linux AMD64 digest, give the image a name and confirm that you can share its layers with the workspace. Select **Verify and register**. For a multi-platform tag, Studio pins the Linux AMD64 manifest. Moving the tag cannot change an existing recipe.
+5. Choose **Create host definition** to save shell and package settings, or **Use in a recipe** for the standard layout. Repeat for each host. When designing an application, choose the saved images in **Define hosts**.
+
+Use images you trust that already run Nuplane and CShells. Studio verifies the manifest and configuration at registration. It cannot infer your host's runtime behavior. Hosted builds accept standard OCI or Docker layers, up to 128 layers per image and 512 MiB of compressed registry images per build. Images with inherited `ONBUILD` instructions or externally hosted layers are unsupported.
+
+The owner starts builds that need a workspace registry connection. Before queuing the job, Studio fetches the exact pinned manifests, verifies each layer size and digest, and stages local OCI layouts. The Batch worker needs no registry credentials. **Treat CI bundles and output images as private** because workspace members with download access can read the original layers.
+
+A portable application bundle references your registry images by digest. Register the same digests in the receiving workspace before importing the application or its backup. Use **Update credentials** to rotate credentials. After removing a registry, connect it again, look up the same repository and digest, and select **Reconnect pull access**. To adopt a newer image, register its new digest and update your recipe or create a new application version.
+
 ## Create your own application
 
 Open **Applications** in a workspace. **Base images & packages** lets you build a single image without installing an application. **Elsa 4 Foundation** appears as an optional starting point when the operator supplies it. Picking an application in one browser tab leaves other tabs on their current version.
 
 1. As a workspace owner, open **Applications → Create application**. Give it a name, ID and version such as `1.0.0`.
-2. Add a host for each image. Select the stock CShells host or an approved, pinned Linux AMD64 base. To reuse a host, save it first in **Host setup → Host definitions**. The runtime kind, shell and Nuplane directories must match the image.
+2. Add a host for each image. Select the stock CShells host, a [registered image](#bring-a-base-image-from-docker-hub-or-azure-container-registry) or an operator-approved Linux AMD64 base. To reuse a host, save it first in **Host setup → Host definitions**. The runtime kind, shell and Nuplane directories must match the image.
 3. Choose packages from a connected source, or enter features already present in the image. Studio inspects the packages and resolves dependencies. Only declare built-in features that the image actually provides.
 4. Choose baseline features, map optional features to contributions and capabilities, and name the presets. Review each host and choose **Check and export**.
 5. Download the bundle, then select **Review installation**. Confirm that you trust the contents and select **Install application**. Choose a template, save a recipe, review its image plan and approve the build.
@@ -70,7 +86,7 @@ After pending pushes finish, use **Update credentials** or **Remove** on the con
 
 Before downgrading to a single-image publisher, let active pushes finish and check that no build has a pending publication. Older publishers cannot process paired pushes or preserve confirmation history on retry.
 
-Both capabilities default off. Set `Cloud__GitSync=true` or `Cloud__RegistryPublishing=true` and set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
+Git sync, registry pulls and publishing default off. Enable them independently with `Cloud__GitSync=true`, `Cloud__RegistryBases=true` and `Cloud__RegistryPublishing=true`. Set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryBases`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
 
 PostgreSQL stores the connection destination and ID. The hosted app uses managed identity to store credentials in Key Vault under separate Git, registry and feed names. Studio enforces workspace and owner boundaries in the application. The vault is shared across workspaces. Backups and CI bundles omit connections and credentials. Batch receives neither Git nor registry credentials. Disconnecting disables the saved credential in Studio. Revoke the original token at the provider when it is no longer needed.
 

@@ -92,17 +92,19 @@ async function hostedCatalog(ui, page, tab) {
 async function images(ui, page, params) {
   const { node, p, link, primaryLink, button, state, api, registerBase, navigate, zero } = ui;
   const bases = state.bases.filter(b => !b.archived);
+  const cloudBases = state.settings.registryBases;
   const registry = node('div', { class: 'explore-surface stack' });
   const saved = node('div', { class: 'explore-surface' },
     node('div', { class: 'explore-bar' }, node('h2', {}, 'Saved base images'),
-      button('Register by digest', () => registerBase(), 'text-action')),
+      cloudBases && !state.settings.approvedImages?.length ? null :
+        button(cloudBases ? 'Choose approved image' : 'Register by digest', () => registerBase(), 'text-action')),
     ...bases.map(b => node('div', { class: 'explore-row' },
       node('div', {}, link(b.name, '#/bases/' + b.id), p(b.reference.split('@')[0], 'hint')),
       node('div', { class: 'pills' }, b.platforms.map(t => node('span', { class: 'status' }, t))),
       ui.cloud && foundationFor(b.reference) ? link('Use foundation', foundationFor(b.reference), 'button')
         : state.settings.templates.manual ? link('Create recipe', '#/recipes/new?base=' + b.id, 'button') : null)),
     !bases.length ? p('No saved images. Register a digest to start a recipe.', 'hint') : null);
-  if (!state.settings.registryPublishing) return page.replaceChildren(saved);
+  if (!state.settings.registryPublishing && !cloudBases) return page.replaceChildren(saved);
   page.replaceChildren(registry, saved);
   const registries = await api('/registries');
   const publicHub = { id: zero, name: 'Docker Hub · Public', host: 'docker.io', namespace: '' };
@@ -122,7 +124,7 @@ async function images(ui, page, params) {
   const namespace = node('input', { value: selected.namespace, placeholder: 'Organization or username', spellcheck: false,
     'aria-label': 'Docker Hub namespace', maxlength: 128 });
   const repository = node('input', { type: 'text', placeholder: 'team/my-host', 'aria-label': 'Repository path', spellcheck: false });
-  const tag = node('input', { type: 'text', placeholder: 'Tag', 'aria-label': 'Image tag', spellcheck: false });
+  const tag = node('input', { type: 'text', placeholder: 'Tag or digest', 'aria-label': 'Image tag or digest', spellcheck: false });
   const results = node('div', { class: 'stack', 'aria-live': 'polite' });
   const lookup = node('form', { class: 'explore-bar' },
     node('h3', {}, 'Open a repository'), repository, tag, node('button', { type: 'submit' }, 'Look up'));
@@ -130,6 +132,7 @@ async function images(ui, page, params) {
     hub && !selected.namespace ? namespace : p([selected.host, selected.namespace].filter(Boolean).join('/'), 'hint'),
     node('button', { class: 'primary', type: 'submit' }, 'Browse repositories'));
   registry.replaceChildren(node('div', { class: 'explore-bar' }, node('h2', {}, 'Find an image'), connect), search,
+    cloudBases ? p('Select a tag or paste a sha256 digest. Studio pins the Linux AMD64 version for hosted builds.', 'hint') : null,
     p(hub ? 'Browse public repositories by namespace, or open a repository directly for private access.'
       : 'If your account cannot list repositories, enter the path directly.', 'hint'), lookup, results);
   let generation = 0;
@@ -160,16 +163,29 @@ async function images(ui, page, params) {
       if (turn !== generation || !page.isConnected) return;
       if (data.reference) {
         const platforms = Object.keys(data.platforms);
-        const savedBase = bases.find(b => b.reference === data.reference);
-        results.replaceChildren(node('h3', {}, query.repository + ':' + query.tag),
-          node('code', {}, data.reference), ...platforms.map(platform => node('div', { class: 'explore-row' },
-            node('span', { class: 'status' }, platform), node('code', {}, data.platforms[platform]))),
-          !platforms.length ? p('This image has no supported Linux platforms.', 'form-error') :
-            p('Confirm the host layout before building. Private bases also require pull access on the build worker.', 'hint'),
+        const linux = data.platforms['linux/amd64'];
+        const reference = cloudBases && linux ? data.reference.split('@')[0] + '@' + linux : data.reference;
+        const savedBase = bases.find(b => b.reference === reference);
+        const approved = state.settings.approvedImages?.includes(reference);
+        const usable = cloudBases ? !!linux : platforms.length > 0 && (!ui.cloud || approved);
+        const pin = { name: savedBase?.name || (query.repository.split('/').pop() + ' ' + (query.tag.startsWith('sha256:') ? query.tag.slice(7, 19) : query.tag)).slice(0, 60),
+          reference, platforms: cloudBases ? ['linux/amd64'] : platforms,
+          registry: cloudBases && !approved ? selected : null, saved: savedBase };
+        const hint = !usable ? cloudBases || !platforms.length ? 'This image has no compatible Linux platform for this build.'
+          : 'This image is outside the approved catalog. Ask the workspace owner about registry bases.'
+          : cloudBases ? 'Use a trusted Nuplane and CShells host. Studio checks the image metadata now and verifies all layers at build time.'
+          : 'Confirm the host layout before building. Private bases also require pull access on the build worker.';
+        results.replaceChildren(node('h3', {}, query.repository + (query.tag.startsWith('sha256:') ? '' : ':' + query.tag)),
+          ...(cloudBases && linux ? [node('div', { class: 'explore-row' },
+            node('span', { class: 'status' }, 'linux/amd64'), node('code', {}, reference))]
+            : [node('code', {}, data.reference), ...platforms.map(platform => node('div', { class: 'explore-row' },
+              node('span', { class: 'status' }, platform), node('code', {}, data.platforms[platform])))]),
+          p(hint, usable ? 'hint' : 'form-error'),
           node('div', { class: 'actions' }, button('See tags', () => { tag.value = ''; browse({ repository: query.repository }); }),
-            savedBase ? (state.settings.templates.manual ? primaryLink('Create recipe', '#/recipes/new?base=' + savedBase.id) : null) :
-              platforms.length ? button('Register base image', () => registerBase({ reference: data.reference,
-                name: (query.repository.split('/').pop() + ' ' + query.tag).slice(0, 60), platforms }), 'primary') : null));
+            savedBase && pin.registry ? button('Reconnect pull access', () => registerBase(pin)) : null,
+            savedBase ? (cloudBases ? primaryLink('View base image', '#/bases/' + savedBase.id) :
+              state.settings.templates.manual ? primaryLink('Create recipe', '#/recipes/new?base=' + savedBase.id) : null) :
+              usable ? button('Register base image', () => registerBase(pin), 'primary') : null));
         return;
       }
       const tags = !!query.repository;

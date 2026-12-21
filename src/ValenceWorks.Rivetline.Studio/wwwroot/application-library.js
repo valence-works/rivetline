@@ -45,7 +45,7 @@ export async function applicationLibrary(ui, current, page, info, describe) {
     page.append(p('Ask the Studio operator to configure a trusted planner to enable authoring and imports.', 'hint'));
   if (versions.length) page.append(...versions.map(card));
   else if (applicationOwner && !info.pending)
-    page.append(p('Start with an approved base image, add packages or built-in features, then choose which capabilities to offer.',
+    page.append(p('Start with a base image, add packages or built-in features, then choose which capabilities to offer.',
       'hint'), actions(link('Manage host definitions', '#/hosts'), link('Package sources', '#/sources')));
   page.append(node('h2', {}, 'Starting points'),
     node('section', { class: 'panel' }, title('Base images & packages', 'generic'),

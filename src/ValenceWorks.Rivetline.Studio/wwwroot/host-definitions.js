@@ -78,7 +78,8 @@ export async function hostDefinitions(ui, current, id, query) {
   const title = copying ? 'Duplicate host definition' : saved ? 'Edit host definition' : 'Create host definition';
   breadcrumbs('hosts', title);
   const controls = authoringControls(ui, current, page, ['Host', 'Inputs', 'Review'], saved ? root + '/' + saved.id : root);
-  customHosts(ui, controls, undefined, { initial, title, review(item, back) {
+  const base = id === 'new' && query.has('base') ? ui.state.bases.find(b => b.id === query.get('base') && !b.archived) : null;
+  customHosts(ui, controls, undefined, { initial, base, title, review(item, back) {
     controls.show(2, 'Review host definition', 'Check where the host will find its shell and packages. Studio resolves dependencies when you design an application.',
       controls.stack(panel('Save to your library', controls.field(item, 'name', 'Definition name')), hostSummary(ui, item)), back, 'Save host definition', async () => {
         const result = await api('/host-definitions' + (item.revision ? '/' + saved.id : ''), item);

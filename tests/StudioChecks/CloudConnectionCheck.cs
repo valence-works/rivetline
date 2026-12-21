@@ -48,7 +48,11 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         var path = $"/api/w/{a}";
         client.DefaultRequestHeaders.Add("X-Rivetline-Studio", "1");
         Check((await client.GetAsync(path + "/registries")).StatusCode == HttpStatusCode.Unauthorized);
+        var pin = new RegisterCloudBase("Test", "docker.io/team/demo@sha256:" + new string('a', 64), Guid.Empty);
+        Account = owner;
+        Check((await client.PostAsJsonAsync($"/api/w/{b}/bases/registry", pin)).StatusCode == HttpStatusCode.Forbidden);
         Account = member;
+        Check((await client.PostAsJsonAsync(path + "/bases/registry", pin)).StatusCode == HttpStatusCode.Forbidden);
         foreach (var route in new[] { "/registries", "/git-repositories" })
         {
             Check((await client.GetAsync(path + route)).StatusCode == HttpStatusCode.Forbidden);
@@ -77,6 +81,7 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         Check(second.List<GitLink>().Length == 0 && !second.Secrets("git").Exists(github.Id));
         (await client.PostAsJsonAsync(path + $"/git-repositories/{github.Id}/unlink", new { })).EnsureSuccessStatusCode();
         Check(first.List<GitLink>().Length == 0 && !first.Secrets("git").Exists(github.Id));
+        await CloudRegistryCheck.RunAsync(client, services, first, b);
         first.Change(registry.Id, new("team", "rotated"));
         Check(first.Secrets("registry").Read(registry.Id).Secret == "rotated");
         await PublishAsync(services, data, accounts, first, owner, member, registry);

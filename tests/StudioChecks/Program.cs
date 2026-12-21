@@ -138,18 +138,22 @@ try
     await using (var missingPolicy = incomplete.Build())
         Reject<InvalidOperationException>(() => cloudOnly.Configure(missingPolicy));
 
-    for (var mask = 0; mask < 4; mask++)
+    for (var mask = 0; mask < 8; mask++)
     {
         var featureBuilder = Builder(cloud: true, production: true);
+        featureBuilder.Configuration["Cloud:RegistryBases"] = ((mask & 4) != 0).ToString();
         featureBuilder.Configuration["Cloud:GitSync"] = ((mask & 1) != 0).ToString();
         featureBuilder.Configuration["Cloud:RegistryPublishing"] = ((mask & 2) != 0).ToString();
         await using var cloud = StudioHosting.Build(featureBuilder);
         Check(HasRoute(cloud, "/api/w/{workspaceId:guid}/git-repositories") == ((mask & 1) != 0) &&
             HasRoute(cloud, "/api/w/{workspaceId:guid}/builds/{id:guid}/push") == ((mask & 2) != 0) &&
+            HasRoute(cloud, "/api/w/{workspaceId:guid}/bases/registry") == ((mask & 4) != 0) &&
+            HasRoute(cloud, "/api/w/{workspaceId:guid}/registries") == ((mask & 6) != 0) &&
             !HasRoute(cloud, "/api/registries"), "Hosted connection flags");
     }
     var connected = Builder(cloud: true);
     connected.Configuration["Cloud:GitSync"] = connected.Configuration["Cloud:RegistryPublishing"] = "true";
+    connected.Configuration["Cloud:RegistryBases"] = "true";
     var connections = new CloudConnectionCheck();
     connected.Services.AddSingleton<IStartupFilter>(connections);
     await using var hosted = StudioHosting.Build(connected);

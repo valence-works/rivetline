@@ -38,7 +38,7 @@ export function register(ui, existing, done, provider) {
     const prefix = label('Namespace', namespace, docker ? 'Your Docker Hub username or organization.' : 'Optional repository prefix, such as team/apps.');
     address.replaceChildren(...(hosted && docker ? [prefix] : [destination, prefix]));
     access.textContent = docker ? 'Use your Docker ID and a personal access token. Browsing by namespace lists public repositories only.'
-      : azure ? 'Use a service principal’s client ID and client secret. Grant access to the intended repositories.'
+      : azure ? 'Use a repository token name and password or a service principal’s client ID and secret. Studio needs a reachable public login server.'
       : 'Use a registry account and its token or password.';
   }
   kind.onchange = () => {
@@ -55,7 +55,7 @@ export function register(ui, existing, done, provider) {
     ...(hosted ? [node('div', { class: 'fields connection-fields' }, credentialsFields)] : credentialsFields),
     p((hosted ? 'Azure Key Vault stores these credentials for workspace owners. ' :
       'Credentials are encrypted on this worker. ' + (existing ? '' : 'Leave both fields empty for anonymous access. ')) +
-      'Allow read access to verify digests and write access to publish.', 'hint')],
+      'Read access is enough for base images. Only publishing needs write access.', 'hint')],
     existing ? 'Update credentials' : 'Add registry', async () => {
       if ((username.value || secret.value) && (!username.value.trim() || !secret.value.trim())) throw new Error('Provide both a username and an access token.');
       const credentials = username.value || secret.value ? { username: username.value.trim(), secret: secret.value } : null;
@@ -71,7 +71,8 @@ export async function registryPage(ui) {
   const body = node('div', { class: 'catalog' });
   const refresh = () => navigate(root);
   const hosted = ui.state.settings.cloudConnections;
-  view.replaceChildren(heading('Container registries', hosted ? 'Connect a destination, then publish from a verified build.' :
+  view.replaceChildren(heading('Container registries', ui.state.settings.registryBases ? 'Connect Docker Hub or Azure Container Registry to browse and pin base images.' :
+    hosted ? 'Connect a destination, then publish from a verified build.' :
     'Choose where to push verified images when you build or from a completed build.',
     [button('Add registry', () => register(ui, null, refresh), 'primary')]), body);
   const items = await api('/registries');
@@ -81,7 +82,7 @@ export async function registryPage(ui) {
       node('div', { class: 'catalog-identity' }, node('div', {}, node('h2', {}, entry.name), node('code', {}, path(entry))),
         node('span', { class: 'status' }, entry.authenticated ? 'Credentials saved' : 'Anonymous')),
       node('div', { class: 'actions' }, button('Browse images', () => navigate('#/explore/images?registry=' + entry.id)), button('Update credentials', () => register(ui, entry, refresh)),
-        button('Remove', () => task('Remove registry', [p('Remove ' + entry.name + ' and its saved credentials? Published images will stay in the registry.')],
+        button('Remove', () => task('Remove registry', [p('Remove ' + entry.name + ' and its saved credentials? Published images will stay in the registry.' + (ui.state.settings.registryBases ? ' New builds using this connection will need fresh pull access.' : ''))],
           'Remove registry', async () => { await api('/registries/' + entry.id + '/remove', {}); await refresh(); })))));
   }
 }

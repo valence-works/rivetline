@@ -59,14 +59,20 @@ internal sealed partial class Workspace
         var reference = input.Reference?.Trim();
         if (reference is null || reference.Length > 512 || !RepositoryDigest.IsMatch(reference))
             throw new ArgumentException("Enter a registry image pinned with @sha256 and its 64-character digest.");
-        CheckHostedBase(reference);
+        if (RequiresRegistryPull(reference))
+            throw new ArgumentException("Use Explore → Images to verify and register this base image.");
         if (input.Platforms is not { Length: > 0 } || input.Platforms.Any(platform => !Platforms.Contains(platform)))
             throw new ArgumentException("Choose at least one supported Linux platform.");
+        return SaveBase(name, reference, input.Platforms);
+    }
+
+    private BaseImageEntry SaveBase(string name, string reference, string[] platforms)
+    {
         lock (edits)
         {
             if (BaseImages().Any(entry => entry.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("A base image with that name already exists.");
-            var entry = new BaseImageEntry(Guid.NewGuid(), name, reference, input.Platforms.Distinct().ToArray());
+            var entry = new BaseImageEntry(Guid.NewGuid(), name, reference, platforms.Distinct().ToArray());
             Write(BasePath(entry.Id), entry);
             return entry;
         }

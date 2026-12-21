@@ -23,6 +23,8 @@ async function verify(page, origin) {
   await page.route(origin + '/cloud', r => r.fulfill({ status: 404 }));
   await page.route(origin + '/api/**', r => {
     const key = new URL(r.request().url()).pathname.slice(5);
+    if (key === 'host-mappings/preview' && r.request().method() === 'POST')
+      return r.fulfill({ json: { definition: r.request().postDataJSON(), plan: { targets: [host] }, mappings: { rules: [] } } });
     if (key === 'contributions/preview') return r.fulfill({ json: { definition: r.request().postDataJSON() } });
     if (r.request().method() !== 'GET' || !Object.hasOwn(routes, key)) {
       failures.push(key);
@@ -39,6 +41,8 @@ async function verify(page, origin) {
     await go(path);
     const input = page.getByRole('textbox', { name: new RegExp('^' + name) }).first();
     await input.fill('Test reports');
+    // Keep the discard check independent of the debounced host preview and machine speed.
+    if (subject === 'host mapping') await page.getByText('Generated host mapping', { exact: true }).waitFor();
     for (const discard of [false, true]) {
       const leaving = page.waitForEvent('dialog');
       await page.evaluate(() => { location.hash = '#/builds'; });

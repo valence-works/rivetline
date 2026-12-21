@@ -404,7 +404,7 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .explore-bar, .explore-row { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; min-width: 0; }
 .explore-bar { justify-content: space-between; }
 .explore-bar > input, .explore-bar > select { flex: 1 1 12rem; min-width: 0; width: auto; }
-.explore-bar > input[aria-label="Image tag"] { flex: 0 1 12rem; }
+.explore-bar > input[aria-label="Image tag or digest"] { flex: 0 1 12rem; }
 .explore-bar > .actions, .explore-bar > button:last-child { margin-left: auto; }
 .explore-row { border-top: 1px solid var(--line); padding: 1rem 0; gap: 1rem; }
 .explore-row > :first-child { flex: 1 1 15rem; min-width: 0; }
@@ -417,7 +417,7 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 @media (max-width: 650px) {
   .explore-surface { padding: .9rem; }
   .explore-tabs { gap: 1rem; }
-  .explore-bar > input[aria-label="Image tag"], .explore-bar > button, .explore-bar > select { flex: 1 1 100%; }
+  .explore-bar > input[aria-label="Image tag or digest"], .explore-bar > button, .explore-bar > select { flex: 1 1 100%; }
   .explore-row { gap: .6rem; }
 }
 .explore-row > .status:first-child { flex: 0 0 auto; }

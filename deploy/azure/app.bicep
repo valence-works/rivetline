@@ -12,6 +12,7 @@ param predictiveWorkers bool = false
 param applicationLibrary bool = false
 param gitSync bool = false
 param registryPublishing bool = false
+param registryBases bool = false
 param connectionWorkspaces string = ''
 param publicOrigin string
 param oidcIssuer string
@@ -106,6 +107,7 @@ resource application 'Microsoft.App/containerApps@2025-01-01' = {
             { name: 'Cloud__WorkerGalleryImage', value: workerGalleryImage }
             { name: 'Cloud__PredictiveWorkers', value: string(predictiveWorkers) }
             { name: 'Cloud__GitSync', value: string(gitSync) }
+            { name: 'Cloud__RegistryBases', value: string(registryBases) }
             { name: 'Cloud__RegistryPublishing', value: string(registryPublishing) }
             { name: 'Cloud__ConnectionWorkspaces', value: connectionWorkspaces }
           ], hostedFeeds, hostedImages)

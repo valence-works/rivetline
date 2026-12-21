@@ -1655,6 +1655,21 @@ async function recipePage(id, query, token, presetAction = null) {
 function registerBase(pin) {
   const name = node('input', { required: true, maxlength: 60, value: pin?.name, placeholder: 'For example, Company CShells Host' });
   const reference = node('input', { required: true, maxlength: 512, value: pin?.reference, readonly: !!pin?.reference, placeholder: 'registry.example.org/team/host@sha256:…', spellcheck: false });
+  if (pin?.registry) {
+    const reconnect = !!pin.saved;
+    if (reconnect) name.readOnly = true;
+    const consent = node('input', { type: 'checkbox', required: true });
+    task(reconnect ? 'Verify pull access' : 'Register a base image', [
+      p('Studio will verify this Linux AMD64 image and pull the same digest for each build. Changing the tag won’t change your recipes.', 'hint'),
+      label('Base image name', name),
+      definitions([['Pull from', pin.registry.name], ['Platform', 'Linux AMD64'], ['Pinned image', node('code', {}, pin.reference)]]),
+      node('label', { class: 'check' }, consent, 'I trust this image and can share its layers with workspace members in built images and CI bundles.')
+    ], reconnect ? 'Verify and reconnect' : 'Verify and register', async () => {
+      const base = await api('/bases/registry', { name: name.value, reference: pin.reference, registryId: pin.registry.id });
+      await navigate(directions('bases', base.id), reconnect ? 'Pull access verified.' : 'Base image verified and registered.');
+    });
+    return;
+  }
   const choices = cloudWorkspace && !pin && state.settings.approvedImages?.length
     ? node('select', { required: true }, new Option('Select an approved image', ''),
       state.settings.approvedImages.map(ref => new Option(ref.split('@')[0] + ' · ' + ref.split(':').at(-1).slice(0, 12), ref))) : null;
@@ -1693,6 +1708,8 @@ function basesPage(id) {
     view.replaceChildren(heading(base.name, foundation ? 'This image belongs to ' + app.name + '. Start a recipe with all its hosts.'
       : 'Review the pin and start a recipe from this base.',
       [
+        !base.archived && state.settings.applicationOwner && state.settings.workspaceImages?.includes(base.reference)
+          ? primaryLink('Create host definition', '#/hosts/new?base=' + base.id) : null,
         base.archived ? null : foundation ? primaryLink('Use foundation', foundation)
           : state.settings.templates.manual ? primaryLink('Use in a recipe', directions('recipes', 'new') + '?base=' + base.id) : null,
         button(base.archived ? 'Restore base image' : 'Delete base image',
@@ -1708,7 +1725,10 @@ function basesPage(id) {
     return;
   }
   view.replaceChildren(heading('Base images', 'Register immutable host images so recipes can select a known base.',
-    [link('Explore images', '#/explore/images', 'button'), button('Register base image', () => registerBase(), 'primary')]),
+    state.settings.registryBases
+      ? [state.settings.approvedImages?.length ? button('Choose approved image', () => registerBase()) : null,
+          primaryLink('Add from registry', '#/explore/images')]
+      : [link('Explore images', '#/explore/images', 'button'), button('Register base image', () => registerBase(), 'primary')]),
   table(['Base image', 'Platforms'], state.bases.filter(isVisible).map(item => ({
     id: item.id, name: item.name,
     search: item.name + ' ' + item.reference + ' ' + item.platforms.join(' '),
@@ -2082,12 +2102,12 @@ async function route() {
     ]);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
-    for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles || settings.applicationLibrary], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing]]) {
+    for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles || settings.applicationLibrary], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing || settings.registryBases]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
       if (entry) entry.hidden = !enabled;
     }
     if (cloudWorkspace && ((section === 'repositories' && !settings.gitRecipes) ||
-        (section === 'registries' && !settings.registryPublishing))) return navigate('#/recipes');
+        (section === 'registries' && !settings.registryPublishing && !settings.registryBases))) return navigate('#/recipes');
     if (cloudWorkspace) {
       const library = document.querySelector('[data-section="applications"]');
       const available = settings.customApplication && settings.applicationOwner;
@@ -2205,7 +2225,7 @@ async function route() {
     if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
-    else if (section === 'registries' && !settings.registryPublishing)
+    else if (section === 'registries' && !settings.registryPublishing && !settings.registryBases)
       view.replaceChildren(heading('Registry publishing is disabled', 'Enable RIVETLINE_REGISTRY_PUBLISHING on the worker to manage registries.',
         [link('View base images', '#/bases', 'button')]));
     else if (section === 'registries') await registryPage(registryUi);

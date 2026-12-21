@@ -96,7 +96,7 @@ internal sealed partial class Workspace
         var settings = new ConfigurationManager();
         settings.AddConfiguration(config);
         settings.AddInMemoryCollection(new Dictionary<string, string?> { ["Cloud:ApplicationKey"] = "draft" });
-        var draft = new Workspace(settings, secrets, remote);
+        var draft = new Workspace(settings, secrets, remote, registryBases: registryBases);
         var confirmation = Path.Combine(draft.ReviewDirectoryPath, "confirmation.json");
         if (File.Exists(confirmation))
             draft.pendingApplication = new(Read<BundleConfirmation>(confirmation),
