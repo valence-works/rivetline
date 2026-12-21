@@ -123,7 +123,9 @@ async function verifyRegistryBases(page, origin) {
   await page.getByLabel('Image tag or digest').fill('v1');
   await click('Look up');
   await page.getByText(pin, { exact: true }).waitFor();
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await click('Register base image');
+  assert(await page.locator('dialog[open]').evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth));
   await click('Verify and register');
   assert.equal(posts.length, 0);
   await page.getByRole('checkbox', { name: /I trust this image/ }).check();
@@ -229,7 +231,11 @@ async function verifySwitch(page, origin, width) {
     await verify(await browser.newPage(), process.argv[2]);
     for (const width of [1366, 390]) await verifySwitch(await browser.newPage(), process.argv[2], width);
     await verifyApplications(await browser.newPage(), process.argv[2]);
-    await verifyRegistryBases(await browser.newPage(), process.argv[2]);
+    for (const width of [1366, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });
+      await verifyRegistryBases(page, process.argv[2]);
+      await page.close();
+    }
     console.log('Workspace suggestions, safe switching, returning users, owner connections, verified registry bases and scoped CI downloads passed.');
   } finally {
     await browser.close();
