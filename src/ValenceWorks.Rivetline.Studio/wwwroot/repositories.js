@@ -1,3 +1,4 @@
+import { gitRecipeEditor, newGitRecipe } from './git-recipe-editor.js';
 import { recipeChanges, changeList } from './comparison.js';
 
 export async function repositoriesPage(ui, id, current, buildId) {
@@ -35,9 +36,11 @@ export async function repositoriesPage(ui, id, current, buildId) {
   const base = endpoint + '/' + id;
   const info = repository.branch + ' · ' + (repository.folder || 'Repository root');
   const name = decodeURIComponent(new URL(repository.remote).pathname.split('/').at(-1)).replace(/\.git$/, '');
+  let hasDraft = () => false;
+  const discard = () => !hasDraft() || window.confirm('Discard your uncommitted recipe changes?');
   const header = snapshot ? heading('Save recipe to Git', repository.remote + ' · ' + info,
     [link('Change repository', '#/repositories' + suffix, 'button'), link('Back to build', '#/builds/' + buildId, 'button')])
-    : heading(name, info, [button('Reload branch', () => navigate(route)), button('Unlink', unlink)]);
+    : heading(name, info, [button('Reload branch', () => discard() && navigate(route)), button('Unlink', () => discard() && unlink())]);
   const error = node('p', { class: 'form-error', role: 'alert' });
   view.replaceChildren(header, panel('Recipes', p('Reading the remote branch…'), error));
   let folder;
@@ -54,8 +57,9 @@ export async function repositoriesPage(ui, id, current, buildId) {
   if (!current()) return;
   let revision = folder.revision;
   let pageTurn = 0;
+  let selectedPath;
   const edit = node('section', { class: 'stack', 'aria-label': 'Recipe editor' });
-  const list = node('div', { class: 'stack' });
+  const list = node('div', { class: 'stack git-files' });
   const filter = node('input', { type: 'search', placeholder: 'Filter recipe files' });
   const recipes = [...folder.recipes];
 
@@ -73,7 +77,11 @@ export async function repositoriesPage(ui, id, current, buildId) {
   function showList() {
     const results = recipes.filter(path => path.toLowerCase().includes(filter.value.trim().toLowerCase()));
     list.replaceChildren(...(results.length
-      ? results.map(path => button(path, () => open(path), 'text-action git-file'))
+      ? results.map(path => {
+        const item = button(path, () => open(path), 'text-action git-file');
+        if (path === selectedPath) item.setAttribute('aria-current', 'true');
+        return item;
+      })
       : [p('No matching recipe files.', 'hint')]));
   }
   filter.oninput = showList;
@@ -81,13 +89,14 @@ export async function repositoriesPage(ui, id, current, buildId) {
   view.replaceChildren(header, node('div', { class: 'detail-grid git-workspace' }, node('div', {},
     panel('Recipes', label('Filter recipes', filter), list, button('New recipe file', () => open(null), 'primary'), error)),
   edit));
-  edit.append(panel('Open a recipe', p('Select a file to edit the same JSON your CI pipeline reads.')));
+  edit.append(panel('Open a recipe', p('Choose a recipe to edit its image targets visually or work directly in JSON.')));
 
-  async function open(path, template = '') {
+  async function open(path, template) {
+    if (template === undefined && !discard()) return;
     const turn = ++pageTurn;
     error.textContent = '';
     try {
-      const file = path ? await readFile(path) : { revision, path: (repository.folder ? repository.folder + '/' : '') + 'distribution.recipe.json', content: template };
+      const file = path ? await readFile(path) : { revision, path: (repository.folder ? repository.folder + '/' : '') + 'distribution.recipe.json', content: template ?? newGitRecipe() };
       if (!current() || turn !== pageTurn) return;
       revision = file.revision;
       editor(file, !path);
@@ -101,9 +110,12 @@ export async function repositoriesPage(ui, id, current, buildId) {
   }
 
   function editor(file, create) {
+    selectedPath = create ? null : file.path;
+    if (!snapshot) showList();
     const filename = node('input', { required: true, value: file.path, maxlength: 240 });
-    const data = node('textarea', { rows: 22, wrap: 'off', spellcheck: 'false', required: true });
-    data.value = file.content;
+    const draftEditor = snapshot ? null : gitRecipeEditor(ui, file.content, update);
+    const contents = () => snapshot ? snapshot.content : draftEditor.content;
+    hasDraft = () => create ? contents() !== newGitRecipe() || filename.value !== file.path : file.content !== contents();
     const commit = button('Review and commit', review, 'primary');
     const changed = node('p', { class: 'hint', 'aria-live': 'polite' });
     const error = node('p', { class: 'form-error', role: 'alert' });
@@ -150,15 +162,15 @@ export async function repositoriesPage(ui, id, current, buildId) {
       }
     });
     function update() {
-      const dirty = file.content !== data.value || create;
+      const dirty = file.content !== contents() || create;
       const taken = create && recipes.includes(filename.value.trim());
       filename.setCustomValidity(taken ? 'This path already exists. Choose a new recipe path.' : '');
-      commit.disabled = stale || taken || !dirty || !data.value.trim();
+      commit.disabled = stale || taken || !dirty || !contents().trim();
       error.textContent = stale ? 'The branch changed. Your draft is intact. Review the latest revision below.'
         : taken ? filename.validationMessage : '';
       changed.textContent = 'Based on ' + file.revision.slice(0, 12) + (dirty ? ' · Uncommitted draft' : '');
     }
-    filename.oninput = data.oninput = update;
+    filename.oninput = update;
     update();
     const reminder = 'Only the recipe will be committed. Supply the lock and companion files from the CI bundle separately.';
     const inputs = snapshot ? [...new Set(JSON.parse(snapshot.content).targets.flatMap(target =>
@@ -172,13 +184,14 @@ export async function repositoriesPage(ui, id, current, buildId) {
       node('details', {}, node('summary', {}, 'Verified recipe JSON'), node('pre', {}, snapshot.content))) : null,
       create ? label('Recipe path', filename, snapshot
         ? 'The sample CI pipeline uses recipes/distribution/recipe.json. Adjust its paths if you choose a different location.' : null) : null,
-      snapshot ? null : label('Recipe JSON', data), changed, error,
+      draftEditor?.root, changed, error,
       node('div', { class: 'actions action-foot' }, commit, compare,
-        create ? null : button('Use as template', () => open(null, data.value))), comparison));
+        create ? null : button('Use as template', () => open(null, contents()))), comparison));
 
     function review() {
       error.textContent = '';
-      const content = snapshot ? snapshot.content : data.value;
+      if (draftEditor && !draftEditor.validate()) return;
+      const content = contents();
       let draft;
       try { draft = JSON.parse(content); }
       catch { error.textContent = 'Enter valid recipe JSON before committing.'; return; }
@@ -222,7 +235,6 @@ export async function repositoriesPage(ui, id, current, buildId) {
         }
         revision = saved.revision;
         if (create) recipes.push(saved.path);
-        showList();
         if (current()) {
           editor(saved, false);
           notice('Committed ' + saved.revision.slice(0, 12) + ' to ' + repository.branch + '.');

@@ -378,6 +378,9 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 }
 
 
+.git-files { margin-bottom: .75rem; gap: .25rem; max-height: 48vh; overflow-y: auto; }
+.git-files .git-file { display: block; width: 100%; text-align: left; }
+.git-file[aria-current] { background: var(--accent-soft); color: var(--accent-text); }
 .git-file {
   text-align: left;
   overflow-wrap: anywhere;
@@ -457,3 +460,20 @@ body:has(.inspect-drawer[open]) { overflow: hidden; }
 .build-line time { color: #9dbbb5; }
 .build-line[data-step="Verified"] span { color: #a4e9bf; }
 .build-line:is([data-step="Failed"], [data-step="Interrupted"]) span { color: #ffb6a8; }
+
+/* The visual draft and JSON view share the existing Git review flow. */
+.git-designer, .git-designer .stack { grid-template-columns: minmax(0, 1fr); }
+.git-designer .hint:empty, .git-designer .form-error:empty { display: none; }
+.git-designer .fields { margin-top: 0; }
+.git-modes { display: flex; padding: 3px; justify-self: start; border-radius: 8px; background: var(--soft); }
+.git-modes button { border-color: transparent; background: transparent; color: var(--muted); padding: .3rem .9rem; }
+.git-modes [aria-pressed=true] { border-color: var(--line); background: var(--paper); color: var(--accent-text); }
+.git-targets { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; }
+.git-packages { padding-block: .8rem; border-block: 1px solid var(--line); min-width: 0; }
+.git-packages summary { cursor: pointer; font-size: .9rem; font-weight: 500; }
+.git-packages .field { overflow-wrap: anywhere; }
+.git-workspace .panel h2 { overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .git-targets { grid-template-columns: minmax(0, 1fr); }
+  .git-targets button { justify-self: start; }
+}
