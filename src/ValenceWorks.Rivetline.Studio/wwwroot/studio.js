@@ -1622,18 +1622,19 @@ async function recipePage(id, query, token, presetAction = null) {
     form.inert = true;
     changed();
     try {
+      if (!editing) {
+        // A queue rejection keeps this review open. Keep guarding subsequent recipe edits.
+        if (event.submitter === submit) await startBuild(recipe, push);
+        return;
+      }
       const [first, ...others] = drafts.map(draft => draft.input());
-      const saved = !editing
-        ? recipe : await api('/editions' + (recipe ? '/' + recipe.id : ''), {
-          ...first, name: name.value, imageName: named ? first.name : undefined,
-          additionalImages: named ? others : undefined
-        });
+      const saved = await api('/editions' + (recipe ? '/' + recipe.id : ''), {
+        ...first, name: name.value, imageName: named ? first.name : undefined,
+        additionalImages: named ? others : undefined
+      });
       if (pageChange !== token || !form.isConnected) return;
       release();
-      if (event.submitter === submit) await startBuild(saved, push);
-      else {
-        await navigate(directions('recipes', saved.id), saved.isDraft ? 'Draft saved.' : 'Recipe saved.');
-      }
+      await navigate(directions('recipes', saved.id), saved.isDraft ? 'Draft saved.' : 'Recipe saved.');
     } catch (failure) {
       error.textContent = failure.message;
     } finally {

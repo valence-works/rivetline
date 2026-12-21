@@ -137,6 +137,12 @@ async function verify(page, origin, build) {
   await click('Review build');
   await button('Build 2 images').waitFor();
 
+  // A rejected build leaves this page open. Its unsaved-change guard must stay active.
+  await page.route(origin + '/api/' + path + '/builds', route =>
+    route.fulfill({ status: 409, json: { error: 'Queue unavailable.' } }), { times: 1 });
+  await click('Build 2 images');
+  await page.getByText('Queue unavailable.').waitFor();
+
   // Refresh from build review. The new approval belongs to the recipe and needs an explicit save.
   await click('Resolve again');
   await page.getByText(/Unsaved changes/).waitFor();
@@ -148,6 +154,13 @@ async function verify(page, origin, build) {
   assert(await button('Build 2 images').isHidden());
   assert.deepEqual(await read(), saved);
   await click('Back');
+  let prompted = false;
+  page.once('dialog', async dialog => {
+    prompted = /Discard unsaved recipe changes/.test(dialog.message());
+    await dialog.dismiss();
+  });
+  await click('Cancel');
+  assert(prompted, 'Queue failure must not disable unsaved change protection.');
   page.once('dialog', dialog => dialog.accept());
   await click('Cancel');
   await button('Review build').waitFor();
