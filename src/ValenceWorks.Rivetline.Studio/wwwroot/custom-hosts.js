@@ -1,3 +1,4 @@
+import { catalogCheck, requiredPins } from './feature-dependencies.js';
 // The form collects names and choices. Studio resolves image and package identities on the worker.
 export function customHosts(ui, controls, done, editor) {
   const { state, node, panel, api, p, button, label, browsePackages } = ui;
@@ -313,25 +314,12 @@ export function customHosts(ui, controls, done, editor) {
       }
       function update() {
         count.textContent = h.enabled.length + ' of ' + h.features.length + ' features always on';
-        const pins = new Map(h.packages.map(pin => [pin.id.toLowerCase(), pin]));
-        const needed = ids => {
-          const seen = new Set();
-          function include(id) {
-            const pin = pins.get(id.toLowerCase());
-            if (!pin || seen.has(pin.id)) return;
-            seen.add(pin.id);
-            (pin.dependencies || []).forEach(include);
-          }
-          h.features.filter(f => ids.includes(f.id) && f.packageId).forEach(f => include(f.packageId));
-          return seen;
-        };
-        h.requiredPins = needed;
-        const stock = needed(h.enabled);
+        const stock = requiredPins(h, h.enabled);
         h.packages.forEach(pin => { pin.optional = !stock.has(pin.id); });
         design.enabled[h.id] = h.enabled;
       }
       draw(); update();
-      return panel(selection.targets[h.id], stack(count, filter, rows,
+      return panel(selection.targets[h.id], stack(count, catalogCheck(ui, h.issues), filter, rows,
         ...(custom.hosts.find(host => host.id === h.id).baseDependencies || []).map(pin => hint('Provided by the base · ' + pin.id + ' ' + pin.version)),
         h.packages.length ? more('Packages available to bake · ' + h.packages.length, h.packages.map(pin => p(pin.id + ' ' + pin.version + ' · ' + pin.source))) : null));
     }

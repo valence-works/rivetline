@@ -81,7 +81,13 @@ internal sealed partial class Workspace
         var output = await stdout;
         var error = await stderr;
         if (process.ExitCode == 2)
-            throw new ArgumentException(JsonNode.Parse(error)!["message"]!.GetValue<string>());
+        {
+            var failure = JsonNode.Parse(error)!;
+            var message = (string)failure["message"]!;
+            if ((string?)failure["code"] == "missing-feature-package")
+                message = $"A required feature package is absent from the host plan. {message} Review the provider package on that host or remove the requesting feature.";
+            throw new ArgumentException(message);
+        }
         if (process.ExitCode != 0)
             throw new ArgumentException("Keelchart could not plan this recipe. Check the worker installation.");
         return JsonNode.Parse(output)!;
@@ -303,6 +309,10 @@ internal sealed partial class Workspace
         if (hash != "sha256:" + (string?)target["baselineContextSha256"])
             throw new ArgumentException($"The {key} context changed. Restore the pinned application inputs.");
         var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        var closure = target["closure"]!.AsArray();
+        var providers = closure.Select(f => (string?)f!["packageId"]).OfType<string>().ToHashSet();
+        var manifests = new Dictionary<string, DiscoveredFeature>();
+        var check = key == App.Primary || App.AdditionalTargets?.ContainsKey(key) == true;
         if (stage) Directory.CreateDirectory(Path.Combine(input, feed));
         foreach (var package in packages)
         {
@@ -318,7 +328,14 @@ internal sealed partial class Workspace
             }
             if (HashPackage(path) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
+            if (check && providers.Contains(package.Id))
+                foreach (var feature in InspectArchive(package, path, options: TargetOptions(key)).Features)
+                    if (!manifests.TryAdd(feature.ManifestId, feature))
+                        throw new ArgumentException($"Duplicate manifest ID {feature.ManifestId} on {key}. Select one package provider.");
         }
+        if (check)
+            FeatureDependencies.FromInventory(App.Targets[key], closure, manifests)
+                .Validate(Names(target["enabled"]!), packages);
         var pin = spec.BaseImage.Split("@sha256:");
         if (pin is not [_, { Length: 64 } digest] || !digest.All(char.IsAsciiHexDigitLower))
             throw new ArgumentException("Invalid application base image pin.");

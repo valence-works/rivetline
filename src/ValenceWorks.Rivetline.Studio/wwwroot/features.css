@@ -126,3 +126,9 @@
   .manifest-suggestions header > .hint { display: none; }
   .manifest-suggestions[open] { display: block; overflow: auto; }
 }
+
+.dependency-details { overflow-wrap: anywhere; min-width: 0; }
+.dependency-details summary { color: var(--accent-text); cursor: pointer; }
+.dependency-row { border-top: 1px solid var(--line); padding: .6rem 0; font-size: .88rem; }
+.dependency-row .hint { margin: .2rem 0 0; }
+.catalog-check { margin-block: .65rem; }

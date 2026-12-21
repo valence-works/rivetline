@@ -1,3 +1,4 @@
+import { dependencyDetails } from './feature-dependencies.js';
 // The current worker supplies display metadata. No preset is implicit.
 export let app;
 export function useApplication(profile) {
@@ -32,7 +33,7 @@ export function reviewHosts(ui, plan, baseline) {
           node('summary', {}, added.length + ' packages'), added.map(pkg => node('div', {}, pkg.id + ' ' + pkg.version)))
           : names(added.map(pkg => pkg.id + ' ' + pkg.version))],
         ['Direct additions', names(direct)],
-        ['New dependencies', names(required.map(f => f.id))],
+        ['New dependencies', dependencyDetails(ui, target, required, added)],
         ...(target.settings.length ? [['Settings', names(target.settings.map(s => s.feature + '.' + s.name + ' = ' + s.value))]] : []),
         ...(target.assets.length ? [['Package files', names(target.assets.map(a => a.destination))]] : [])
       ]) : p('Unchanged', 'hint')));

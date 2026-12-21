@@ -21,6 +21,7 @@ var root = Directory.CreateTempSubdirectory("rivetline-studio-checks-");
 var database = Environment.GetEnvironmentVariable("RIVETLINE_CHECK_DATABASE");
 try
 {
+    FeatureDependencyCheck.Run();
     await using (var local = StudioHosting.Build(Builder()))
     {
         Check(local.Services.GetService<IStudioEntitlements>() is null, "Local applied a plan");

@@ -1,7 +1,7 @@
 import { app } from './application.js';
 
 // Inspect the latest listed version per package. This never changes the mounted host inventory.
-export function feedFeatures(ui, page, back, review, params, candidates, selectionSize) {
+export function feedFeatures(ui, page, back, review, params, candidates, selectionSize, missing = '') {
   const { node, p, api, button, link, label, definitions } = ui;
   const sources = ui.state.sources.filter(s => !s.archived && !s.builtIn);
   const close = button('Back to host', () => { request?.abort(); back(); });
@@ -31,6 +31,7 @@ export function feedFeatures(ui, page, back, review, params, candidates, selecti
   const results = node('section', { class: 'explore-surface feed-results', hidden: true }, controls, count, list, pages);
   const form = node('section', { class: 'explore-surface feed-scan' },
     node('div', { class: 'explore-bar' }, node('h2', {}, 'Browse feed features'), close),
+    missing ? p('Find a provider for ' + missing + '. Choose a source and scan packages, then review one compatible provider. Your feature selection is preserved.', 'notice') : null,
     p('Inspect the latest listed version of up to 500 packages. Studio caches downloads without enabling features.', 'hint'),
     node('div', { class: 'feed-scan-fields' }, label('Package source', source), label('Package filter', query),
       node('label', { class: 'check' }, previews, 'Include prereleases'), start, stop), status, warnings);
@@ -51,7 +52,7 @@ export function feedFeatures(ui, page, back, review, params, candidates, selecti
       [f.id, f.manifestId, f.displayName, f.description, pkg.id, ...f.categories].some(v => v?.toLowerCase().includes(term)));
     count.textContent = matches.length + ' of ' + rows.length + ' features';
     list.replaceChildren(...matches.slice(offset, offset + size).map(({ feature: f, pkg }) => {
-      const compatible = f.runtimeKinds.includes(app.runtimeKind);
+      const compatible = !f.runtimeKinds.length || f.runtimeKinds.includes(app.runtimeKind);
       const options = candidates(f, pkg);
       const choose = options.map(option => {
         const input = node('input', { type: 'checkbox', checked: option.selected });
@@ -143,7 +144,7 @@ export function feedFeatures(ui, page, back, review, params, candidates, selecti
     if (errors.length) warnings.append(node('details', {}, node('summary', {}, errors.length + ' inspection issues'),
       errors.map(text => p(text, 'hint'))));
     rows.sort((a, b) => a.feature.manifestId.localeCompare(b.feature.manifestId));
-    search.value = '';
+    search.value = missing;
     runtime.replaceChildren(new Option('All runtimes', ''));
     const kinds = new Set(rows.flatMap(r => r.feature.runtimeKinds.length ? r.feature.runtimeKinds : ['?']));
     for (const kind of [...kinds].sort()) runtime.add(new Option(kind === '?' ? 'Runtime unspecified' : kind, kind));

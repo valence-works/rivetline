@@ -1,3 +1,4 @@
+import { catalogCheck } from './feature-dependencies.js';
 import { protectChanges } from './unsaved.js';
 import { app, featureKey, targetName } from './application.js';
 import { contributionList } from './contributions.js';
@@ -48,7 +49,8 @@ export async function features(ui, page, params) {
   const selectionTitle = node('h2', { 'aria-live': 'polite' });
   const clear = button('Clear selection', () => { selected.clear(); identity.title = identity.id = identity.version = null; update(); }, 'text-action');
   function reviewSelection() {
-    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release, back: show });
+    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release, back: show,
+      inventories, findProvider: name => scanFeed(name) });
   }
   const review = button('Review selection →', reviewSelection, 'primary');
   const suggest = button('Suggest contributions', suggestFromManifests);
@@ -66,7 +68,7 @@ export async function features(ui, page, params) {
   }
   const note = node('div');
   const add = button('Add packages', () => browse());
-  const catalog = button('Browse feed', scanFeed);
+  const catalog = button('Browse feed', () => scanFeed());
   const controls = node('div', { class: 'feature-tools' }, search, targets.length > 1 ? hosts : null, filter);
   const list = node('section', { class: 'explore-surface feature-browser' },
     node('div', { class: 'explore-bar' }, node('div', {}, node('h2', {}, hostTitle),
@@ -82,7 +84,7 @@ export async function features(ui, page, params) {
     const returning = !!page.querySelector('section, .feature-review');
     page.replaceChildren(layout);
     if (returning) page.scrollIntoView({ block: 'start' });
-    note.replaceChildren();
+    note.replaceChildren(catalogCheck(ui, [...inventories.values()].flatMap(i => i.issues ?? [])));
     if (reviewed) note.append(node('details', { class: 'feature-note' },
       node('summary', {}, quantity(reviewed.packages.length, 'package') + ' in the reviewed graph'),
       packageList(ui, reviewed)));
@@ -186,10 +188,18 @@ export async function features(ui, page, params) {
       if (initial?.suggest) openSuggestions(initial.packages[0]);
     });
   }
-  function scanFeed() {
+  function scanFeed(missing = '') {
     // A feed declaration is selectable only when the host trusts these exact bytes.
     const candidates = allFeatures().filter(f => owner(f)?.staged);
-    return feedFeatures(ui, page, show, browse, params, (remote, pkg) => candidates
+    function reviewProvider(initial) {
+      const previous = reviewed?.request;
+      if (missing && previous?.sourceId === initial.sourceId)
+        initial.packages = [...previous.packages, ...initial.packages];
+      browse(initial);
+    }
+    const scanParams = new URLSearchParams(params);
+    if (missing && reviewed) scanParams.set('source', reviewed.request.sourceId);
+    return feedFeatures(ui, page, show, reviewProvider, scanParams, (remote, pkg) => candidates
       .filter(f => (!remote.runtimeKinds?.length ||
           remote.runtimeKinds.includes(f.target === app.primary ? app.runtimeKind : app.additionalTargets[f.target].runtimeKind)) &&
         f.manifestId === remote.manifestId && f.id === remote.id && f.packageId === pkg.id &&
@@ -201,7 +211,7 @@ export async function features(ui, page, params) {
           else selected.delete(feature.key);
           return selected.size;
         }
-      })), selected.size);
+      })), selected.size, missing);
   }
   function openSuggestions(pkg) {
     if (pkg && !allFeatures().some(f => canSuggest(f) && f.packageId === pkg.id &&
@@ -272,7 +282,7 @@ function packagePicker(ui, page, initial, back, accept) {
       detail.replaceChildren(node('h3', {}, quantity(available.length, 'compatible feature') + ' in this graph'),
         p('Review the exact versions and sources. A mapping from a new package includes this entire resolved graph.', 'hint'),
         ...diagnostics.map(pkg => p(pkg.package.id + ' · ' + pkg.diagnostic, 'hint')),
-        packageList(ui, graph), error, available.length ? button('Use reviewed packages', () => {
+        catalogCheck(ui, next.issues), packageList(ui, graph), error, available.length ? button('Use reviewed packages', () => {
           try { accept(graph, next); } catch (e) { error.textContent = e.message; }
         }, 'primary') : p('Choose packages that declare features for ' + targetName(app.primary) + '.', 'hint'));
     } catch (e) { detail.replaceChildren(p(e.message, 'form-error')); }

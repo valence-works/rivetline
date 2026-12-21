@@ -7,7 +7,7 @@ const slug = value => value.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
 const names = values => values.join(', ') || 'None';
 
 export function featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle,
-  back, identity, packageList, release }) {
+  back, identity, packageList, release, inventories, findProvider }) {
   const { node, label, api, panel, p, definitions, button, link, primaryLink } = ui;
   const items = [...selected.values()];
   for (const item of items) {
@@ -130,6 +130,34 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
       p('Saving adds these definitions to your library. Recipes stay unchanged.', 'hint'));
   }
 
+  function recovery() {
+    // Match the selection to catalog findings without interpreting planner error text.
+    for (const { feature, edit, matches } of items) {
+      const host = inventories.get(feature.target);
+      const features = new Map(host.features.map(f => [f.id, f]));
+      const roots = matches.find(c => c.key === edit.reuse)?.mapping.features ?? [feature.id];
+      const related = new Set(roots);
+      for (const id of related)
+        for (const dep of features.get(id)?.requires ?? []) related.add(dep);
+      const issue = host.issues?.find(i => i.kind !== 'conflict' && related.has(i.chain[0]));
+      if (!issue) continue;
+      const missing = issue.chain.at(-1);
+      const actions = node('div', { class: 'actions' });
+      if (issue.kind === 'missing' && feature.target === app.primary && app.runtimeKind)
+        actions.append(button('Find package', () => findProvider(missing)));
+      actions.append(button('Remove requesting feature', () => {
+        selected.delete(feature.key);
+        back();
+      }));
+      const advice = feature.target !== app.primary && issue.kind === 'missing'
+        ? 'This host uses pinned packages. Add the provider in Application Designer and review the updated bundle.'
+        : null;
+      return [p('Check ' + targetName(feature.target) + ' · ' + (feature.displayName || feature.id), 'hint'),
+        ...(advice ? [p(advice, 'hint')] : []), actions];
+    }
+    return [p('Check the mapping or return to your selection. Your edits are preserved.', 'hint')];
+  }
+
   function refresh() {
     const turn = ++revision;
     clearTimeout(timer);
@@ -148,7 +176,7 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
         submit.disabled = false;
       } catch (e) {
         if (turn !== revision || !container.isConnected) return;
-        plan.replaceChildren(p('Edit the declarations or go back to adjust your selection.', 'hint'));
+        plan.replaceChildren(...recovery());
         error.textContent = e.message;
       }
     }, 250);

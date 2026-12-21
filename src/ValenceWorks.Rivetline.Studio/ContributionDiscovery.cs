@@ -5,7 +5,8 @@ using System.Text.Json.Nodes;
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record DiscoveredFeature(string Id, string ManifestId, string PackageId, string[] Requires,
-    string[] PublicBooleanSettings, string? DisplayName, string? Description, string[] RuntimeKinds, string[] Categories);
+    string[] PublicBooleanSettings, string? DisplayName, string? Description, string[] RuntimeKinds, string[] Categories,
+    [property: System.Text.Json.Serialization.JsonIgnore] ManifestRule[]? Rules = null);
 internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package, bool AllRuntimes = false);
 internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
     LocalContribution[] Contributions, string? Diagnostic)
@@ -16,7 +17,7 @@ internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature
 internal sealed record DiscoveredPackage(PackageArchive Package, bool HasAssembly, string? Diagnostic,
     LocalContribution[] Contributions, bool Included, bool Staged);
 internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? ReviewId, string? GraphSha256,
-    DiscoveredPackage[] Packages);
+    DiscoveredPackage[] Packages, CatalogIssue[] Issues);
 
 internal sealed partial class Workspace
 {
@@ -68,18 +69,39 @@ internal sealed partial class Workspace
                 if (!allRuntimes && runtimes.Length > 0 && !runtimes.Contains(options?.RuntimeKind ?? contract?.RuntimeKind ?? App.RuntimeKind)) continue;
                 var categories = f["categories"] is JsonArray names ? Names(names)
                     : (string?)f["category"] is { } category ? [category] : Array.Empty<string>();
-                var requires = (f["dependencies"]?.AsArray() ?? []).Where(d => (bool?)d!["optional"] != true)
-                    .Select(d => (string)d!["featureId"]!).ToArray();
+                var rules = new List<ManifestRule>();
+                var requires = new List<string>();
+                foreach (var owner in new[] { manifest, f })
+                {
+                    ReadRules(owner["dependencies"], false);
+                    ReadRules(owner["compatibility"]?["packageRules"], false);
+                    ReadRules(owner["conflicts"], true);
+                }
+                void ReadRules(JsonNode? items, bool conflict)
+                {
+                    foreach (var rule in items?.AsArray() ?? [])
+                    {
+                        if (!conflict && (bool?)rule!["optional"] == true) continue;
+                        var name = (string?)rule!["featureId"];
+                        var provider = (string?)rule["packageId"];
+                        var range = (string?)rule["versionRange"];
+                        if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(provider))
+                            throw new ArgumentException($"Incomplete dependency metadata for {id} in {package.Id}.");
+                        if (!conflict && name != null) requires.Add(name);
+                        if (conflict || provider != null || range != null)
+                            rules.Add(new(name, provider, range, conflict));
+                    }
+                }
                 var settings = (f["settings"]?.AsArray() ?? []).Where(s => (string?)s!["jsonType"] == "boolean" &&
                     (bool?)s["secret"] != true && (bool?)s["extensions"]?["sensitive"] != true)
                     .Select(s => (string)s!["name"]!).ToArray();
                 if (requires.Any(string.IsNullOrWhiteSpace) || settings.Any(string.IsNullOrWhiteSpace))
                     throw new ArgumentException($"Incomplete feature metadata for {id}.");
-                features.Add(new(id, native, package.Id, requires, settings, (string?)f["displayName"],
-                    (string?)f["description"], runtimes, categories));
+                features.Add(new(id, native, package.Id, requires.Distinct().ToArray(), settings, (string?)f["displayName"],
+                    (string?)f["description"], runtimes, categories, rules.ToArray()));
             }
             return Result(features.ToArray(), features.Count != 0 ? null
-                : allRuntimes ? "No declared features." : "No compatible target features.");
+                : allRuntimes || manifest["features"] is not JsonArray { Count: > 0 } ? "No declared features." : "No compatible target features.");
         }
         catch (Exception e) when (e is InvalidOperationException or JsonException or NullReferenceException or FormatException)
         {
@@ -101,6 +123,12 @@ internal sealed partial class Workspace
         if (!SamePackage(identity, request.Package)) throw new ArgumentException("Unexpected package identity.");
         // Cross-runtime browsing is read-only. Discovery and dependency reviews still filter for the host.
         return InspectArchive(new(identity.Id, identity.Version, HashPackage(path)[7..]), path, request.AllRuntimes);
+    }
+
+    private static IEnumerable<CatalogIssue> ManifestIssues(string label, IEnumerable<PackageMetadata> packages)
+    {
+        foreach (var pkg in packages.Where(p => !p.MissingManifest && p.Diagnostic is not null and not "No declared features."))
+            yield return new(label, "manifest", [pkg.Package.Id], pkg.Diagnostic + " Check the runtime kind and package version.");
     }
 
     private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
@@ -135,7 +163,10 @@ internal sealed partial class Workspace
             graphSha256 = GraphPin(review);
             ExtendInventory(host, review, packages);
         }
-        var descriptions = packages.SelectMany(p => p.Features).ToDictionary(f => f.ManifestId);
+        var descriptions = new Dictionary<string, DiscoveredFeature>();
+        foreach (var feature in packages.SelectMany(p => p.Features))
+            if (!descriptions.TryAdd(feature.ManifestId, feature))
+                throw new ArgumentException($"Duplicate manifest ID {feature.ManifestId} on {targetId}. Choose one provider and review the packages again.");
         foreach (var f in host["features"]!.AsArray())
         {
             // This evidence belongs to this read, never to an imported inventory.
@@ -167,9 +198,13 @@ internal sealed partial class Workspace
             else if (options is not null)
                 throw new ArgumentException($"Feature {manifest} does not match the pinned package and runtime for {targetId}.");
         }
+        var label = App.Targets[targetId];
+        var issues = FeatureDependencies.FromInventory(label, host["features"]!.AsArray(), descriptions)
+            .Audit(packages.Select(p => p.Package)).ToList();
+        issues.AddRange(ManifestIssues(label, packages));
         return new((string)host["id"]!, host["features"]!.AsArray(), reviewId, graphSha256,
             packages.Select(p => new DiscoveredPackage(p.Package, p.HasAssembly, p.Diagnostic, p.Contributions,
-                baseline.Contains(p.Package), staged.Contains(p.Package))).ToArray());
+                baseline.Contains(p.Package), staged.Contains(p.Package))).ToArray(), issues.ToArray());
     }
 
     private static string GraphPin(DependencyReview review) => Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
@@ -206,7 +241,11 @@ internal sealed partial class Workspace
             available.Add(JsonSerializer.SerializeToNode(package, Json));
             foreach (var f in metadata.Features)
             {
-                if (!ids.Add(f.Id)) throw new ArgumentException($"Multiple packages declare target feature {f.Id}.");
+                if (!ids.Add(f.Id))
+                {
+                    var existingId = (string?)features.First(n => (string?)n!["id"] == f.Id)!["packageId"] ?? "the base image";
+                    throw new ArgumentException($"{App.Targets[App.Primary]} · Both {existingId} and {package.Id} provide {f.Id}. Choose one provider and resolve the packages again.");
+                }
                 features.Add(JsonSerializer.SerializeToNode(new { f.Id, f.ManifestId, f.PackageId, f.Requires, f.PublicBooleanSettings }, Json));
             }
         }
@@ -217,8 +256,11 @@ internal sealed partial class Workspace
         var available = host["available"]!.Deserialize<PackageArchive[]>(Json)!.ToDictionary(p => p.Id);
         var selected = mapping.Packages.ToHashSet();
         var staged = PilotDocument("inventory")["hosts"]!.AsArray().Single(h => (string?)h!["id"] == mapping.Host)!;
-        if (selected.Except(staged["available"]!.AsArray().Select(p => (string)p!["id"]!)).Any())
+        var approved = staged["available"]!.AsArray().Select(p => (string)p!["id"]!).ToHashSet();
+        if (!selected.IsSubsetOf(approved))
             throw new ArgumentException("Choose external packages through a dependency review.");
+        var providers = FeatureDependencies.FromInventory(mapping.Host, host["features"]!.AsArray()).Owners(mapping.Features);
+        selected.UnionWith(providers.Where(available.ContainsKey));
         // An installed Designer bundle has no live review. Follow only the original host's pinned edges.
         if (App.PackageDependencies is { } graphs)
         {
@@ -230,14 +272,18 @@ internal sealed partial class Workspace
             var graph = new Dictionary<string, string[]>(edges, StringComparer.OrdinalIgnoreCase);
             if (!graph.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(baked.Concat(optional)))
                 throw new ArgumentException("The reviewed package graph does not match the host inventory.");
-            var owners = staged["features"]!.AsArray().Where(f => mapping.Features.Contains((string)f!["id"]!))
-                .Select(f => (string?)f!["packageId"]).OfType<string>();
-            var required = RequiredPins(graph, selected.Concat(owners));
+            var required = RequiredPins(graph, selected.Concat(providers).Where(graph.ContainsKey));
             selected.UnionWith(optional.Where(required.Contains));
         }
         if (mapping.ReviewId.HasValue)
             foreach (var package in BoundReview(mapping).Packages)
-                if (available.ContainsKey(package.Id)) selected.Add(package.Id);
+                if (available.ContainsKey(package.Id))
+                {
+                    selected.Add(package.Id);
+                    approved.Add(package.Id);
+                }
+        if (selected.Except(approved).FirstOrDefault() is { } unapproved)
+            throw new ArgumentException($"Review {unapproved} with the requesting feature before adding it.");
         if (selected.Except(available.Keys).Any()) throw new ArgumentException("Select available add-on packages.");
         return selected.Order(StringComparer.Ordinal).Select(id => available[id]).ToArray();
     }

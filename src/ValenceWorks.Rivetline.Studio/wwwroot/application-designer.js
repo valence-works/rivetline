@@ -1,3 +1,4 @@
+import { catalogCheck, requiredPins } from './feature-dependencies.js';
 import { suggestContributions, suggestedName } from './manifest-suggestions.js';
 import { protectChanges } from './unsaved.js';
 import { customHosts } from './custom-hosts.js';
@@ -67,6 +68,10 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     const target = choices.find(h => h.id === match.primary) ?? choices[0];
     return { group, title: '', target: target?.id ?? match.primary, features: [], assets: [], settings: [] };
   }
+  function optionalPackages(host, roots) {
+    const ids = requiredPins(host, roots);
+    return host.packages.filter(pin => pin.optional && ids.has(pin.id));
+  }
   function hostSummary(host) {
     const name = selection.targets[host.id];
     const pins = host.packages;
@@ -104,8 +109,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       }
       function details() {
         const picked = host.features.filter(f => part.features.includes(f.id));
-        const ids = host.requiredPins?.(part.features) ?? new Set(picked.map(f => f.packageId));
-        const optional = host.packages.filter(p => p.optional && ids.has(p.id));
+        const optional = optionalPackages(host, part.features);
         const assets = host.assets.filter(a => optional.some(p => p.id === a.packageId) && (!a.requiredBy || part.features.includes(a.requiredBy)));
         part.assets = part.assets.filter(entry => assets.some(a => a.entry === entry));
         selected.replaceChildren(part.features.length ? p(part.features.join(' · '), 'author-picked') : hint('Choose at least one feature.'));
@@ -222,7 +226,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     design.otherCapabilities ??= [];
     design.otherPresets ??= [];
     show(steps.length - 3, 'Map capabilities to hosts', 'A capability is one choice for the user. Add a contribution for each host that needs to change.',
-      stack(panel('What’s already included', ...inventory.map(hostSummary)),
+      stack(panel('What’s already included', ...inventory.map(hostSummary), catalogCheck(ui, inventory.flatMap(h => h.issues ?? []))),
         capabilityNames().map((_, group) => capability(group)),
         actions(button('Add capability', () => {
           design.otherCapabilities.push('');
@@ -322,8 +326,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         hostSummary(host),
         ...design.contributions.filter(c => c.target === host.id).map(c => stack(node('h3', {}, capabilityNames()[c.group] + ' · ' + c.title),
           p(c.features.join(' · ')),
-          ...host.packages.filter(pin => pin.optional && (host.requiredPins?.(c.features).has(pin.id) ??
-            host.features.some(f => f.packageId === pin.id && c.features.includes(f.id))))
+          ...optionalPackages(host, c.features)
             .map(pin => hint('Adds ' + pin.id + ' ' + pin.version + ' from ' + pin.source)),
           ...c.settings.map(s => hint(s.feature + ' · ' + s.name + ' enabled')),
           ...c.assets.map(entry => hint('Include ' + entry)))),
