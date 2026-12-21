@@ -93,7 +93,8 @@ internal sealed class RemoteNuGet(Func<HttpClientHandler>? createIndexHandler = 
                 // Check the address with the supplied credentials, rather than a cached service index.
                 var address = new Uri(source.Location!);
                 using var handler = createIndexHandler?.Invoke() ?? new HttpClientHandler();
-                handler.AllowAutoRedirect = !ManagedFeed.Supports(source.Location!);
+                var managed = ManagedFeed.Supports(source.Location!);
+                handler.AllowAutoRedirect = !managed;
                 if (credentials is not null)
                 {
                     var auth = new CredentialCache();
@@ -102,13 +103,13 @@ internal sealed class RemoteNuGet(Func<HttpClientHandler>? createIndexHandler = 
                     handler.Credentials = auth;
                 }
                 using var client = new HttpClient(handler);
-                if (credentials is not null && ManagedFeed.Supports(source.Location!))
+                if (credentials is not null && managed)
                 {
                     var authBytes = System.Text.Encoding.UTF8.GetBytes($"{credentials.Username}:{credentials.Secret}");
                     client.DefaultRequestHeaders.Authorization = new("Basic", Convert.ToBase64String(authBytes));
                 }
                 using var response = await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, deadline);
-                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                if (managed && response.StatusCode is (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden))
                     throw new FeedConnectionException("Access denied. Check the feed URL, username and package read permission.");
                 response.EnsureSuccessStatusCode();
                 await using var stream = await response.Content.ReadAsStreamAsync(deadline);
