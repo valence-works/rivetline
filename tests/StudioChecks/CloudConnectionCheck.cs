@@ -158,7 +158,7 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         request = request with { Images = [new("studio", "ui"), new("hello", "service")] };
         await Reject(member);
         var pairJob = await jobs.QueuePublishAsync(store, build.Id, request, owner, default);
-        Check(pairJob.Push?.Images.Length == 2 && await jobs.ArchiveAsync(message, true, default) is null);
+        Check(pairJob.Push is { Status: PushStatus.Waiting, Images.Length: 2 } && await jobs.ArchiveAsync(message, true, default) is null);
         await publisher.RunNextAsync(default);
         Check(await jobs.GetAsync(message, default) is { Status: BuildStatus.Verified, Push.Status: PushStatus.Failed,
             Push.Images.Length: 2 });

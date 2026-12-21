@@ -62,11 +62,13 @@ Studio reads the branch when you open or reload it. There is no background mirro
 3. Review both destinations, check repository visibility and use **Check existing tags** before choosing **Push images**. A push can replace an existing tag. Studio verifies every archive hash against the receipt before it uploads anything. It then uploads each original image and checks the remote manifest digest. Publishing uses no new build credit or Batch VM.
 4. Under **Registry push**, use **Copy pinned reference** for each verified image. Wait for all images to be verified before deploying the set.
 
-Registry writes are separate. If a push fails or is interrupted, the build stays verified and an earlier image may already be available. Check the remote tags, then choose **Retry push**. For unchanged destinations, Studio first rechecks previously confirmed tags without uploading those images again. If a confirmed tag moved or disappeared, review the registry or choose a fresh tag for the set.
+Registry writes are separate. If a push fails or is interrupted, the build stays verified and an earlier image may already be available. Check the remote tags, then choose **Retry push**. For unchanged destinations, Studio first rechecks previously confirmed tags without uploading those images again. You can still copy a previously verified digest while its current tag is unconfirmed. If a confirmed tag moved or disappeared, review the registry or choose a fresh tag for the set.
 
 After pending pushes finish, use **Update credentials** or **Remove** on the connection. Removal leaves published images intact.
 
 ### Operator configuration
+
+Before downgrading to a single-image publisher, let active pushes finish and check that no build has a pending publication. Older publishers cannot process paired pushes or preserve confirmation history on retry.
 
 Both capabilities default off. Set `Cloud__GitSync=true` or `Cloud__RegistryPublishing=true` and set `Cloud__ConnectionWorkspaces` to a comma-separated list of workspace UUIDs. An empty value permits no workspaces. Use `*` only when intentionally enabling every workspace. The corresponding app template parameters are `gitSync`, `registryPublishing` and `connectionWorkspaces`. Allow pending pushes to finish before disabling publishing.
 

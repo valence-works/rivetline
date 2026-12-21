@@ -163,7 +163,7 @@ export async function choosePush(ui, name, targets, send, previous) {
         f.repository.setCustomValidity('Use a different repository for each image.');
       if (!f.repository.validity.valid) checkTag.disabled = true;
       const reference = full + ':' + (tag.value || '<tag>');
-      const recheck = retry && previous.images.some(i => i.target === f.target && i.reference === reference && (i.digest || i.verifyOnly));
+      const recheck = retry && previous.images.some(i => i.target === f.target && i.reference === reference && (i.digest || i.previousDigest));
       return node('div', {}, node('code', {}, reference),
         recheck ? p('Previously published. Studio will verify this tag again without uploading.', 'hint') : null, f.result);
     }));
@@ -247,11 +247,12 @@ export function pushPanel(ui, push) {
     paired ? p(count + ' of ' + push.images.length + ' verified', 'hint') : null),
     push.message ? p(push.message, 'form-error') : null,
     ...push.images.map(image => {
-      const confirmed = image.digest && image.reference.endsWith(':' + push.tag);
-      const pinned = confirmed ? image.reference.slice(0, -push.tag.length - 1) + '@' + image.digest : null;
+      const digest = image.digest ?? image.previousDigest;
+      const confirmed = digest && image.reference.endsWith(':' + push.tag);
+      const pinned = confirmed ? image.reference.slice(0, -push.tag.length - 1) + '@' + digest : null;
       return node('div', { class: 'push-preview action-foot' },
         paired ? p(ui.displayTarget?.(image.target) ?? image.target) : null, node('code', {}, image.reference),
-        pinned ? p('Verified digest', 'hint') : p(image.digest ? 'Verified · ' + image.digest : 'Remote digest unconfirmed', 'hint'),
+        pinned ? p(image.digest ? 'Verified digest' : 'Previously verified digest · current tag unconfirmed', 'hint') : p(image.digest ? 'Verified · ' + image.digest : 'Remote digest unconfirmed', 'hint'),
         pinned ? copyValue(ui, pinned, 'Copy pinned reference') : null);
     }));
 }

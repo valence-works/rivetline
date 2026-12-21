@@ -60,10 +60,12 @@ const { chromium } = require('playwright');
       }
       if (body && key === 'builds/b1/push') {
         pushes.push(body);
-        const first = pushes.length === 1;
-        build.push = { registry, tag: body.tag, status: first ? 'Failed' : 'Pushed',
+        const failure = pushes.length === 1; // second upload failed
+        const preflight = pushes.length === 2; // retry stopped before remote verification
+        build.push = { registry, tag: body.tag, status: failure || preflight ? 'Failed' : 'Pushed',
           images: body.images.map(i => ({ ...i, reference: 'docker.io/demo/' + i.repository + ':' + body.tag,
-            digest: first && i.target === 'studio' ? null : manifest(i.target) })) };
+            previousDigest: preflight && i.target === 'server' ? manifest(i.target) : null,
+            digest: preflight || (failure && i.target === 'studio') ? null : manifest(i.target) })) };
         return r.fulfill({ json: build, status: 202 });
       }
       const json = { settings, bases, registries: [registry], 'package-sources': [], builds: [], editions: recipe ? [recipe] : [],
@@ -118,11 +120,17 @@ const { chromium } = require('playwright');
     assert.equal(await dialog.getByText(/Previously published/).count(), 0);
     await page.getByLabel('Tag').fill('demo-1');
     await button('Push images').click();
+    await page.getByText('0 of 2 verified').waitFor();
+    await page.getByText(/Previously verified digest/).waitFor();
+    assert.equal(await button('Copy pinned reference').count(), 1);
+    await button('Retry push').click();
+    await dialog.getByText(/Previously published/).waitFor();
+    await button('Push images').click();
     await page.getByText('2 of 2 verified').waitFor();
     assert.equal(await button('Copy pinned reference').count(), 2);
     assert.deepEqual(pushes[0], { registryId: registry.id, tag: 'demo-1',
       images: [{ target: 'server', repository: 'backend' }, { target: 'studio', repository: 'studio' }] });
-    assert.deepEqual(pushes, [pushes[0], pushes[0]]);
+    assert.deepEqual(pushes, [pushes[0], pushes[0], pushes[0]]);
     assert.equal(queued.length, 1);
     await fits();
     await page.goto(origin + '/?workspace=demo#/explore/foundations');

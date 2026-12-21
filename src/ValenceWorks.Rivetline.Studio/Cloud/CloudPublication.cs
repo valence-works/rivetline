@@ -10,9 +10,9 @@ internal sealed class CloudPublication(ImagePush push)
         for (var index = 0; index < next.Images.Length; index++)
         {
             var image = next.Images[index];
-            if (previous.Images.Any(p => p.Target == image.Target && p.Reference == image.Reference &&
-                (p.Digest is not null || p.VerifyOnly)))
-                next.Images[index] = image with { VerifyOnly = true };
+            var prior = previous.Images.FirstOrDefault(p => p.Target == image.Target && p.Reference == image.Reference);
+            if ((prior?.Digest ?? prior?.PreviousDigest) is { } digest)
+                next.Images[index] = image with { PreviousDigest = digest };
         }
     }
 
@@ -20,7 +20,7 @@ internal sealed class CloudPublication(ImagePush push)
         Func<string, string, Task> upload, Func<string, Task<string>> resolve, Func<ImagePush, Task> checkpoint,
         CancellationToken token)
     {
-        Failure = "The saved images could not be verified against the receipt. No images were uploaded.";
+        Failure = "The saved images could not be verified against the receipt. No images were uploaded in this attempt.";
         var byName = targets.ToDictionary(t => t.Name, StringComparer.Ordinal);
         if (byName.Count == 0 || byName.Count != push.Images.Length ||
             !byName.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(push.Images.Select(i => i.Target)))
@@ -41,25 +41,25 @@ internal sealed class CloudPublication(ImagePush push)
             }
 
             // Recheck earlier successes first. A moved or missing tag must never be silently replaced on retry.
-            var order = Enumerable.Range(0, push.Images.Length).OrderByDescending(i => push.Images[i].VerifyOnly);
+            var order = Enumerable.Range(0, push.Images.Length).OrderByDescending(i => push.Images[i].PreviousDigest is not null);
             foreach (var index in order)
             {
                 token.ThrowIfCancellationRequested();
                 var image = push.Images[index];
-                if (!image.VerifyOnly)
+                if (image.PreviousDigest is null)
                 {
                     Failure = $"Could not publish {image.Reference}. Check the tag and write access before retrying.";
                     await upload(image.Reference, archives[image.Target]);
                 }
-                Failure = image.VerifyOnly
+                Failure = image.PreviousDigest is not null
                     ? $"Could not reconfirm {image.Reference}. Check the previous tag or choose a new one."
                     : $"Could not verify {image.Reference}. Check the remote digest before retrying.";
                 var digest = await resolve(image.Reference);
                 if (string.IsNullOrEmpty(digest) || digest != byName[image.Target].ImageManifestDigest)
                     throw new InvalidDataException();
-                push.Images[index] = image with { Digest = digest, VerifyOnly = false };
+                push.Images[index] = image with { Digest = digest, PreviousDigest = null };
                 Failure = "Publication was interrupted. Check the remote tags before retrying.";
-                if (push.Images.Length > 1) await checkpoint(push);
+                await checkpoint(push);
             }
         }
         finally { DistributionFiles.TryCleanup(() => directory.Delete(recursive: true)); }

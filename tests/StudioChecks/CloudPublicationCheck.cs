@@ -73,6 +73,10 @@ internal static class CloudPublicationCheck
         Array.Reverse(retry.Images);
         CloudPublication.ProtectConfirmedImages(retry, first);
         var ui = first.Images[0].Reference;
+        damaged = true;
+        await Publish(retry, fail: true);
+        Check(retry.Images[1] is { PreviousDigest: "manifest-studio", Digest: null } && uploaded.Count == 0);
+        damaged = false;
         remote[ui] = "changed";
         await Publish(retry, fail: true);
         Check(uploaded.Count == 0 && remote[ui] == "changed");
@@ -84,12 +88,13 @@ internal static class CloudPublicationCheck
         Check(again.Images.All(i => i.Digest == "manifest-" + i.Target));
         var newTag = Pair("v2");
         CloudPublication.ProtectConfirmedImages(newTag, first);
-        Check(!newTag.Images.Any(i => i.VerifyOnly));
+        Check(newTag.Images.All(i => i.PreviousDigest is null));
 
         var one = Workspace.ValidatePush(registry, new(registry.Id, "v1", [new("server", "api")]),
             ["server"], PushStatus.Running);
+        checkpoints.Clear();
         await Publish(one, single: true);
-        Check(one.Images.Single().Digest == "manifest-server");
+        Check(one.Images.Single().Digest == "manifest-server" && checkpoints.SequenceEqual([1]));
         Console.WriteLine("Passed hosted archive preflight, reversed destinations, digest checks and partial retry.");
     }
 

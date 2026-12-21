@@ -12,10 +12,18 @@ internal sealed partial class CloudBuildJobs
         var build = await GetAsync(new(workspace, id), token);
         if (build is not { Status: BuildStatus.Verified, Receipt.Targets.Count: > 0, Archived: false })
             throw new ArgumentException("Choose a verified Preview build outside Trash.");
+        // A running publisher can finish between this read and the update. Never replace a push
+        // we saw in flight, even if it releases the claim before we get to the database.
+        if (build.Push?.Active == true)
+            throw new ArgumentException("Wait for the current push to finish.");
         var push = Workspace.ValidatePush(store.Registry(input.RegistryId), input,
             build.Receipt.Targets.Select(t => t.Name), PushStatus.Queued);
         if (build.Push is { Status: PushStatus.Failed or PushStatus.Interrupted } previous)
             CloudPublication.ProtectConfirmedImages(push, previous);
+        // During rollout the previous publisher claims only Queued work and cannot safely
+        // handle a pair or a retry that must preserve an existing tag.
+        if (push.Images.Length > 1 || push.Images.Any(i => i.PreviousDigest is not null))
+            push = push with { Status = PushStatus.Waiting };
         // All manual requests for this workspace serialize on the connection lock.
         await using var command = data.CreateCommand("""
             UPDATE rivetline.builds SET publish_owner = $3, publish_since = now(),
@@ -58,7 +66,7 @@ internal sealed class CloudPublisher(NpgsqlDataSource data, CloudBuildJobs jobs,
             WITH candidate AS (
                 SELECT workspace_id, id, publish_since < now() - interval '25 minutes' AS expired
                 FROM rivetline.builds
-                WHERE publish_owner IS NOT NULL AND (document #>> '{push,status}' = 'Queued'
+                WHERE publish_owner IS NOT NULL AND (document #>> '{push,status}' IN ('Queued', 'Waiting')
                     OR publish_since < now() - interval '25 minutes')
                 ORDER BY publish_since LIMIT 1 FOR UPDATE SKIP LOCKED
             )
