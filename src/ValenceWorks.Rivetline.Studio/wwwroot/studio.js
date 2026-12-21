@@ -1590,9 +1590,12 @@ function buildPage(id, token, compareWith) {
     ...targets.map(target => link(targets.length === 1 ? 'OCI archive' : targetLabel(target) + ' OCI',
       apiRoot + '/builds/' + id + '/downloads/oci' + (targets.length === 1 ? '' : '-' + target.name), 'button'))
   ] : [];
-  if (state.settings.registryPublishing && image && (!cloudWorkspace || targets.length === 1) && !build.archived && !activeBuild(build)) {
-    actions.push(button(build.push?.status === 'Failed' ? 'Retry push' : 'Push to registry', () =>
-      choosePush(registryUi, build.edition.name, targets.map(t => t.name), async input => {
+  const publishUi = cloudWorkspace && targets.length > 1
+    ? { ...registryUi, displayTarget: name => targetLabel({ name }) } : registryUi;
+  if (state.settings.registryPublishing && build.status === 'Verified' && image && !build.archived && !activeBuild(build)) {
+    const retry = ['Failed', 'Interrupted'].includes(build.push?.status);
+    actions.push(button(retry ? 'Retry push' : 'Push to registry', () =>
+      choosePush(publishUi, build.edition.name, targets.map(t => t.name), async input => {
         await api('/builds/' + id + '/push', input);
         if (pageChange === token) await route();
       }, build.push ?? null)));
@@ -1618,7 +1621,7 @@ function buildPage(id, token, compareWith) {
         ['Content hash', node('code', {}, application.contentSha256)]] : []),
       ...(source ? [['Git repository', source.repository], ['Git commit', node('code', {}, source.revision)]] : [])
     ]), application ? p('The content hash identifies the base images, build contexts and packages used across all images.', 'hint') : null) : null,
-    build.push ? pushPanel(registryUi, build.push) : null,
+    build.push ? pushPanel(publishUi, build.push) : null,
     build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
       targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
     ...targets.map(target => panel(targets.length === 1 ? 'Verified OCI image' :

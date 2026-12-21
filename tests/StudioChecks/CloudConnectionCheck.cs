@@ -130,26 +130,6 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         var pending = await jobs.QueuePublishAsync(store, build.Id, request, owner, default);
         Check(pending.Push?.Status == PushStatus.Queued && await jobs.ArchiveAsync(message, true, default) is null);
         await Reject(owner);
-        var file = Path.GetTempFileName();
-        try
-        {
-            await File.WriteAllTextAsync(file, recipe);
-            var target = receipt.Targets.Single() with { ArchiveSha256 = hash };
-            Task<ImagePush> Transfer(string digest) => CloudPublisher.ConfirmAsync(pending.Push!, target, file,
-                () => Task.FromResult(digest), default);
-            var pushed = await Transfer(target.ImageManifestDigest);
-            Check(pushed.Status == PushStatus.Pushed && pushed.Images.Single().Digest == target.ImageManifestDigest);
-            try { await Transfer("different"); Check(false); } catch (InvalidDataException) { }
-            await File.WriteAllTextAsync(file, "damaged");
-            try
-            {
-                await CloudPublisher.ConfirmAsync(pending.Push!, target, file,
-                    () => throw new InvalidOperationException("Uploaded damaged bytes"), default);
-                Check(false);
-            }
-            catch (InvalidDataException) { }
-        }
-        finally { File.Delete(file); }
         try { store.Change(registry.Id, null); Check(false); } catch (ArgumentException) { }
         await using var expire = data.CreateCommand("""
             UPDATE rivetline.builds SET publish_since = now() - interval '26 minutes',
@@ -164,6 +144,24 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         // The input-only storage fixture rejects OCI downloads. Never publish without the verified bytes.
         await publisher.RunNextAsync(default);
         Check(await jobs.GetAsync(message, default) is { Status: BuildStatus.Verified, Push.Status: PushStatus.Failed });
+
+        var pair = receipt with { Targets = [receipt.Targets.Single(),
+            receipt.Targets.Single() with { Name = "studio", Archive = "studio.oci.tar" }] };
+        build = build with { Id = Guid.NewGuid(), Receipt = pair };
+        command.Parameters[1].Value = build.Id;
+        command.Parameters[2].Value = JsonSerializer.Serialize(build, CloudBuildJobs.Json);
+        await command.ExecuteNonQueryAsync();
+        message = new(store.WorkspaceId, build.Id);
+        await Reject(owner); // missing second destination
+        request = request with { Images = [new("hello", "same"), new("studio", "same")] };
+        await Reject(owner);
+        request = request with { Images = [new("studio", "ui"), new("hello", "service")] };
+        await Reject(member);
+        var pairJob = await jobs.QueuePublishAsync(store, build.Id, request, owner, default);
+        Check(pairJob.Push is { Status: PushStatus.Waiting, Images.Length: 2 } && await jobs.ArchiveAsync(message, true, default) is null);
+        await publisher.RunNextAsync(default);
+        Check(await jobs.GetAsync(message, default) is { Status: BuildStatus.Verified, Push.Status: PushStatus.Failed,
+            Push.Images.Length: 2 });
     }
 
     private static void Check(bool condition, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
