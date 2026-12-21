@@ -6,6 +6,13 @@ export function protectChanges(dirty, message = 'Discard unsaved recipe changes?
   return () => { if (draft === owner) draft = undefined; };
 }
 
+// Compare the values used for preview and save. Filtering or opening a disclosure is safe.
+export function protectDraft(read, subject) {
+  const snapshot = () => JSON.stringify(read());
+  const initial = snapshot();
+  return protectChanges(() => snapshot() !== initial, 'Discard unsaved ' + subject + ' changes?');
+}
+
 export function canLeave() {
   if (draft?.dirty() && !window.confirm(draft.message)) return false;
   draft = undefined;

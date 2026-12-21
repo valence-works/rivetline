@@ -82,6 +82,7 @@ export async function hostDefinitions(ui, current, id, query) {
     controls.show(2, 'Review host definition', 'Check where the host will find its shell and packages. Studio resolves dependencies when you design an application.',
       controls.stack(panel('Save to your library', controls.field(item, 'name', 'Definition name')), hostSummary(ui, item)), back, 'Save host definition', async () => {
         const result = await api('/host-definitions' + (item.revision ? '/' + saved.id : ''), item);
+        controls.release();
         if (current()) navigate(root + '/' + result.id, 'Host definition saved.');
       }, 'Saving host definition…');
   } });

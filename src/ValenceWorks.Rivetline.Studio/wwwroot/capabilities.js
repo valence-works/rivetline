@@ -1,3 +1,4 @@
+import { protectDraft } from './unsaved.js';
 import { app, reviewHosts, primary, matchesReference } from './application.js';
 import { inspectComposition } from './inspection.js';
 import { contributionName, contributionList } from './contributions.js';
@@ -43,15 +44,18 @@ export async function capabilityEditor(ui, recreate, use) {
   page.replaceChildren(form, node('aside', {}, panel(`${app.name} preview`, summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', '#/capabilities', 'button')))));
   let timer, turn = 0, reviewed;
+  function readDraft() {
+    const contributions = choices.filter(c => c.checked).map(c => c.value);
+    return { title: title.value.trim(), id: id.value.trim(), version: version.value.trim(), contributions };
+  }
   function refresh() {
     clearTimeout(timer);
     const token = ++turn;
     save.disabled = true;
     reviewed = null;
     error.textContent = '';
-    const contributions = choices.filter(c => c.checked).map(c => c.value);
-    const draft = { title: title.value.trim(), id: id.value.trim(), version: version.value.trim(), contributions };
-    if (!draft.title || !draft.id || !draft.version || !contributions.length) {
+    const draft = readDraft();
+    if (!draft.title || !draft.id || !draft.version || !draft.contributions.length) {
       summary.replaceChildren(p('Enter a name, identifier and version, then select at least one contribution.', 'hint'));
       return;
     }
@@ -79,6 +83,7 @@ export async function capabilityEditor(ui, recreate, use) {
     form.inert = true;
     try {
       await api('/capabilities', reviewed);
+      release();
       if (page.isConnected) await navigate('#/capabilities', 'Saved ' + capabilityKey(reviewed) + ' in the local catalog.');
     } catch (failure) {
       error.textContent = failure.message;
@@ -86,6 +91,7 @@ export async function capabilityEditor(ui, recreate, use) {
       save.disabled = false;
     }
   }
+  const release = protectDraft(readDraft, 'capability');
   form.addEventListener('input', refresh);
   refresh();
 }

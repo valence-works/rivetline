@@ -310,24 +310,6 @@ async function startBuild(recipe, push) {
   await navigate(directions('builds', job.id));
 }
 
-async function buildHello(event) {
-  event.currentTarget.disabled = true;
-  const control = event.currentTarget;
-  try {
-    const saved = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
-    if (saved) {
-      await navigate(directions('recipes', saved.id));
-      return;
-    }
-    const hello = await api('/editions', { name: 'Hello', platform: state.settings.defaultPlatform, helloEnabled: true });
-    await startBuild(hello);
-  } catch (error) {
-    showError(error);
-  } finally {
-    control.disabled = false;
-  }
-}
-
 function recipeImages(recipe) {
   return [recipe, ...(recipe.additionalImages ?? [])];
 }
@@ -338,9 +320,10 @@ function recipePlatforms(recipe) {
 
 function recipesPage() {
   const hello = state.recipes.find(recipe => recipe.name.toLowerCase() === 'hello');
-  const sample = hello ? 'Open Hello' : 'Build Hello sample';
+  const sample = hello ? link('Open Hello', directions('recipes', hello.id), 'button')
+    : link('Customize Hello', '#/recipes/new?preset=hello', 'button');
   const sampleAvailable = hello ? !hello.archived : state.bases.some(b => b.id === zero && !b.archived) && !sourceById(zero)?.archived;
-  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? button(sample, buildHello) : null, primaryLink('Create recipe', directions('recipes', 'new'))];
+  const actions = [state.recipes.some(isVisible) && state.settings.templates.hello && sampleAvailable ? sample : null, primaryLink('Create recipe', directions('recipes', 'new'))];
   const rows = state.recipes.filter(isVisible).map(recipe => {
     const base = recipe.composition ? { name: (recipe.composition.localPreset ?? (recipe.composition.preset === app?.preset ? app.name : recipe.composition.preset)) +
       (recipe.composition.includeReference && app?.preset === recipe.composition.preset ? ' + ' + app.capability : '') +

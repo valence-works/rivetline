@@ -1,3 +1,4 @@
+import { protectDraft } from './unsaved.js';
 import { reviewHosts, app, targetName, primary, matchesReference } from './application.js';
 import { contributionName } from './inspection.js';
 
@@ -88,14 +89,17 @@ export async function hostMappings(ui, query) {
   page.replaceChildren(form, node('aside', {}, panel(`${app.capability} preview`, summary, error,
     node('div', { class: 'actions action-foot' }, save, link('Cancel', home, 'button')))));
   let timer, turn = 0, reviewed;
+  function readDraft() {
+    return { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
+      host: baseline.host, rules: readRules.map(read => read()) };
+  }
   function refresh() {
     clearTimeout(timer);
     const token = ++turn;
     save.disabled = true;
     reviewed = null;
     error.textContent = '';
-    const draft = { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
-      host: baseline.host, rules: readRules.map(read => read()) };
+    const draft = readDraft();
     if (!draft.name || !draft.id || !draft.version) {
       summary.replaceChildren(p('Enter a mapping name, identifier and version.', 'hint'));
       return;
@@ -123,6 +127,7 @@ export async function hostMappings(ui, query) {
     form.inert = true;
     try {
       await api('/host-mappings', reviewed);
+      release();
       if (page.isConnected) await navigate(home, 'Saved ' + key(reviewed) + ' in the local catalog.');
     } catch (failure) {
       error.textContent = failure.message;
@@ -130,6 +135,7 @@ export async function hostMappings(ui, query) {
       save.disabled = false;
     }
   }
+  const release = protectDraft(readDraft, 'host mapping');
   form.addEventListener('input', refresh);
   refresh();
 }

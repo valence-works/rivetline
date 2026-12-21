@@ -1,3 +1,4 @@
+import { protectChanges } from './unsaved.js';
 import { app, featureKey, targetName } from './application.js';
 import { contributionList } from './contributions.js';
 import { featureReview } from './feature-review.js';
@@ -27,6 +28,7 @@ export async function features(ui, page, params) {
   if (!page.isConnected) return;
   const included = new Set(snapshot.baseline.targets.flatMap(t => t.closure.map(f => featureKey(t.id, f.id))));
   const selected = new Map();
+  const release = protectChanges(() => selected.size > 0, 'Discard the feature selection and unsaved capability changes?');
   const identity = {};
   const hostTitle = targets.length > 1 ? app.name : app.name + ' · ' + targetName(app.primary);
   let inventory = base, reviewed = null, offset = 0;
@@ -45,7 +47,7 @@ export async function features(ui, page, params) {
   const selectionTitle = node('h2', { 'aria-live': 'polite' });
   const clear = button('Clear selection', () => { selected.clear(); identity.title = identity.id = identity.version = null; update(); }, 'text-action');
   const review = button('Review selection →', () => {
-    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, back: show });
+    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release, back: show });
   }, 'primary');
   const note = node('div');
   const add = button('Add packages', () => browse());
