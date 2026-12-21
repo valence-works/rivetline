@@ -186,12 +186,22 @@ internal sealed partial class Workspace
             backup.Reviews is null || backup.Archives is null || backup.StockImage is null || !IsExactPackage(backup.Sample))
             throw new ArgumentException("The workspace backup is missing required data.");
 
+        if (cloudLibrary)
+        {
+            if (backup.HostPairs is { Length: > 0 })
+                throw new ArgumentException("Local host pairs cannot be restored in Cloud.");
+            if (!CanAuthor && (backup.Presets is { Length: > 0 } || backup.Capabilities is { Length: > 0 } ||
+                backup.Contributions is { Length: > 0 } || backup.HostMappings is { Length: > 0 } ||
+                backup.Recipes.Any(r => r?.Composition is { HostMapping: not null } or { Capabilities.Length: > 0 })))
+                throw new ArgumentException("Ask a workspace owner to import application definitions.");
+        }
+
         var bases = BackupRecords(backup.Bases, entry => entry.Id, entry => entry.Name, "base image");
         var sources = BackupRecords(backup.Sources, entry => entry.Id, entry => entry.Name, "package source");
         if (backup.HostDefinitions is { Length: > 0 } definitions)
         {
-            if (features?.ApplicationBundles != true)
-                throw new ArgumentException("Enable application bundles on a local worker to restore host definitions.");
+            if (!CanAuthor)
+                throw new ArgumentException("Host definition management is required to restore these definitions.");
             foreach (var saved in BackupRecords(definitions, h => h.Id, h => h.Name, "host definition").Values)
                 CheckSavedHost(saved, sources.Keys);
         }
@@ -200,6 +210,7 @@ internal sealed partial class Workspace
 
         foreach (var image in bases.Values)
         {
+            if (cloudLibrary) CheckHostedBase(image.Reference);
             if (image.BuiltIn || image.Reference is not { Length: <= 512 } || !RepositoryDigest.IsMatch(image.Reference) ||
                 image.Platforms is not { Length: > 0 } || image.Platforms.Any(platform => !Platforms.Contains(platform)))
                 throw new ArgumentException("The backup contains an invalid base image or platform.");

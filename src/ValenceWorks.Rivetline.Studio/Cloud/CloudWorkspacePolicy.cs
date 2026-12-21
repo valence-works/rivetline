@@ -49,10 +49,11 @@ internal sealed partial class Workspace
         CheckHostedProfile(FoundationRecipe);
     }
 
-    private void CheckHostedProfile(DistributionRecipe recipe)
+    private void CheckHostedProfile(DistributionRecipe recipe, ApplicationProfile? profile = null)
     {
-        if (recipe.ApplicationProfile is not null || recipe.Targets.Count == 0 || recipe.Targets.Count != App.Targets.Count ||
-            !App.Targets.Keys.ToHashSet().SetEquals(recipe.Targets.Select(t => t.Name)))
+        profile ??= App;
+        if (recipe.ApplicationProfile is not null || recipe.Targets.Count == 0 || recipe.Targets.Count != profile.Targets.Count ||
+            !profile.Targets.Keys.ToHashSet().SetEquals(recipe.Targets.Select(t => t.Name)))
             throw new ArgumentException("The hosted profile and recipe must describe the same images.");
         foreach (var target in recipe.Targets)
         {
@@ -95,6 +96,9 @@ internal sealed partial record StudioBuild
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HostedInput? HostedInput { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApplicationKey { get; init; }
 
     // Only the operator recovery script sets this. The immutable input and output keys keep the original build ID.
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

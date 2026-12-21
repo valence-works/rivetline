@@ -53,7 +53,8 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
             if (context?.Items[CloudWorkspaceAccess.WorkspaceKey] is not Guid workspaceId)
                 throw new InvalidOperationException("A verified workspace membership is required.");
             return provider.GetRequiredService<CloudWorkspaceAccess>().Open(workspaceId,
-                context.Items[CloudWorkspaceAccess.CatalogKey] as string, context.Items[CloudWorkspaceAccess.OwnerKey] is true);
+                context.Items[CloudWorkspaceAccess.CatalogKey] as string, context.Items[CloudWorkspaceAccess.OwnerKey] is true,
+                context.Request.Query["application"].ToString());
         });
     }
 
@@ -133,8 +134,13 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         CloudConnectionRoutes.Map(app, api);
         if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 })
         {
-            var profile = app.Services.GetRequiredService<CloudWorkspaceAccess>().Open(Guid.Empty, null);
+            var profile = app.Services.GetRequiredService<CloudWorkspaceAccess>().Open(Guid.Empty, null, application: "foundation");
             profile.RequireHostedProfile();
+        }
+        if (app.Configuration.GetValue<bool>("Cloud:ApplicationLibrary"))
+            CloudApplicationRoutes.Map(api);
+        if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 } || app.Configuration.GetValue<bool>("Cloud:ApplicationLibrary"))
+        {
             api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
                 workspace.InspectCompositionAsync(null, token));
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>

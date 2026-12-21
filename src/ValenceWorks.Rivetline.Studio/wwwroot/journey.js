@@ -54,7 +54,7 @@ export function startingPoints(ui, { catalog, profile, resume, query, preview = 
     manual.onclick = event => { event.preventDefault(); resume(); };
   }
   const importLink = !preview && !profile && !resume && ui.bundles
-    ? link('Import an application bundle', '#/applications') : null;
+    ? link(ui.library ? 'Choose or create an application' : 'Import an application bundle', '#/applications') : null;
   const form = node('form', { onsubmit: event => {
     event.preventDefault();
     if (preview) return;

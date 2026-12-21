@@ -24,7 +24,7 @@ export async function explorePage(ui, tab, params) {
   async function load() {
     page.replaceChildren(p('Loading ' + tabs[tab].toLowerCase() + '…', 'hint'));
     try {
-      if (app && ui.cloud && ['features', 'capabilities'].includes(tab))
+      if (app && ui.cloud && !(ui.state.settings.customApplication && ui.state.settings.applicationOwner) && ['features', 'capabilities'].includes(tab))
         return await hostedCatalog(ui, page, tab);
       await ({ foundations, images, packages, features, capabilities })[tab](ui, page, params);
     } catch (e) {
@@ -287,8 +287,8 @@ function packages(ui, page, params, drafts = new Map()) {
       catalog));
 }
 
-async function profilesFor({ api }) {
-  const pairs = (await api('/host-pairs')).filter(pair => pair.registered);
+async function profilesFor({ api, cloud }) {
+  const pairs = cloud ? [] : (await api('/host-pairs')).filter(pair => pair.registered);
   return Promise.all([null, ...pairs].map(async pair => ({
     name: pair?.name ?? app.name, query: new URLSearchParams(pair ? { pair: pair.id } : { preset: app.preset }),
     snapshot: await api('/composition-inspection' + (pair ? '?hostPair=' + encodeURIComponent(pair.id) : ''))
@@ -298,9 +298,9 @@ async function profilesFor({ api }) {
 async function capabilities(ui, page) {
   const { node, p, link, primaryLink, api, panel } = ui;
   if (!app) return page.replaceChildren(panel('Application profile required',
-    p(ui.cloud ? 'Use a local Studio worker with an application profile to explore capabilities.'
+    p(ui.state.settings.applicationLibrary ? 'Choose an application to explore its capabilities.' : ui.cloud ? 'Use a local Studio worker with an application profile to explore capabilities.'
       : 'Install an application to discover capabilities, contributions and host mappings.', 'hint'),
-    ui.state.settings.applicationBundles ? primaryLink('Import application', '#/applications')
+    ui.state.settings.applicationLibrary ? primaryLink('Choose application', '#/applications') : ui.state.settings.applicationBundles ? primaryLink('Import application', '#/applications')
       : link('Set up a profile ↗', 'https://github.com/valence-works/rivetline/blob/main/docs/studio.md#application-profiles')));
   const [profiles, local] = await Promise.all([profilesFor(ui), api('/capabilities')]);
   const contributions = await contributionList(api, profiles[0].snapshot);
@@ -337,6 +337,6 @@ async function capabilities(ui, page) {
   };
   const list = node('section', { class: 'explore-surface' }, node('h2', {}, 'Capabilities'), cards);
   const features = node('section', { class: 'explore-surface' }, node('h2', {}, 'Contributions'), parts);
-  page.replaceChildren(node('div', { class: 'explore-bar' }, search, link('Shared catalogs', '#/catalogs', 'button'),
+  page.replaceChildren(node('div', { class: 'explore-bar' }, search, ui.cloud ? null : link('Shared catalogs', '#/catalogs', 'button'),
     link('Host pairs', '#/pairs', 'button'), primaryLink('Create capability', '#/capabilities/new')), empty, list, features);
 }

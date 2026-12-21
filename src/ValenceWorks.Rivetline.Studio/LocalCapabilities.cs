@@ -17,7 +17,7 @@ internal sealed record CapabilityPreview(LocalCapability Definition, JsonNode Pl
 
 internal sealed partial class Workspace
 {
-    private string CapabilityFolder => Path.Combine(root, "capabilities");
+    private string CapabilityFolder => Path.Combine(applicationRoot, "capabilities");
     private string CapabilityPath(LocalCapability item) => Path.Combine(CapabilityFolder, item.Key + ".json");
 
     internal LocalCapability[] LocalCapabilities()

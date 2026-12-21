@@ -65,6 +65,7 @@ try
     await CheckApplicationBundlesAsync();
     Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
 
+    await CloudApplicationCheck.RunAsync(Builder(cloud: true));
     await HostedFoundationCheck.RunAsync(Builder(cloud: true));
     await BatchLauncherCheck.RunAsync();
     Console.WriteLine("Passed Azure Batch host task and job cleanup checks.");

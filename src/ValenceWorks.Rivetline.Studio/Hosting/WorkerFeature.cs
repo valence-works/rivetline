@@ -54,38 +54,7 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
         api.MapPost("/catalogs/{source}/{action}", (string source, string action, CatalogSelection selection,
             CatalogClient client, Workspace workspace, CancellationToken token) =>
             workspace.ShareAsync(client, source, action, selection, token));
-        api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions());
-        api.MapPost("/contributions/preview", (LocalContribution input, Workspace workspace, CancellationToken token) =>
-            workspace.ContributionAsync(input, false, token));
-        api.MapPost("/contributions", (LocalContribution input, Workspace workspace, CancellationToken token) =>
-            workspace.ContributionAsync(input, true, token));
-        api.MapGet("/discovery", (Guid? reviewId, string? target, Workspace workspace) => workspace.Discovery(reviewId, target));
-        api.MapPost("/discovery/inspect", (DiscoveryRequest input, Workspace workspace, CancellationToken token) =>
-            workspace.DiscoverPackageAsync(input, token));
-        api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings());
-        api.MapPost("/host-mappings/preview", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
-            workspace.PreviewMappingAsync(input, token));
-        api.MapPost("/host-mappings", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
-            workspace.PreviewMappingAsync(input, token, save: true));
-        api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities());
-        api.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
-            workspace.PreviewCapabilityAsync(input, token));
-        api.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
-            workspace.PreviewCapabilityAsync(input, token, save: true));
-        api.MapPost("/capabilities/from-features/preview", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
-            workspace.FeatureCapabilityAsync(input, false, token));
-        api.MapPost("/capabilities/from-features", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
-            workspace.FeatureCapabilityAsync(input, true, token));
-        api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
-            workspace.ExportCapabilityAsync(key, token));
-        api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());
-        api.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
-            workspace.SavePresetAsync(request, token));
-        api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
-            Results.File(JsonSerializer.SerializeToUtf8Bytes(workspace.ExportPreset(key), new JsonSerializerOptions(JsonSerializerDefaults.Web)
-                { PropertyNamingPolicy = V1Names.Instance, WriteIndented = true }), "application/json", key + ".preset.json"));
-        api.MapPost("/presets/import", (JsonElement bundle, Workspace workspace, CancellationToken token) =>
-            workspace.ImportPresetAsync(bundle, token));
+        MapLibrary(api, api);
         api.MapGet("/host-pairs", (Workspace workspace) => workspace.HostPairs());
         api.MapPost("/host-pairs", (RegisterHostPair request, Workspace workspace, CancellationToken token) =>
             workspace.RegisterPairAsync(request, token));
@@ -108,5 +77,41 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
                     statusCode: StatusCodes.Status503ServiceUnavailable);
             }
         });
+    }
+
+    internal static void MapLibrary(RouteGroupBuilder api, RouteGroupBuilder write)
+    {
+        api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions());
+        write.MapPost("/contributions/preview", (LocalContribution input, Workspace workspace, CancellationToken token) =>
+            workspace.ContributionAsync(input, false, token));
+        write.MapPost("/contributions", (LocalContribution input, Workspace workspace, CancellationToken token) =>
+            workspace.ContributionAsync(input, true, token));
+        api.MapGet("/discovery", (Guid? reviewId, string? target, Workspace workspace) => workspace.Discovery(reviewId, target));
+        write.MapPost("/discovery/inspect", (DiscoveryRequest input, Workspace workspace, CancellationToken token) =>
+            workspace.DiscoverPackageAsync(input, token));
+        api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings());
+        write.MapPost("/host-mappings/preview", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewMappingAsync(input, token));
+        write.MapPost("/host-mappings", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewMappingAsync(input, token, save: true));
+        api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities());
+        write.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewCapabilityAsync(input, token));
+        write.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
+            workspace.PreviewCapabilityAsync(input, token, save: true));
+        write.MapPost("/capabilities/from-features/preview", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
+            workspace.FeatureCapabilityAsync(input, false, token));
+        write.MapPost("/capabilities/from-features", (FeatureSelection input, Workspace workspace, CancellationToken token) =>
+            workspace.FeatureCapabilityAsync(input, true, token));
+        api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
+            workspace.ExportCapabilityAsync(key, token));
+        api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets());
+        write.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
+            workspace.SavePresetAsync(request, token));
+        api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
+            Results.File(JsonSerializer.SerializeToUtf8Bytes(workspace.ExportPreset(key), new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                { PropertyNamingPolicy = V1Names.Instance, WriteIndented = true }), "application/json", key + ".preset.json"));
+        write.MapPost("/presets/import", (JsonElement bundle, Workspace workspace, CancellationToken token) =>
+            workspace.ImportPresetAsync(bundle, token));
     }
 }

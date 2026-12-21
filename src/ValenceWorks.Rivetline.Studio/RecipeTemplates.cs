@@ -90,7 +90,7 @@ internal sealed partial class Workspace
 {
     internal bool CanManageTemplates => canManageTemplates;
     private readonly RecipeTemplatePolicy templatePolicy = recipeTemplates ?? new();
-    private string TemplatePath => Path.Combine(root, "recipe-templates.json");
+    private string TemplatePath => Path.Combine(applicationRoot, "recipe-templates.json");
     private TemplatePreferences? Preferences() => File.Exists(TemplatePath) ? Read<TemplatePreferences>(TemplatePath) : null;
 
     private object TemplateSettings()
@@ -115,7 +115,7 @@ internal sealed partial class Workspace
             foreach (var pair in pairs.Values)
                 yield return new("pair:" + pair.Id, pair.Name, $"Build both pinned hosts together on {pair.Platform}.",
                     pair.Targets.Keys.Select(id => App.Targets[id]).ToArray());
-            var presets = hostedWorkspace ? [] : Definitions();
+            var presets = hostedWorkspace && active.Bundle is null ? [] : Definitions();
             var baseline = presets.Length == 0 ? null : PilotPin();
             foreach (var preset in presets.OrderBy(p => p.Name).ThenByDescending(p => Version.Parse(p.Version)))
             {

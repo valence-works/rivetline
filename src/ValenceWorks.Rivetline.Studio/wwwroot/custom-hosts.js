@@ -18,7 +18,13 @@ export function customHosts(ui, controls, done, editor) {
     custom.hosts = [structuredClone(saved.host)];
     custom.probe = structuredClone(saved.probe);
   }
-  let primary = custom.hosts[0], inventory, selection;
+  if (ui.design) {
+    Object.assign(design, ui.design);
+    Object.assign(custom, ui.design.selection.custom);
+    model.platform = ui.design.selection.platform;
+    design.version = design.version.replace(/\d+$/, patch => String(Number(patch) + 1));
+  }
+  let primary = custom.hosts.find(h => h.id === custom.primary) || custom.hosts[0], inventory, selection;
   // Dependency decisions apply only to the same image and architecture.
   const baseKey = h => model.platform + '@' + h.image;
   const reviewedBase = new WeakMap(custom.hosts.map(h => [h, baseKey(h)]));
@@ -36,11 +42,21 @@ export function customHosts(ui, controls, done, editor) {
     show(0, 'Design your application', 'Give this application a name and a version. Each host you add will produce a separate image.',
       panel('Application', stack(names(design, 'name', 'Application name', 'Order management'),
         columns(field(design, 'version', 'Version', { pattern: '[0-9]+[.][0-9]+[.][0-9]+' }),
-          choice(model, 'platform', 'Build platform', ['linux/amd64', 'linux/arm64'].map(v => [v, v]))))),
+          choice(model, 'platform', 'Build platform', state.settings.platforms.map(v => [v, v]))))),
       null, 'Define hosts', editHosts);
   }
   function editHosts() {
-    const images = () => state.bases.filter(b => !b.archived && b.platforms.includes(model.platform));
+    const images = () => {
+      const current = state.bases.filter(b => !b.archived && b.platforms.includes(model.platform));
+      if (!state.settings.applicationLibrary) return current;
+      const approved = state.settings.approvedImages || [];
+      return [
+        ...current.filter(b => b.builtIn || approved.includes(b.reference)),
+        ...approved.filter(pin => !state.bases.some(b => b.reference === pin)).map(reference => ({
+          id: reference, reference, name: reference.split('@')[0] + ' · ' + reference.slice(-10)
+        }))
+      ];
+    };
     const refresh = () => pageHosts.replaceChildren(...custom.hosts.map(hostPanel));
     const pageHosts = stack();
     function hostPanel(h, index) {
@@ -56,8 +72,12 @@ export function customHosts(ui, controls, done, editor) {
       const base = node('input', { required: true, maxlength: 512, value: h.image, placeholder: 'registry.example.com/team/host@sha256:…',
         oninput: e => { h.image = e.target.value.trim(); saved.value = images().find(b => b.reference === h.image)?.id || ''; } });
       const saved = node('select', { onchange: () => { base.value = h.image = images().find(b => b.id === saved.value)?.reference || ''; } },
-        new Option('Enter an image reference', ''), images().map(b => new Option(b.name, b.id)));
+        new Option(state.settings.applicationLibrary ? 'Choose an approved base image' : 'Enter an image reference', ''), images().map(b => new Option(b.name, b.id)));
       saved.value = images().find(b => b.reference === h.image)?.id || '';
+      if (state.settings.applicationLibrary) {
+        base.readOnly = true;
+        saved.required = true;
+      }
       const mode = node('input', { type: 'radio', name: 'primaryHost', checked: h === primary, onchange: () => { primary = h; } });
       const remove = button('Remove host', () => {
         custom.hosts.splice(index, 1);
@@ -113,7 +133,7 @@ export function customHosts(ui, controls, done, editor) {
       stack(library, pageHosts, actions(editor ? null : button('Add host', () => {
         if (custom.hosts.length === 16) return;
         custom.hosts.push(host()); refresh(); pageHosts.lastChild.querySelector('input').focus();
-      }), node('a', { href: '#/explore', target: '_blank', rel: 'noopener' }, 'Find an image in a registry ↗'),
+      }), node('a', { href: state.settings.applicationLibrary ? '#/bases' : '#/explore', target: '_blank', rel: 'noopener' }, state.settings.applicationLibrary ? 'Manage base images ↗' : 'Find an image in a registry ↗'),
         editor ? null : node('a', { href: '#/hosts', target: '_blank', rel: 'noopener' }, 'Manage host definitions ↗'))),
       editor ? null : identity, 'Choose inputs', () => {
         const hosts = custom.hosts;
@@ -136,7 +156,8 @@ export function customHosts(ui, controls, done, editor) {
       columns(field(probe, 'port', 'HTTP port', { type: 'number', min: 1, max: 65535 }), field(probe, 'path', 'Health path')));
     probeFields.hidden = probeFields.disabled = !custom.probe;
     const health = panel('Optional readiness check', stack(
-      check('Offer an HTTP check after a build', !!custom.probe, yes => {
+      state.settings.applicationLibrary ? hint('Saved for use on a local worker. Cloud builds do not run your images.') : null,
+      check(state.settings.applicationLibrary ? 'Include a readiness check in the bundle' : 'Offer an HTTP check after a build', !!custom.probe, yes => {
         probeFields.hidden = probeFields.disabled = !yes;
         custom.probe = yes ? probe : null;
       }), probeFields));

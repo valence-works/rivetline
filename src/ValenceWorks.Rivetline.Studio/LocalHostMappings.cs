@@ -19,7 +19,7 @@ internal sealed record LocalHostMapping(string Id, string Version, string Name, 
 
 internal sealed partial class Workspace
 {
-    private string MappingFolder => Path.Combine(root, "host-mappings");
+    private string MappingFolder => Path.Combine(applicationRoot, "host-mappings");
     private string MappingPath(LocalHostMapping item) => Path.Combine(MappingFolder, item.Key + ".json");
 
     internal LocalHostMapping[] LocalMappings()

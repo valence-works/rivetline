@@ -24,7 +24,7 @@ internal sealed record PresetEntry(string Key, LocalPreset Definition, Compositi
 internal sealed partial class Workspace
 {
     private const string PresetSchema = "rivetline/local-preset-1";
-    private string PresetFolder => Path.Combine(root, "presets");
+    private string PresetFolder => Path.Combine(applicationRoot, "presets");
     private string PresetPath(LocalPreset preset) => Path.Combine(PresetFolder, preset.Key + ".json");
     private LocalPreset[] Definitions() => ReadDirectory<LocalPreset>(PresetFolder)
         .Concat(active.Bundle?.Presets ?? []).ToArray();
