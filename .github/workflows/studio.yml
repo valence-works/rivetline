@@ -168,6 +168,14 @@ jobs:
           python3 tests/test_studio_backup.py "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" \
             "$worker" "$RUNNER_TEMP/studio-backup-evidence"
 
+      - name: Check manual image drafts, approval recovery and paired OCI outputs
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.61.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROME_PATH="$(command -v google-chrome)"
+          node tests/test_studio_manual_images.cjs "http://127.0.0.1:$RIVETLINE_STUDIO_PORT" --build
+
       - name: Stop Compose
         if: always()
         run: |
