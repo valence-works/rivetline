@@ -17,6 +17,7 @@ export async function applicationBundles(ui, current, creating) {
   const steps = () => actions(create(), link('Host definitions', '#/hosts', 'button'), link('Create recipe', '#/recipes/new', 'button'), link('Recipe templates', '#/templates', 'button'),
     link('Explore capabilities', '#/explore/capabilities', 'button'));
   const setup = () => panel('Connect the planner', p('This worker needs a matching Keelchart planner before it can review an application.'),
+    state.settings.templates.manual ? actions(link('Create a recipe without a planner', '#/recipes/new?advanced=1', 'button')) : null,
     node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Set up the worker in Docker Compose'),
       node('div', { class: 'stack' },
         p('Set RIVETLINE_KEELCHART to a trusted directory containing the published cli/ folder and a revision file. Leave application.json out of that directory for a generic worker.'),

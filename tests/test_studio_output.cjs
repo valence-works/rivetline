@@ -52,7 +52,7 @@ async function verify(page, origin) {
   assert.equal(await log.count(), 0);
   delete build.output;
   await page.reload();
-  await summary.click();
+  // Reopening a failed build brings its diagnostic into view without an extra click.
   await page.getByText('Only the last status is available for this build.').waitFor();
   assert.equal(await log.locator('.build-line').count(), 2);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

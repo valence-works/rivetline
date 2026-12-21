@@ -78,6 +78,12 @@ async function verify(page, origin) {
   const editor = page.getByLabel('Recipe JSON');
   const draft = content.replace('feed', 'archives').replaceAll('\r\n', '\n');
   await editor.fill(draft);
+  const leaving = page.waitForEvent('dialog');
+  await page.evaluate(() => { location.hash = '#/recipes'; });
+  const warning = await leaving;
+  assert.match(warning.message(), /uncommitted recipe changes/);
+  await warning.dismiss();
+  assert.equal(await editor.inputValue(), draft);
   await review.click();
   await submit.click();
   await apply.waitFor();

@@ -51,6 +51,7 @@ async function verify(page, origin) {
     assert.equal(original.name, title);
     if (profile) assert(original.composition.includeReference);
     await name.fill('Discard me');
+    page.once('dialog', dialog => dialog.accept());
     await click('Cancel');
     await click('Review build');
     await button(profile ? 'Approve and build' : 'Build image').waitFor();

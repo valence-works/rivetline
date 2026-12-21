@@ -312,3 +312,28 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   overflow-wrap: anywhere;
   opacity: .85;
 }
+
+/* A recipe owns the changes. Switch images without moving the editor or selecting text. */
+.editor-scope { display: grid; gap: .75rem; margin-bottom: .85rem; }
+.editor-scope > button { justify-self: start; padding: 0; }
+.editor-target { margin: 0; overflow-wrap: anywhere; }
+.image-switch { display: flex; flex-wrap: wrap; gap: .5rem; }
+.image-switch > :is(button, span) {
+  display: grid; align-content: center; gap: .15rem; text-align: left;
+  border: 1px solid var(--control-line); border-radius: .55rem;
+  padding: .55rem .85rem; overflow-wrap: anywhere; white-space: normal;
+  background: var(--paper); color: var(--ink); min-width: 0; max-width: 100%;
+}
+.image-switch > button:hover { border-color: var(--accent); }
+.image-switch > [aria-current] { border-color: var(--accent); background: var(--accent-soft); }
+.image-switch small, .change-note, .image-readiness, .image-facts summary { font-size: .83rem; color: var(--muted); font-weight: 400; }
+.change-note { margin: .6rem 0 1rem; }
+.image-readiness { display: block; color: var(--accent-text); }
+.image-facts { margin-top: .55rem; }
+.image-facts summary { cursor: pointer; }
+.image-facts dl { margin-top: .9rem; }
+.journey .image-heading h2 { overflow-wrap: anywhere; }
+@media (max-width: 530px) {
+  .image-switch > :is(button, span) { flex: 1 1 8rem; }
+  .image-heading > h2 { min-width: 0; flex: 1; }
+}

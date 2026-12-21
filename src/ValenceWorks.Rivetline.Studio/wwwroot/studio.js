@@ -1,3 +1,4 @@
+import { canLeave, protectChanges } from './unsaved.js';
 import { dependencyReport } from './dependency-report.js';
 import { compareBuilds } from './comparison.js';
 import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
@@ -139,6 +140,13 @@ function definitions(rows, className = '') {
 
 function table(headers, rows, searchLabel, section) {
   const saved = section ? listState : { query: '', selected: new Set() };
+  if (!rows.length) {
+    saved.selected.clear();
+    saved.query = '';
+    if (section === 'builds') return panel('No builds yet', p('Open a saved recipe and choose Review build. You can download the images before deciding whether to publish.'));
+    if (section === 'sources') return panel('No package sources yet', p('Connect a NuGet feed or add a source for your package archives.'));
+    if (section === 'bases') return panel('No base images yet', p('Register a pinned image or restore a base from Trash.'));
+  }
   const restoringTrash = section === 'trash';
   const search = node('input', { type: 'search', placeholder: searchLabel, 'aria-label': searchLabel, value: saved.query });
   const body = node('tbody');
@@ -199,7 +207,7 @@ function table(headers, rows, searchLabel, section) {
         } else count.textContent += ' · Compare two verified builds of one recipe';
       }
     }
-    clear.hidden = saved.selected.size === 0;
+    actions.hidden = clear.hidden = saved.selected.size === 0;
     action.disabled = clear.hidden || restoring;
     if (purge) purge.disabled = action.disabled;
     if (restoringTrash) action.textContent = restoring ? 'Restoring…' : 'Restore selected';
@@ -234,7 +242,8 @@ function table(headers, rows, searchLabel, section) {
         }
         return node('tr', {}, cells);
       })
-      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No items match this view.'))]));
+      : [node('tr', {}, node('td', { colspan: headers.length + (section ? 1 : 0), class: 'table-empty' }, 'No matching results. ',
+        button('Clear search', () => { search.value = ''; update(); search.focus(); }, 'text-action')))]));
     updateSelection();
   }
 
@@ -353,7 +362,7 @@ function recipesPage() {
     };
   });
   view.replaceChildren(heading('Recipes', 'Create image recipes, choose their inputs, and start repeatable builds.', actions),
-    rows.length ? table(['Recipe', 'Base image', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
+    rows.length ? table(['Recipe', 'Images', 'Platform', 'Last build'], rows, 'Search recipes', 'recipes')
       : firstRecipe({ node, link, p, state }, state.settings.templates.hello && sampleAvailable));
 }
 
@@ -923,7 +932,9 @@ async function recipePage(id, query, token, presetAction = null) {
   if (recipe?.composition || (!recipe && !query.has('base') && !query.has('source') &&
       !query.has('advanced') && query.get('preset') !== 'hello')) {
     if (!app || recipe && recipe.composition.preset !== app.preset)
-      return view.replaceChildren(heading('Preset unavailable', 'Install the matching application profile to edit this recipe.'));
+      return view.replaceChildren(heading('Preset unavailable', 'Open the matching application to edit this recipe.',
+        [link('All recipes', '#/recipes', 'button'), state.settings.applicationBundles || state.settings.applicationLibrary
+          ? primaryLink('Applications', '#/applications') : null]));
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
     if (cloudWorkspace && (key && key !== app.preset && !state.settings.customApplication || query.has('pair') || recipe?.composition?.hostPair))
       return view.replaceChildren(heading('Foundation unavailable', 'Choose a foundation available in this workspace.',
@@ -989,7 +1000,9 @@ async function recipePage(id, query, token, presetAction = null) {
   const retry = button('Review dependencies', resolvePending, 'primary');
   const reviewDescription = node('span');
   const back = button('Back', () => editing ? edit() : navigate(directions('recipes', recipe.id)), 'text-action');
-  const cancel = recipe ? button('Cancel', () => navigate(directions('recipes', recipe.id)), 'text-action')
+  const cancel = recipe ? button('Cancel', () => {
+    if (canLeave()) navigate(directions('recipes', recipe.id));
+  }, 'text-action')
     : button('Back', () => chooseStart(edit).catch(showError), 'text-action');
   const form = node('form');
   name.addEventListener('keydown', event => {
@@ -1027,17 +1040,35 @@ async function recipePage(id, query, token, presetAction = null) {
   const imagesHeader = node('div', { class: 'image-heading' },
     node('div', {}, node('h2', {}, 'Images'), p('Each image has its own base and packages. One build produces them all.', 'hint')), addImage);
   let current = drafts[0];
+  let focused = false;
+  const imageTitle = node('h2', { tabindex: '-1', class: 'editor-target' });
+  const editState = node('p', { class: 'change-note', role: 'status' });
+  const reviewState = node('p', { class: 'change-note', role: 'status' });
+  const switcher = node('div', { class: 'image-switch', role: 'group', 'aria-label': 'Switch image' });
+  const backToRecipe = button('Back to recipe', () => edit(null), 'text-action');
+  const scope = node('section', { class: 'editor-scope' }, backToRecipe, imageTitle, switcher);
+  const originalInputs = new Map(drafts.map(draft => [draft, JSON.stringify(draft.input())]));
+  const modified = draft => originalInputs.get(draft) !== JSON.stringify(draft.input());
+  const dirty = () => name.value !== (recipe?.name ?? '') || drafts.length !== originals.length ||
+    drafts.some(modified);
+  const release = protectChanges(() => (editing || reviewing) && dirty());
+  function updateState() {
+    const message = dirty() ? 'Unsaved changes · Saving updates the whole recipe.' :
+      recipe ? (recipe.isDraft ? 'Saved draft' : 'Saved recipe') : 'New recipe';
+    if (editState.textContent !== message) editState.textContent = message;
+    if (reviewState.textContent !== message) reviewState.textContent = message;
+  }
+  form.addEventListener('input', updateState);
+  form.addEventListener('change', updateState);
 
   function selectImage(next, focus = true) {
     current = next;
+    if (named && !focused) return edit(next);
     error.textContent = '';
     imageEditor.replaceChildren(current.customize);
     current.edit();
     changed();
-    if (focus && named) {
-      current.imageName.focus();
-      current.imageName.select();
-    }
+    if (focus && named) imageTitle.focus();
   }
 
   function removeImage(draft) {
@@ -1045,16 +1076,18 @@ async function recipePage(id, query, token, presetAction = null) {
     task('Remove ' + title + '?', p('This removes the image and its settings from this draft. Saved builds are unaffected.'),
       'Remove image', () => {
         drafts.splice(drafts.indexOf(draft), 1);
-        selectImage(current === draft ? drafts[0] : current, false);
+        if (current === draft) current = drafts[0];
+        edit(null);
       });
   }
 
   function changed() {
+    updateState();
     const busy = saving || drafts.some(d => d.busy);
     const needsReview = drafts.some(d => d.needsReview);
     const pending = drafts.some(d => d.unresolved);
     const missing = drafts.some(d => !d.count);
-    cancel.disabled = back.disabled = addImage.disabled = busy;
+    backToRecipe.disabled = cancel.disabled = back.disabled = addImage.disabled = busy;
     reviewNext.disabled = missing || busy;
     save.disabled = missing || busy;
     save.hidden = !needsReview && (!editing || !reviewing && (!recipe || named));
@@ -1062,7 +1095,7 @@ async function recipePage(id, query, token, presetAction = null) {
     save.classList.toggle('primary', !needsReview);
     if (reviewing) reviewDescription.textContent = needsReview
       ? 'Save a draft to keep your selections. Approve dependencies for each image using NuGet before building.'
-      : editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value;
+      : editing ? 'Saving keeps this recipe in your workspace. You can start a build from its overview.' : name.value + ' · Build creates downloadable OCI archives.' + (state.settings.registryPublishing ? ' Publishing requires a separate choice.' : '');
     reviewNext.hidden = !!recipe && !needsReview && !named;
     // A failed image has its own recovery action. Avoid a second primary action that
     // would just repeat the same strict review without the selected feeds.
@@ -1074,14 +1107,29 @@ async function recipePage(id, query, token, presetAction = null) {
     submit.disabled = missing || busy || buildBlocked || needsReview;
     submit.textContent = drafts.length > 1 ? 'Build ' + drafts.length + ' images' : drafts[0].resolved ? 'Build reviewed packages' : 'Build image';
     if (!editing || reviewing) return;
-    imageList.hidden = !named;
     if (!named) return;
     const names = drafts.map(d => d.imageName.value);
+    const labelFor = draft => !draft.count ? 'Choose packages' : draft.needsReview ? 'Needs review'
+      : draft.resolved ? 'Approved' : 'Selected archives';
+    if (focused) {
+      const title = current.imageName.value || 'New image';
+      imageTitle.textContent = 'Editing ' + title;
+      switcher.replaceChildren(...drafts.map((draft, index) => {
+        const image = names[index] || 'Image ' + (index + 1);
+        const item = draft === current
+          ? node('span', { 'aria-current': 'true' }, image)
+          : button(image, () => selectImage(draft), 'text-action');
+        if (draft !== current) item.setAttribute('aria-label', 'Edit ' + image);
+        item.append(node('small', {}, (modified(draft) ? 'Unsaved · ' : '') + labelFor(draft)));
+        return item;
+      }));
+    }
     imageList.replaceChildren(...drafts.map((draft, index) => {
       const title = names[index] || 'Image ' + (index + 1);
       const duplicate = names[index] && names.indexOf(names[index]) !== names.lastIndexOf(names[index]);
       draft.imageName.setCustomValidity(duplicate ? 'Choose a different name for each image.' : '');
-      const active = draft === current;
+      draft.duplicateHint.hidden = !duplicate;
+      const active = focused && draft === current;
       const edit = button('Edit', () => selectImage(draft));
       edit.setAttribute('aria-label', 'Edit ' + title);
       const remove = button('Remove', () => removeImage(draft), 'text-action');
@@ -1089,6 +1137,7 @@ async function recipePage(id, query, token, presetAction = null) {
       const count = draft.count === 1 ? '1 package' : draft.count + ' packages';
       return node('div', { class: 'image-row', 'aria-current': active ? 'true' : null },
         node('div', {}, node('strong', {}, title), p(draft.description + ' · ' + count, 'hint'),
+          p((modified(draft) ? 'Unsaved · ' : '') + labelFor(draft), 'image-readiness'),
           duplicate || !draft.count ? p(duplicate ? 'Choose a unique image name.' : 'Select at least one package.', 'form-error') : null),
         node('div', { class: 'actions' }, active ? node('span', { class: 'image-editing' }, 'Editing') : edit,
           drafts.length > 1 ? remove : null));
@@ -1100,6 +1149,9 @@ async function recipePage(id, query, token, presetAction = null) {
       const invalid = draft.invalidField();
       if (invalid) {
         selectImage(draft, false);
+        for (const details of draft.customize.querySelectorAll('details')) {
+          if (details.contains(invalid)) details.open = true;
+        }
         invalid.reportValidity();
         return false;
       }
@@ -1128,22 +1180,44 @@ async function recipePage(id, query, token, presetAction = null) {
       ? 'Draft · Approve dependencies' + subject + ' before building' + (drafts.length > 1 ? ' any images.' : '.')
       : drafts.length === 1 ? 'Saved recipe' : 'Saved recipe · ' + drafts.length + ' images';
     journey(ui, 0, recipe.name, description,
-      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit),
+      node('div', { class: 'actions overview-actions' }, button('Edit recipe', () => edit(null)),
         pending.length ? button('Review dependencies', () => { editing = true; return showReview(); }, 'primary')
           : button('Review build', showReview, 'primary')),
-      ...drafts.map(d => d.imageSummary()), historyPanel(ui, recipe), recipeActions(ui, recipe));
+      ...drafts.map(d => {
+        const card = d.imageSummary();
+        if (named) {
+          const title = d.imageName.value;
+          const action = button('Edit ' + title, () => edit(d));
+          const header = card.querySelector('h2');
+          const row = node('div', { class: 'image-heading' });
+          header.replaceWith(row);
+          row.append(header, action);
+          if (!d.needsReview) header.append(node('small', { class: 'image-readiness' }, d.resolved ? 'Approved' : 'Selected archives'));
+          const facts = card.querySelector('dl');
+          const summary = node('summary', {}, d.description + ' · ' + d.count + (d.count === 1 ? ' package' : ' packages'));
+          card.append(node('details', { class: 'image-facts' }, summary, facts));
+        }
+        return card;
+      }), historyPanel(ui, recipe), recipeActions(ui, recipe));
   }
 
-  function edit() {
+  function edit(target = focused ? current : null) {
     notice();
     editing = true;
     reviewing = false;
-    form.replaceChildren(nameField, imagesHeader, imageList, imageEditor, error,
-      node('div', { class: 'journey-actions' }, cancel, save, reviewNext));
-    journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe',
-      samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
+    focused = named && !!target;
+    if (focused) current = target;
+    const actions = node('div', { class: 'journey-actions' }, cancel, save, reviewNext);
+    form.replaceChildren(...(focused ? [scope, editState, imageEditor] :
+      [nameField, editState, imagesHeader, named ? imageList : imageEditor]), error, actions);
+    const title = focused ? name.value || 'New recipe' : recipe ? 'Edit recipe' : samplePreset ? 'Customize Hello' : 'Customize your recipe';
+    journey(ui, recipe ? 0 : 2, title,
+      focused ? null : named ? 'Change the shared name or choose an image to edit.'
+        : samplePreset ? 'Hello is ready to use. Name your recipe to review the sample image.'
         : 'Choose a base image, then select packages from a trusted source.', form);
-    selectImage(current, false);
+    if (!named || focused) selectImage(current, false);
+    else changed();
+    if (focused) imageTitle.focus({ preventScroll: true });
   }
 
   function createImage(saved, initialName, seed, review, preferredSource) {
@@ -1258,7 +1332,7 @@ async function recipePage(id, query, token, presetAction = null) {
       if (!reviewing || !resolve.checked) {
         dependencyReview.replaceChildren();
       } else if (resolving) {
-        dependencyReview.replaceChildren(p(forImage('Resolving dependencies') + '…', 'hint'));
+        dependencyReview.replaceChildren(node('p', { class: 'hint', role: 'status' }, forImage('Resolving dependencies') + ' · ' + sourceById(source.value).name + '…'));
       } else if (ready) {
         const count = approved.packages.length;
         dependencyReview.replaceChildren(panel(forImage(count + (count === 1 ? ' package approved' : ' packages approved')),
@@ -1396,7 +1470,9 @@ async function recipePage(id, query, token, presetAction = null) {
     imageName.addEventListener('input', changed);
     const nameField = label('Image name', imageName, 'Use lowercase letters, numbers, hyphens or underscores. Start with a letter or number.');
     nameField.classList.add('recipe-name');
-    const customize = node('div', {}, nameField,
+    const duplicateHint = p('Choose a unique image name.', 'form-error');
+    duplicateHint.hidden = true;
+    const customize = node('div', {}, nameField, duplicateHint,
       useHello ? node('details', { class: 'panel' }, node('summary', {}, 'Image inputs', imageLabel), inputs)
         : panel('Image inputs', inputs),
       packages, advanced);
@@ -1427,7 +1503,7 @@ async function recipePage(id, query, token, presetAction = null) {
       return result && requestKey(result.request) === requestKey(dependencyRequest());
     }
     return {
-      imageName, customize, dependencyReview, imageSummary,
+      imageName, duplicateHint, customize, dependencyReview, imageSummary,
       get description() { return baseById(base.value).name + ' · ' + platform.value; },
       get sourceId() { return source.value; },
       get count() { return selectedVersions.size; },
@@ -1516,7 +1592,7 @@ async function recipePage(id, query, token, presetAction = null) {
     error.textContent = '';
     const workerHint = node('p', { class: 'muted', role: 'status' }, 'Requesting an isolated worker…');
     const prepare = cloudWorkspace && recipe && !recipe.isDraft && !editing && state.settings.predictiveWorkers;
-    form.replaceChildren(...drafts.map(draft => node('section', { class: 'image-review', 'aria-label': draft.imageName.value },
+    form.replaceChildren(...(editing ? [reviewState] : []), ...drafts.map(draft => node('section', { class: 'image-review', 'aria-label': draft.imageName.value },
       draft.imageSummary())), ...(prepare ? [workerHint] : []), error,
       node('div', { class: 'journey-actions' }, back, save, retry, control));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
@@ -1534,6 +1610,11 @@ async function recipePage(id, query, token, presetAction = null) {
     event.preventDefault();
     if (drafts.some(d => d.busy) || saving) return;
     if (event.submitter === submit && (editing || buildBlocked || drafts.some(d => d.needsReview))) return;
+    if (!reviewing && !name.validity.valid) {
+      if (focused) edit(null);
+      name.reportValidity();
+      return;
+    }
     if (!reviewing && !validateImages()) return;
     if (!reviewing && (event.submitter !== save || save.hidden)) {
       if (!reviewNext.disabled) await showReview();
@@ -1552,6 +1633,7 @@ async function recipePage(id, query, token, presetAction = null) {
           ...first, name: name.value, imageName: named ? first.name : undefined,
           additionalImages: named ? others : undefined
         });
+      release();
       if (event.submitter === submit) await startBuild(saved, push);
       else {
         await navigate(directions('recipes', saved.id), saved.isDraft ? 'Draft saved.' : 'Recipe saved.');
@@ -1565,7 +1647,11 @@ async function recipePage(id, query, token, presetAction = null) {
   });
 
   if (recipe) overview();
-  else edit();
+  else {
+    edit();
+    originalInputs.set(current, JSON.stringify(current.input()));
+    updateState();
+  }
 }
 
 function registerBase(pin) {
@@ -1833,6 +1919,10 @@ function buildPage(id, token, compareWith) {
     panel('Build status', node('div', { class: 'pills action-foot' }, status(build.status), phase ? p(phase) : null, elapsed(build) ? p(elapsed(build), 'hint') : null,
       build.target ? node('code', {}, build.target) : null),
     build.failure ? p([build.failure.category, build.failure.diagnostic].join(' · '), 'form-error') : null,
+    build.status === 'Failed' && !build.archived && state.recipes.some(recipe => recipe.id === build.edition.id)
+      ? p('Check the last step below. Open the recipe to correct its inputs or retry from Review build.', 'hint') : null,
+    image && !build.archived ? p('Download the OCI ' + (targets.length === 1 ? 'archive' : 'archives') +
+      ' to use this build. The CI bundle is for replay.' + (build.push || !state.settings.registryPublishing ? '' : ' Publishing is optional.'), 'hint') : null,
     build.status === 'Interrupted' ? p('The worker restarted. Start a new build from the recipe.', 'hint') : null,
     output.details,
     compareBuilds({ ...registryUi, formatTime, link }, build, compareWith),
@@ -1903,7 +1993,7 @@ function buildSignature(id, builds) {
 
 function backupsPage() {
   const file = node('input', { type: 'file', accept: '.zip,application/zip', required: true });
-  const submit = node('button', { type: 'submit', class: 'primary', disabled: true }, 'Import backup');
+  const submit = node('button', { type: 'submit', disabled: true }, 'Import backup');
   const error = node('p', { class: 'form-error', role: 'alert' });
   const result = node('div', { class: 'backup-summary stack', 'aria-live': 'polite', hidden: true });
   const form = node('form', { class: 'stack' }, label('Workspace backup ZIP', file),
@@ -1911,6 +2001,7 @@ function backupsPage() {
 
   file.addEventListener('change', () => {
     submit.disabled = !file.files.length;
+    submit.classList.toggle('primary', !submit.disabled);
     error.textContent = '';
     result.hidden = true;
   });
@@ -2048,7 +2139,8 @@ async function route() {
     if (!app && (['inspect', 'contributions', 'mappings', 'catalogs', 'pairs'].includes(requested) ||
         ['capabilities', 'presets'].includes(section) && id))
       return view.replaceChildren(heading('Application profile unavailable', 'Install an application to use its catalog.',
-        settings.applicationBundles ? [primaryLink('Import application', '#/applications')] : []));
+        [link('Choose a starting point', '#/recipes/new', 'button'), settings.applicationLibrary || settings.applicationBundles
+          ? primaryLink('Applications', '#/applications') : null]));
     if (cloudWorkspace && !settings.customApplication && requested === 'inspect' && id !== app?.baseline && id !== app?.reference)
       return navigate('#/explore');
     if (section === 'catalogs') {
@@ -2147,7 +2239,11 @@ document.addEventListener('keydown', event => {
     menu.focus();
   }
 });
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', event => {
+  if (!canLeave()) {
+    history.replaceState(history.state, '', event.oldURL);
+    return;
+  }
   toggleMenu(false);
   listState = { query: '', selected: new Set() };
   notice();

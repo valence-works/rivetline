@@ -140,7 +140,7 @@ Open the **Draft** in **Recipes**. Images marked **Needs review** block building
 
 Open **Recipes**, select an existing manual recipe and choose **Edit recipe → Add image**. You can also add images while creating a new recipe. Studio keeps the first image’s settings and suggests a name from the recipe name.
 
-1. Give each image a unique output name, such as `backend` or `studio`. Use **Edit** beside an image to switch between them. Changes stay in the draft.
+1. Give each image a unique output name, such as `backend` or `studio`. On the overview, choose **Edit studio** to focus on that image. Switch to **backend** to check its inputs. Switching keeps your edits in memory and shows the approval state of each image. **Back to recipe** returns to the shared name and image list. Save the whole recipe to keep your changes after leaving the page.
 2. Choose a pinned base, platform, package source and at least one package for each image. Configure dependency resolution, startup packages and shell settings separately for each host. Manual images use the standard CShells host layout. For custom paths or capability mappings, use [Application Designer](#create-an-application-from-base-images-and-feeds).
 3. Select **Review recipe** and approve each requested NuGet resolution. Save the recipe, then select **Review build → Build 2 images** for a pair. **Remove** affects only the draft until you save it. Previous builds keep their original outputs.
 4. Download the two OCI archives, one shared lock and one build receipt. The CI bundle replays the full recipe. When local registry publishing is enabled, **Build & Push** offers a separate repository for each image.

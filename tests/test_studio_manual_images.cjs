@@ -40,7 +40,11 @@ async function verify(page, origin, build) {
   await page.getByLabel('Resolve dependencies with NuGet').check();
   await page.getByText('Startup and shell settings', { exact: true }).click();
   await page.getByLabel('Shell settings JSON').fill('{');
-  await click('Edit demo-' + stamp);
+  await button('Edit demo-' + stamp).focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Editing demo-' + stamp);
+  assert.match(await button('Edit studio').innerText(), /Unsaved .*Needs review/);
+  assert.deepEqual(await read(), original);
   await click('Review recipe');
   assert.equal(await image.inputValue(), 'studio');
   await page.getByLabel('Shell settings JSON').fill('{"CShells":{"Shells":{}}}');
@@ -52,8 +56,10 @@ async function verify(page, origin, build) {
   await click('Edit studio');
   assert.equal(await page.getByLabel('Pinned base image').inputValue(), base.id);
   assert(await page.getByLabel('Include Example.Studio').isChecked());
+  await click('Back to recipe');
   await click('Add image');
   await image.fill('discard');
+  await click('Back to recipe');
   await click('Remove discard');
   await click('Remove image');
   assert.equal(await page.locator('.image-row').count(), 2);
@@ -122,7 +128,9 @@ async function verify(page, origin, build) {
   await click('Edit recipe');
   await click('Remove backend');
   await click('Remove image');
+  await click('Edit studio');
   assert.equal(await image.inputValue(), 'studio');
+  page.once('dialog', dialog => dialog.accept());
   await click('Cancel');
   await button('Review build').waitFor();
   assert.deepEqual(await read(), saved);
@@ -155,7 +163,18 @@ async function verify(page, origin, build) {
   // Save directly from the editor, without retrying resolution or losing the other image's approval.
   if (build) await page.goto(origin + '/#/recipes/' + original.id);
   else await page.reload();
-  await click('Edit recipe');
+  await click('Edit studio');
+  await image.fill('draft-studio');
+  const dialog = page.waitForEvent('dialog');
+  await page.evaluate(() => { location.hash = '#/recipes'; });
+  const warning = await dialog;
+  assert.match(warning.message(), /Discard unsaved recipe changes/);
+  await warning.dismiss();
+  await page.waitForURL('**/#/recipes/' + original.id);
+  assert.equal(await image.inputValue(), 'draft-studio');
+  await image.fill('studio');
+  await click('Edit backend');
+  assert.match(await button('Edit studio').innerText(), /Approved/);
   await page.locator('summary').filter({ hasText: 'Packages to bake' }).click();
   await page.getByLabel('Resolve dependencies with NuGet').check();
   await page.getByLabel('Target framework').fill('net9.0');
