@@ -13,9 +13,17 @@ export function protectDraft(read, subject) {
   return protectChanges(() => snapshot() !== initial, 'Discard unsaved ' + subject + ' changes?');
 }
 
+// Release only after an asynchronous action (such as sign-out) succeeds.
+export function confirmDeparture() {
+  const owner = draft;
+  if (owner?.dirty() && !window.confirm(owner.message)) return null;
+  return () => { if (draft === owner) draft = undefined; };
+}
+
 export function canLeave() {
-  if (draft?.dirty() && !window.confirm(draft.message)) return false;
-  draft = undefined;
+  const release = confirmDeparture();
+  if (!release) return false;
+  release();
   return true;
 }
 

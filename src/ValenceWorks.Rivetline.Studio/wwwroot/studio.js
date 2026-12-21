@@ -1,4 +1,4 @@
-import { canLeave, protectChanges } from './unsaved.js';
+import { canLeave, confirmDeparture, protectChanges } from './unsaved.js';
 import { dependencyReport } from './dependency-report.js';
 import { compareBuilds } from './comparison.js';
 import { replayPanel, receiptDetails, elapsed } from './build-delivery.js';
@@ -2299,10 +2299,13 @@ async function openCloudWorkspace(suggestedName) {
   controls.hidden = false;
   const actions = [
     node('span', { class: 'status active' }, 'Preview'),
-    button('Workspaces', showWorkspaces),
+    button('Workspaces', () => { if (canLeave()) showWorkspaces(); }),
     button('Sign out', async () => {
+      const release = confirmDeparture();
+      if (!release) return;
       try {
         await cloudRequest('/logout', {});
+        release();
         location.assign('/');
       } catch (error) {
         showError(error);
