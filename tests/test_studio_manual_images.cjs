@@ -136,6 +136,24 @@ async function verify(page, origin, build) {
   assert.deepEqual(await read(), saved);
   await click('Review build');
   await button('Build 2 images').waitFor();
+
+  // Refresh from build review. The new approval belongs to the recipe and needs an explicit save.
+  await click('Resolve again');
+  await page.getByText(/Unsaved changes/).waitFor();
+  await button('Approve resolution').or(button('Find missing packages')).waitFor({ timeout: 60000 });
+  if (await button('Find missing packages').isVisible()) await click('Find missing packages');
+  await button('Approve resolution').waitFor({ timeout: 60000 });
+  await click('Approve resolution');
+  await button('Save changes').waitFor();
+  assert(await button('Build 2 images').isHidden());
+  assert.deepEqual(await read(), saved);
+  await click('Back');
+  page.once('dialog', dialog => dialog.accept());
+  await click('Cancel');
+  await button('Review build').waitFor();
+  assert.deepEqual(await read(), saved);
+  await click('Review build');
+  await button('Build 2 images').waitFor();
   if (settings.registryPublishing) {
     await page.route('**/api/registries', route => route.fulfill({ json: [
       { id: 'example', name: 'Example registry', host: 'registry.example.org', namespace: 'team' }

@@ -159,6 +159,52 @@ async function verify(page, origin, cloud) {
   assert.equal(saves[1].dependencyReviewId, 'approval-4');
   assert.equal(saves[1].additionalImages[0].dependencyReviewId, 'recovered');
   assert.deepEqual(saves[1].additionalImages[0].packages, [root]);
+
+  // While the second image is resolving, fix the first image's source rules.
+  // A late response from the old mapping must never become approvable.
+  await click('Back');
+  await page.getByLabel('Target framework').fill('net8.0');
+  await click('Edit demo');
+  await page.getByLabel('Target framework').fill('net8.0');
+  let capture;
+  const delayed = new Promise(resolve => { capture = resolve; });
+  let attempts = 0;
+  await page.route(origin + prefix + 'dependency-reviews', route => {
+    if (++attempts === 2) return capture(route);
+    return route.fallback();
+  });
+  await click('Review recipe');
+  await studio.getByText(/Resolving dependencies/).waitFor();
+  await first.getByRole('button', { name: 'Set trusted dependency sources' }).click();
+  await click('Add source rule');
+  await page.getByLabel('Package ID or prefix').fill('Public.*');
+  await page.getByRole('dialog').getByLabel('Trusted source').selectOption('public');
+  await click('Save source rules');
+  await page.getByText('Trusted dependency sources saved.').waitFor();
+  const response = await delayed;
+  await response.fulfill({ json: { id: 'outdated', request: response.request().postDataJSON(), packages } });
+  await studio.getByText(/Resolving dependencies/).waitFor({ state: 'hidden' });
+  assert.equal(await studio.getByRole('button', { name: 'Approve resolution' }).count(), 0);
+  await click('Review dependencies');
+  await studio.getByRole('button', { name: 'Approve resolution' }).waitFor();
+  assert.equal(attempts, 4);
+
+  // Freeze direct draft edits until the save finishes. A failed save allows recovery.
+  await click('Back');
+  const pendingSave = new Promise(resolve => { capture = resolve; });
+  await page.route(origin + prefix + 'editions', route => capture(route), { times: 1 });
+  await click('Save draft');
+  const post = await pendingSave;
+  const field = page.getByLabel('Image name');
+  assert(await field.evaluate(input => !!input.closest('form[inert]')));
+  await field.evaluate(input => input.focus());
+  await page.keyboard.type('oops');
+  assert.equal(await field.inputValue(), 'demo');
+  await post.fulfill({ status: 400, json: { error: 'Could not save this draft.' } });
+  await page.getByText('Could not save this draft.').waitFor();
+  await page.getByLabel('Image name').fill('renamed');
+  await click('Edit studio');
+  assert.equal(await page.getByLabel('Image name').inputValue(), 'studio');
   assert.deepEqual(errors, []);
 }
 

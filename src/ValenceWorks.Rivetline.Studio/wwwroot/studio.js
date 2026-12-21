@@ -1002,6 +1002,7 @@ async function recipePage(id, query, token, presetAction = null) {
   const approvals = await Promise.all(originals.map(image => image?.dependencyReviewId
     ? api('/dependency-reviews/' + image.dependencyReviewId) : null));
   if (pageChange !== token) return;
+  let rulesRevision = 0;
   let named = !!recipe?.imageName;
   const drafts = originals.map((image, index) => createImage(image,
     index ? image.name : recipe?.imageName ?? slug(name.value), index === 0 ? query : null, approvals[index]));
@@ -1321,7 +1322,13 @@ async function recipePage(id, query, token, presetAction = null) {
         dependencyReview.replaceChildren(panel(forImage(count + (count === 1 ? ' package approved' : ' packages approved')),
           p('Builds use this approved set of archives. Resolve again to check for updated dependencies.', 'hint'),
           node('details', { class: 'approved-packages' }, node('summary', {}, 'See approved packages'), dependencyReport({ node, button, p, definitions }, approved)),
-          button('Resolve again', () => resolveDependencies(request))));
+          button('Resolve again', () => {
+            if (editing) return resolveDependencies(request);
+            // Refreshing a saved approval edits the recipe. Only build after an explicit save.
+            editing = true;
+            approved = review = null;
+            return showReview();
+          })));
       } else if (matches(review)) {
         dependencyReview.replaceChildren(panel(forImage('Review resolved packages'),
           p('Open a package to see why it’s included and check its hash. Approval covers all packages, including those hidden by filters.', 'hint'),
@@ -1342,6 +1349,7 @@ async function recipePage(id, query, token, presetAction = null) {
     function editSourceRules() {
       return dependencyRules(() => {
         // A pending graph may no longer follow the workspace mappings. Saved approvals stay pinned.
+        rulesRevision++;
         drafts.forEach(draft => draft.resetPending());
       });
     }
@@ -1350,6 +1358,7 @@ async function recipePage(id, query, token, presetAction = null) {
       if (resolving || saving) return;
       error.textContent = '';
       resolving = true;
+      const revision = rulesRevision;
       // A fresh attempt replaces the in-progress approval. The saved recipe stays intact until Save.
       if (matches(approved)) approved = review = null;
       resolutionError = null;
@@ -1367,12 +1376,15 @@ async function recipePage(id, query, token, presetAction = null) {
             throw failure;
           }
         }
-        review = search
+        if (revision !== rulesRevision) return;
+        const result = search
           ? await api('/dependency-reviews/search', { request, additionalSourceIds: search.ids })
           : await api('/dependency-reviews', request);
+        if (revision !== rulesRevision) return;
+        review = result;
         approved = null;
       } catch (failure) {
-        resolutionError = failure;
+        if (revision === rulesRevision) resolutionError = failure;
       } finally {
         resolving = false;
         updateReview();
@@ -1494,7 +1506,6 @@ async function recipePage(id, query, token, presetAction = null) {
       get needsReview() { return resolve.checked && !matches(approved); },
       get unresolved() { return this.needsReview && !matches(review); },
       get canSearch() { return resolutionError?.canSearch; },
-      get approvalChanged() { return resolve.checked && approved?.id !== saved?.dependencyReviewId; },
       get resolved() { return resolve.checked; },
       invalidField() {
         if (mode.value === 'custom') {
@@ -1608,14 +1619,16 @@ async function recipePage(id, query, token, presetAction = null) {
     if (drafts.some(d => !d.count) || savingDraft && event.submitter !== save) return;
     error.textContent = '';
     saving = true;
+    form.inert = true;
     changed();
     try {
       const [first, ...others] = drafts.map(draft => draft.input());
-      const saved = !editing && !savingDraft && !drafts.some(d => d.approvalChanged)
+      const saved = !editing
         ? recipe : await api('/editions' + (recipe ? '/' + recipe.id : ''), {
           ...first, name: name.value, imageName: named ? first.name : undefined,
           additionalImages: named ? others : undefined
         });
+      if (pageChange !== token || !form.isConnected) return;
       release();
       if (event.submitter === submit) await startBuild(saved, push);
       else {
@@ -1625,6 +1638,7 @@ async function recipePage(id, query, token, presetAction = null) {
       error.textContent = failure.message;
     } finally {
       saving = false;
+      form.inert = false;
       changed();
     }
   });
