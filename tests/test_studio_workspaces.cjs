@@ -229,7 +229,97 @@ async function verifyApplications(page, origin) {
   assert(requested.some(([name]) => name === 'editions'));
   assert(requested.every(([name, value]) => value === key && name !== 'application-bundles'));
   assert.equal(await version.count(), 0);
+  assert(await page.locator('#navigation [data-section="contributions"]').evaluate(link => link.hidden));
   assert.equal(await page.getByRole('link', { name: 'Create application', exact: true }).count(), 0);
+}
+
+async function verifyWorkspaceOpen(page, origin, width) {
+  await page.setViewportSize({ width, height: 900 });
+  page.setDefaultTimeout(5000);
+  const key = '6124118a-ea9e-40af-8525-c1665ef8573e';
+  const calls = [];
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  let fail = false;
+  let admit;
+  const membership = new Promise(resolve => { admit = resolve; });
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.unscoped = [];
+    window.fetch = (url, options) => {
+      if (String(url).startsWith('/api/') && !String(url).startsWith('/api/w/existing/')) window.unscoped.push(url);
+      return original(url, options);
+    };
+  });
+  await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
+  await page.route(origin + '/cloud/workspaces', async r => {
+    await membership;
+    return r.fulfill({ json: [{ id: 'existing', name: 'Team', role: 'Owner' }] });
+  });
+  await page.route(origin + '/api/w/existing/**', async r => {
+    const url = new URL(r.request().url());
+    const name = url.pathname.split('/').pop();
+    calls.push(name);
+    if (name === 'workspace-summary') {
+      await delayed;
+      if (fail) return r.fulfill({ status: 503, json: { error: 'Please retry.' } });
+      const selected = url.searchParams.get('application') === key;
+      return r.fulfill({ json: {
+        settings: { templates: {}, applicationLibrary: true, applicationOwner: true,
+          customApplication: selected, application: selected ? { name: 'Orders' } : null },
+        recipes: [], bases: [], sources: [], builds: []
+      } });
+    }
+    if (name === 'composition-inspection') return r.fulfill({ json: {
+      catalog: '{"contributions":[]}', mappings: '{"rules":[]}', baseline: { targets: [] }
+    } });
+    if (name === 'applications') return r.fulfill({ json: { applications: [
+      { key, summary: { name: 'Orders', version: '1.0.0' } },
+      { key: 'old', archived: true, summary: { name: 'Archived', version: '0.1.0' } }
+    ] } });
+    return r.fulfill({ json: [] });
+  });
+  const checking = page.waitForRequest(origin + '/cloud/workspaces');
+  await page.goto(origin + '/?workspace=existing#/recipes');
+  await checking;
+  await page.evaluate(() => new Promise(resolve => {
+    window.addEventListener('hashchange', () => resolve(), { once: true });
+    location.hash = '#/capabilities';
+  }));
+  assert.deepEqual(await page.evaluate(() => window.unscoped), []);
+  admit();
+  await page.getByText('Opening Capabilities in Team…').waitFor();
+  await page.evaluate(() => { location.hash = '#/presets'; });
+  await page.getByText('Opening Application presets in Team…').waitFor();
+  await page.evaluate(() => { location.hash = '#/capabilities'; });
+  await page.getByText('Opening Capabilities in Team…').waitFor();
+  release();
+  const choice = page.getByRole('link', { name: 'Orders · v1.0.0' });
+  await choice.waitFor();
+  assert.deepEqual(calls, ['workspace-summary', 'applications']);
+  assert.equal(await page.getByText(/Archived/).count(), 0);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  fail = true;
+  await choice.click();
+  await page.waitForURL('**application=' + key + '#/capabilities');
+  await page.getByText('Please retry.').waitFor();
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('link', { name: 'Suggest capabilities' }).waitFor();
+  assert.equal(calls.filter(n => n === 'workspace-summary').length, 3);
+  assert(!calls.some(n => ['editions', 'settings', 'bases', 'package-sources', 'builds'].includes(n)));
+  await page.goto(origin + '/?workspace=existing#/presets');
+  await choice.waitFor();
+  const menu = page.locator('#menu-toggle');
+  if (await menu.isVisible()) await menu.click();
+  const contributions = page.locator('#navigation [data-section="contributions"]');
+  await contributions.click();
+  await page.getByRole('heading', { name: 'Contributions', exact: true }).waitFor();
+  await choice.click();
+  await page.waitForURL('**application=' + key + '#/contributions');
+  await page.getByRole('searchbox', { name: 'Search contributions' }).waitFor();
+  assert(!await contributions.evaluate(link => link.hidden));
+  await page.close();
 }
 
 async function verifySwitch(page, origin, width) {
@@ -283,6 +373,7 @@ async function verifySwitch(page, origin, width) {
     await verify(await browser.newPage(), process.argv[2]);
     for (const width of [1366, 390]) await verifySwitch(await browser.newPage(), process.argv[2], width);
     await verifyApplications(await browser.newPage(), process.argv[2]);
+    for (const width of [1113, 390]) await verifyWorkspaceOpen(await browser.newPage(), process.argv[2], width);
     for (const width of [1366, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });
       const feedPage = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });

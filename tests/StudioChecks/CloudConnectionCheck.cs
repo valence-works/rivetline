@@ -48,10 +48,19 @@ internal sealed class CloudConnectionCheck : IStartupFilter
         var path = $"/api/w/{a}";
         client.DefaultRequestHeaders.Add("X-Rivetline-Studio", "1");
         Check((await client.GetAsync(path + "/registries")).StatusCode == HttpStatusCode.Unauthorized);
+        Check((await client.GetAsync(path + "/workspace-summary")).StatusCode == HttpStatusCode.Unauthorized);
         var feed = new SourceInput("Internal", FeedKind.NuGet,
             "https://pkgs.dev.azure.com/team/project/_packaging/private/nuget/v3/index.json", 3, new("test", "fixture"));
         config["Cloud:PrivateFeeds"] = "true";
         Account = member;
+        Check((await client.GetAsync($"/api/w/{b}/workspace-summary")).StatusCode == HttpStatusCode.NotFound);
+        var summary = await client.GetFromJsonAsync<JsonElement>(path + "/workspace-summary");
+        Check(!summary.GetProperty("settings").GetProperty("feedOwner").GetBoolean());
+        foreach (var (field, resource) in new[] { ("recipes", "editions"), ("sources", "package-sources"), ("bases", "bases"), ("builds", "builds") })
+        {
+            var original = await client.GetFromJsonAsync<JsonElement>(path + "/" + resource);
+            Check(JsonElement.DeepEquals(summary.GetProperty(field), original));
+        }
         Check((await client.PostAsJsonAsync(path + "/package-sources", feed)).StatusCode == HttpStatusCode.BadRequest);
         Account = owner;
         Check((await client.PostAsJsonAsync($"/api/w/{b}/package-sources", feed)).StatusCode == HttpStatusCode.BadRequest);

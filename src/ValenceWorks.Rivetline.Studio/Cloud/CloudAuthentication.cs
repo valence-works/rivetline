@@ -122,6 +122,7 @@ internal static class CloudAuthentication
             return Results.Ok(new
             {
                 preview = true,
+                workspaceSummary = true,
                 signedIn,
                 suggestedWorkspaceName = signedIn ? SuggestWorkspaceName(context.User) : null
             });
