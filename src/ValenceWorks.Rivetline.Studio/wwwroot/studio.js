@@ -34,6 +34,8 @@ let refreshTimer;
 let submitTask;
 let apiRoot = '/api';
 let cloudWorkspace;
+let workspaceSummary = false;
+let opening;
 const nuget = 'https://api.nuget.org/v3/index.json';
 const applicationSections = ['presets', 'capabilities', 'mappings', 'contributions'];
 const cloudSections = new Set(['applications', 'hosts', ...applicationSections, 'inspect', 'repositories', 'registries', 'templates', 'explore', 'recipes', 'builds', 'bases', 'sources', 'backups', 'trash']);
@@ -2147,6 +2149,45 @@ function backupsPage() {
     panel('Import a workspace backup', p('Studio keeps existing items. Conflicting preset versions stop the import. Reconnect private feeds and remount local folders where needed.', 'hint'), form, result));
 }
 
+async function loadWorkspace(buildId) {
+  // Older cloud hosts and the local worker still expose separate resources.
+  if (!workspaceSummary) {
+    const [settings, recipes, bases, sources, builds] = await Promise.all([
+      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'),
+      buildId ? api('/builds/' + buildId).then(build => [build]) : api('/builds')
+    ]);
+    return { settings, recipes, bases, sources, builds };
+  }
+  const path = '/workspace-summary' + (buildId ? '?buildId=' + encodeURIComponent(buildId) : '');
+  if (opening?.path === path) return opening.promise;
+  opening?.controller.abort();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  const promise = api(path, undefined, controller.signal).catch(error => {
+    if (controller.signal.aborted) throw new Error('Opening the workspace took too long. Try again or choose another workspace.');
+    throw error;
+  }).finally(() => {
+    clearTimeout(timeout);
+    if (opening?.controller === controller) opening = null;
+  });
+  opening = { path, promise, controller };
+  return promise;
+}
+
+async function chooseLibraryApplication(section, token) {
+  breadcrumbs(section);
+  const title = sections[section];
+  const page = node('section', { class: 'panel stack', 'aria-live': 'polite' }, p('Finding installed applications…'));
+  view.replaceChildren(heading(title, 'Choose an application to open its ' + title.toLowerCase() + '.'), page);
+  const { applications } = await api('/applications', undefined, AbortSignal.timeout(30000));
+  if (pageChange !== token) return;
+  const choices = applications.filter(item => !item.archived);
+  page.replaceChildren(...choices.map(({ key, summary }) =>
+    link(summary.name + ' · v' + summary.version, openApplication(key, location.hash), 'button')),
+    ...(choices.length ? [] : [p('No active applications yet. Import a bundle or create an application to get started.')]),
+    link('Manage applications', '#/applications'));
+}
+
 async function route() {
   clearTimeout(refreshTimer);
   const token = ++pageChange;
@@ -2157,10 +2198,12 @@ async function route() {
   if (cloudWorkspace && requested && !cloudSections.has(requested)) return navigate('#/recipes');
   const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
   try {
-    const [settings, recipes, bases, sources, builds] = await Promise.all([
-      api('/settings'), api('/editions'), api('/bases'), api('/package-sources'),
-      section === 'builds' && id ? api('/builds/' + id).then(build => [build]) : api('/builds')
-    ]);
+    if (cloudWorkspace && !state.settings) {
+      breadcrumbs(section);
+      element('connection').textContent = 'Loading workspace';
+      view.replaceChildren(node('p', { role: 'status' }, 'Opening ' + sections[section] + ' in ' + cloudWorkspace.name + '…'));
+    }
+    const { settings, recipes, bases, sources, builds } = await loadWorkspace(section === 'builds' && id);
     if (pageChange !== token) return;
     Object.assign(state, { settings, recipes, bases, sources, builds });
     for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles || settings.applicationLibrary], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing || settings.registryBases]]) {
@@ -2189,7 +2232,12 @@ async function route() {
         selected.textContent = settings.applicationLabel || settings.application?.name || 'Base images & packages';
         selected.title = 'Switch application';
       }
-      if (!available && applicationSections.includes(section)) return navigate('#/recipes');
+      if (!available && applicationSections.includes(section)) {
+        if (!settings.applicationLibrary || !settings.applicationOwner) return navigate('#/recipes');
+        useApplication(settings.application);
+        connection(true);
+        return await chooseLibraryApplication(section, token);
+      }
     }
     useApplication(settings.application);
     connection(true);
@@ -2345,6 +2393,7 @@ async function initialize() {
     const session = await response.json();
     const invitation = /^#\/join\/([0-9a-f]{64})$/.exec(location.hash)?.[1];
     if (invitation) sessionStorage.setItem('rivetline-invite', invitation);
+    workspaceSummary = session.workspaceSummary === true;
     if (session.signedIn) await openCloudWorkspace(session.suggestedWorkspaceName);
     else showCloudSignIn();
   } catch (error) {
@@ -2430,6 +2479,7 @@ async function openCloudWorkspace(suggestedName) {
 }
 
 function showCloudWorkspaces(workspaces, suggestedName) {
+  opening?.controller.abort();
   clearTimeout(refreshTimer);
   ++pageChange;
   document.body.classList.add('cloud-entry');

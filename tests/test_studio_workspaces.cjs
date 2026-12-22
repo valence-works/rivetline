@@ -232,6 +232,60 @@ async function verifyApplications(page, origin) {
   assert.equal(await page.getByRole('link', { name: 'Create application', exact: true }).count(), 0);
 }
 
+async function verifyWorkspaceOpen(page, origin, width) {
+  await page.setViewportSize({ width, height: 900 });
+  page.setDefaultTimeout(5000);
+  const key = '6124118a-ea9e-40af-8525-c1665ef8573e';
+  const calls = [];
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  let fail = false;
+  await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
+  await page.route(origin + '/cloud/workspaces', r => r.fulfill({ json: [{ id: 'existing', name: 'Team', role: 'Owner' }] }));
+  await page.route(origin + '/api/w/existing/**', async r => {
+    const url = new URL(r.request().url());
+    const name = url.pathname.split('/').pop();
+    calls.push(name);
+    if (name === 'workspace-summary') {
+      await delayed;
+      if (fail) return r.fulfill({ status: 503, json: { error: 'Please retry.' } });
+      const selected = url.searchParams.get('application') === key;
+      return r.fulfill({ json: {
+        settings: { templates: {}, applicationLibrary: true, applicationOwner: true,
+          customApplication: selected, application: selected ? { name: 'Orders' } : null },
+        recipes: [], bases: [], sources: [], builds: []
+      } });
+    }
+    if (name === 'applications') return r.fulfill({ json: { applications: [
+      { key, summary: { name: 'Orders', version: '1.0.0' } },
+      { key: 'old', archived: true, summary: { name: 'Archived', version: '0.1.0' } }
+    ] } });
+    return r.fulfill({ json: [] });
+  });
+  await page.goto(origin + '/?workspace=existing#/capabilities');
+  await page.getByText('Opening Capabilities in Team…').waitFor();
+  await page.evaluate(() => { location.hash = '#/presets'; });
+  await page.getByText('Opening Application presets in Team…').waitFor();
+  await page.evaluate(() => { location.hash = '#/capabilities'; });
+  await page.getByText('Opening Capabilities in Team…').waitFor();
+  release();
+  const choice = page.getByRole('link', { name: 'Orders · v1.0.0' });
+  await choice.waitFor();
+  assert.deepEqual(calls, ['workspace-summary', 'applications']);
+  assert.equal(await page.getByText(/Archived/).count(), 0);
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  fail = true;
+  await choice.click();
+  await page.waitForURL('**application=' + key + '#/capabilities');
+  await page.getByText('Please retry.').waitFor();
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('link', { name: 'Suggest capabilities' }).waitFor();
+  assert.equal(calls.filter(n => n === 'workspace-summary').length, 3);
+  assert(!calls.some(n => ['editions', 'settings', 'bases', 'package-sources', 'builds'].includes(n)));
+  await page.close();
+}
+
 async function verifySwitch(page, origin, width) {
   await page.setViewportSize({ width, height: 844 });
   page.setDefaultTimeout(5000);
@@ -283,6 +337,7 @@ async function verifySwitch(page, origin, width) {
     await verify(await browser.newPage(), process.argv[2]);
     for (const width of [1366, 390]) await verifySwitch(await browser.newPage(), process.argv[2], width);
     await verifyApplications(await browser.newPage(), process.argv[2]);
+    for (const width of [1113, 390]) await verifyWorkspaceOpen(await browser.newPage(), process.argv[2], width);
     for (const width of [1366, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });
       const feedPage = await browser.newPage({ viewport: { width, height: 844 }, colorScheme: width === 390 ? 'dark' : 'light' });

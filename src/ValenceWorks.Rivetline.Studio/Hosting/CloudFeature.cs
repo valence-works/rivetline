@@ -132,6 +132,33 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
 
         var api = CoreFeature.MapWorkspaceApi(app, "/api/w/{workspaceId:guid}");
         CloudConnectionRoutes.Map(app, api);
+        // Membership, the workspace lock and the catalog restore run once for the whole page.
+        api.MapGet("/workspace-summary", async (Guid workspaceId, Guid? buildId, Workspace workspace,
+            HttpContext context, CancellationToken token) =>
+        {
+            IReadOnlyList<StudioBuild> builds;
+            if (app.Environment.IsDevelopment())
+            {
+                builds = buildId is { } id ? [workspace.Build(id)]
+                    : workspace.Builds().Select(build => build with { Output = null }).ToArray();
+            }
+            else
+            {
+                var jobs = context.RequestServices.GetRequiredService<CloudBuildJobs>();
+                if (buildId is { } id)
+                {
+                    var build = await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token);
+                    if (build is null) return Results.NotFound();
+                    builds = [build];
+                }
+                else builds = await jobs.ListAsync(workspaceId, null, token);
+            }
+            return Results.Ok(new
+            {
+                workspace.Settings, Recipes = workspace.Editions(), Bases = workspace.BaseImages(),
+                Sources = workspace.PackageSources(), Builds = builds
+            });
+        });
         api.MapPost("/package-sources/{id:guid}/disconnect", (Guid id, Workspace workspace) =>
         {
             workspace.DisconnectFeed(id);
