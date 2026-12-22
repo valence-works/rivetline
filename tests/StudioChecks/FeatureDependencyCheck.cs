@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
 
@@ -5,6 +6,42 @@ internal static class FeatureDependencyCheck
 {
     internal static void Run()
     {
+        var profile = JsonNode.Parse("""
+            { "CShells": { "Shells": { "shop": {
+              "Values": { "Limit": 3 },
+              "Configuration": { "Retries": "$value:Limit" },
+              "Features": { "Orders": { "Count": "$value:Limit" }, "Legacy": false, "Inventory": true }
+            } } } }
+            """)!;
+        var original = profile.ToJsonString();
+        var (enabled, disabled) = Workspace.InspectHostShell(profile);
+        if (!enabled.SequenceEqual(["Inventory", "Orders"]) || !disabled.SequenceEqual(["Legacy"]) || original != profile.ToJsonString())
+            throw new Exception("Discovery must preserve authored settings and identify explicit host choices.");
+        var shell = profile["CShells"]!["Shells"]!["shop"]!;
+        shell["Values"] = new JsonObject();
+        Reject(() => Workspace.InspectHostShell(profile), "missing named value");
+        shell.AsObject().Remove("Values");
+        Workspace.InspectHostShell(profile); // Legacy tokens are literal without Values.
+        shell["Features"]!["Orders"] = 42;
+        Reject(() => Workspace.InspectHostShell(profile), "feature map");
+        shell["Features"] = new JsonArray();
+        Reject(() => Workspace.InspectHostShell(profile), "one shell");
+        shell["Configuration"] = null;
+        var flags = new JsonObject { [" Orders "] = new JsonObject { ["Keep"] = 3 }, [" Old "] = true, [" Off "] = "false" };
+        shell["Features"] = flags;
+        var choices = Workspace.InspectHostShell(profile);
+        if (!choices.Enabled.SequenceEqual(["Old", "Orders"]) || !choices.Disabled.SequenceEqual(["Off"]))
+            throw new Exception("Discovery must accept an empty configuration and normalize the feature names.");
+        Workspace.ProjectFeatureMap(flags, JsonNode.Parse("""
+            { "enabled": ["Orders", "Off"], "disabled": ["Old"],
+              "settings": [{ "feature": "Orders", "name": "Flag", "value": true }] }
+            """)!);
+        if (flags.Count != 3 || (bool)flags[" Old "]! || flags[" Off "] is not JsonObject ||
+            (int)flags[" Orders "]!["Keep"]! != 3 || !(bool)flags[" Orders "]!["Flag"]!)
+            throw new Exception("Projection must update the original keys without duplicating features or losing settings.");
+        flags["orders"] = true;
+        Reject(() => Workspace.ProjectFeatureMap(flags, new JsonObject()), "duplicate feature names");
+
         PackageArchive[] pins = [new("Orders", "1.0.0", ""), new("Shared", "2.0.1", "")];
         var graph = new FeatureDependencies("API", [
             new("Order", "Orders", ["Archive", "BuiltIn"], [new("Archive", "Shared", "[2.0,3.0)", false)]),

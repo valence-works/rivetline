@@ -376,6 +376,30 @@ internal sealed partial class Workspace
         return hash;
     }
 
+    internal static void ProjectFeatureMap(JsonObject features, JsonNode target)
+    {
+        // CShells trims names. Write through the original key so an edit cannot create another entry.
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, _) in features)
+            if (!keys.TryAdd(key.Trim(), key))
+                throw new ArgumentException("The host feature map contains duplicate feature names.");
+        string Authored(string name) => keys.GetValueOrDefault(name, name);
+
+        foreach (var name in Names(target["disabled"]!)) features[Authored(name)] = false;
+        foreach (var name in Names(target["enabled"]!))
+        {
+            var key = Authored(name);
+            if (features[key] is null || features[key] is JsonValue flag && bool.TryParse(flag.ToString(), out var enabled) && !enabled)
+                features[key] = new JsonObject();
+        }
+        foreach (var edit in target["settings"]!.AsArray())
+        {
+            var key = Authored((string)edit!["feature"]!);
+            if (features[key] is JsonValue) features[key] = new JsonObject();
+            features[key]![(string)edit["name"]!] = (bool)edit["value"]!;
+        }
+    }
+
     private void ProjectProfile(string context, string compositionRoot, string feed, bool staged, JsonNode target,
         PackageArchive[] packages, Composition intent, AdditionalTarget? options)
     {
@@ -385,12 +409,7 @@ internal sealed partial class Workspace
         var shell = JsonNode.Parse(File.ReadAllBytes(Path.Combine(context, "shells.json")))!;
         var features = shell["CShells"]?["Shells"]?[options?.Shell ?? "default"]?["Features"] as JsonObject
             ?? throw new ArgumentException($"Missing the configured feature list for {target["id"]}.");
-        foreach (var key in Names(target["disabled"]!)) features[key] = false;
-        foreach (var key in Names(target["enabled"]!))
-            if (features[key] == null || features[key]!.GetValueKind() == JsonValueKind.False)
-                features[key] = new JsonObject();
-        foreach (var edit in target["settings"]!.AsArray())
-            features[(string)edit!["feature"]!]![(string)edit["name"]!] = (bool)edit["value"]!;
+        ProjectFeatureMap(features, target);
         Profile("shells.json", shell);
         foreach (var asset in target["assets"]!.AsArray())
         {

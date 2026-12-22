@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CShells.Configuration;
 
 namespace ValenceWorks.Rivetline.Studio;
 
@@ -119,6 +120,32 @@ internal sealed partial class Workspace
         finally { applicationGate.Release(); }
     }
 
+    internal static (string[] Enabled, string[] Disabled) InspectHostShell(JsonNode? profile)
+    {
+        // ProjectProfile edits a single feature map. Keep that contract even though CShells also accepts lists.
+        if (profile is not JsonObject root || root["CShells"] is not JsonObject section ||
+            section["Shells"] is not JsonObject { Count: 1 } shells ||
+            shells.Single().Value is not JsonObject shell || shell["Features"] is not JsonObject)
+            throw new ArgumentException("The host profile must declare one shell with a feature map.");
+        try
+        {
+            var definition = shell.Deserialize<ShellConfig>(ProfileJson)!;
+            definition.Configuration ??= [];
+            var builder = new ShellBuilder(shells.Single().Key).FromConfiguration(definition);
+            // Pinned archives have not been opened yet. Only report confirmed failures and keep authored
+            // choices separate from dependencies that the Designer adds after discovery.
+            var inspection = ShellConfigurationInspector.Inspect(builder);
+            if (inspection.Diagnostics.Any(d => !d.IsConditional && d.Code == "MissingValue"))
+                throw new ArgumentException("The host shell configuration refers to a missing named value.");
+            return (inspection.RequestedFeatures.Order(StringComparer.Ordinal).ToArray(),
+                inspection.DisabledFeatures.Order(StringComparer.Ordinal).ToArray());
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException)
+        {
+            throw new ArgumentException("Check the feature map and named values in the host shell profile.");
+        }
+    }
+
     private async Task<HostScan[]> ScanHostsAsync(HostContract contract, string folder, HostSelection selection, CancellationToken token)
     {
         var sources = PackageSources().Where(s => !s.Archived).ToDictionary(s => s.Id);
@@ -135,10 +162,7 @@ internal sealed partial class Workspace
         var scans = new List<HostScan>();
         foreach (var host in contract.Hosts)
         {
-            var shell = JsonNode.Parse(File.ReadAllBytes(Path.Combine(folder, host.Id, "shells.json")))!;
-            var flags = shell["CShells"]!["Shells"]!.AsObject().Single().Value!["Features"]!.AsObject();
-            var enabled = flags.Where(k => k.Value?.GetValueKind() != JsonValueKind.False).Select(k => k.Key).Order(StringComparer.Ordinal).ToArray();
-            var disabled = flags.Select(k => k.Key).Except(enabled).Order(StringComparer.Ordinal).ToArray();
+            var (enabled, disabled) = InspectHostShell(JsonNode.Parse(File.ReadAllBytes(Path.Combine(folder, host.Id, "shells.json"))));
             var archives = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
             await Parallel.ForEachAsync(host.Pins, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = 6 },
                 async (pin, ct) =>
