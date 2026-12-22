@@ -116,6 +116,8 @@ When designing a new application, Studio can flag a root file such as `elsa-pack
 
 When you discover a pinned host, Studio reads its single shell and feature map with CShells. Discovery checks the map and reports missing named values in shell configuration. It keeps the original profile intact. Feature availability and settings that depend on the final catalog still need verification on the target host.
 
+Studio uses CShells 0.0.36 for inspection. The pinned stock image supplies its own CShells 0.0.31 assemblies, including when Studio adds the startup host. Keep the sample feature packages compatible with that image. To use `$value:` references at runtime, select a host that supports named values and verify the resulting image.
+
 Studio follows each selected feature’s required features on the same host. It includes their pinned provider packages and follows the reviewed NuGet dependency graph. A feature supplied by the base image needs no additional package. Optional requirements remain optional. Studio does not activate the rest of a capability just because it shares a package.
 
 In **Review host plan**, expand **Automatically included** to see each new requirement, what requested it and which package provides it. Expand **Added packages** for the complete package change. For example, Elsa’s **Reusable Graph release verification** requires **WorkflowReleaseRuntime**, which requires **WorkflowReleaseVerification**, which needs **WorkflowReleaseTransport**. Two pinned release packages provide those three features.
