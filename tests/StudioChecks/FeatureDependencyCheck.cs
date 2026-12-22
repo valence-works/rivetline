@@ -26,6 +26,21 @@ internal static class FeatureDependencyCheck
         Reject(() => Workspace.InspectHostShell(profile), "feature map");
         shell["Features"] = new JsonArray();
         Reject(() => Workspace.InspectHostShell(profile), "one shell");
+        shell["Configuration"] = null;
+        var flags = new JsonObject { [" Orders "] = new JsonObject { ["Keep"] = 3 }, [" Old "] = true, [" Off "] = "false" };
+        shell["Features"] = flags;
+        var choices = Workspace.InspectHostShell(profile);
+        if (!choices.Enabled.SequenceEqual(["Old", "Orders"]) || !choices.Disabled.SequenceEqual(["Off"]))
+            throw new Exception("Discovery must accept an empty configuration and normalize the feature names.");
+        Workspace.ProjectFeatureMap(flags, JsonNode.Parse("""
+            { "enabled": ["Orders", "Off"], "disabled": ["Old"],
+              "settings": [{ "feature": "Orders", "name": "Flag", "value": true }] }
+            """)!);
+        if (flags.Count != 3 || (bool)flags[" Old "]! || flags[" Off "] is not JsonObject ||
+            (int)flags[" Orders "]!["Keep"]! != 3 || !(bool)flags[" Orders "]!["Flag"]!)
+            throw new Exception("Projection must update the original keys without duplicating features or losing settings.");
+        flags["orders"] = true;
+        Reject(() => Workspace.ProjectFeatureMap(flags, new JsonObject()), "duplicate feature names");
 
         PackageArchive[] pins = [new("Orders", "1.0.0", ""), new("Shared", "2.0.1", "")];
         var graph = new FeatureDependencies("API", [

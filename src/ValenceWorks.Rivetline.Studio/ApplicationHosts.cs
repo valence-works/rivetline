@@ -129,7 +129,9 @@ internal sealed partial class Workspace
             throw new ArgumentException("The host profile must declare one shell with a feature map.");
         try
         {
-            var builder = new ShellBuilder(shells.Single().Key).FromConfiguration(shell.Deserialize<ShellConfig>(ProfileJson)!);
+            var definition = shell.Deserialize<ShellConfig>(ProfileJson)!;
+            definition.Configuration ??= [];
+            var builder = new ShellBuilder(shells.Single().Key).FromConfiguration(definition);
             // Pinned archives have not been opened yet. Only report confirmed failures and keep authored
             // choices separate from dependencies that the Designer adds after discovery.
             var inspection = ShellConfigurationInspector.Inspect(builder);
