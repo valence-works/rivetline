@@ -45,7 +45,7 @@ export function capabilitySuggestions(entries, library) {
     buckets.get(name).push(part);
   }
   const groups = [];
-  function add(parts) {
+  function add(parts, competing = false) {
     const members = parts.flatMap(part => part.members);
     const hosts = new Set(members.map(e => e.feature.target));
     const reused = parts.filter(p => p.mapping).map(p => p.mapping.key);
@@ -55,14 +55,14 @@ export function capabilitySuggestions(entries, library) {
       : reused.length === parts.length ? 'Matching contribution names across hosts'
         : 'Matching behavior names in the same package family';
     groups.push({ title: parts.find(p => p.mapping)?.title ?? parts[0].title,
-      parts, existing, reason, hostCount: hosts.size });
+      parts, existing, reason, competing, hostCount: hosts.size });
   }
   for (const [name, parts] of buckets) {
     const mapped = parts.filter(part => part.mapping);
     const hosts = new Set(mapped.map(p => p.members[0].feature.target));
     // Multiple versions or competing mappings on a host require a deliberate choice.
     if (!name || hosts.size !== mapped.length) {
-      parts.forEach(part => add([part]));
+      parts.forEach(part => add([part], true));
       continue;
     }
     const families = new Map();
@@ -112,7 +112,8 @@ export function suggestCapabilities(ui, page, entries, library, apply, designing
     list.replaceChildren(...matches.map(group => {
       const { parts, existing, title } = group;
       const review = button(designing ? 'Add to draft' : existing ? 'Customize' : 'Review', () => { dialog.close(); apply(group); });
-      review.setAttribute('aria-label', review.textContent + ' ' + title);
+      const alternative = group.competing ? parts[0].mapping?.key ?? parts[0].members[0].feature.key : '';
+      review.setAttribute('aria-label', [review.textContent, title, alternative].filter(Boolean).join(' '));
       const hosts = new Map();
       for (const { members } of parts) {
         const { feature, host } = members[0];
@@ -124,6 +125,7 @@ export function suggestCapabilities(ui, page, entries, library, apply, designing
         node('div', {}, node('h3', {}, title, existing ? node('span', { class: 'feature-tag' }, 'In library') : null),
           node('div', { class: 'feature-route' }, [...hosts.values()].map(({ host, count }) =>
             host + ' · ' + count + (count === 1 ? ' feature' : ' features')).join('   +   ')),
+          alternative ? p(alternative, 'hint') : null,
           node('details', {}, node('summary', {}, group.reason),
             parts.map(({ mapping, members }) => node('div', { class: 'dependency-row' },
               members[0].host + ' · ' + (mapping ? 'Reuse ' + mapping.title : 'New contribution'),

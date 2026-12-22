@@ -11,7 +11,12 @@ async function fixtures(page, origin) {
   const routes = {
     settings: { application, applicationBundles: true, platforms: ['linux/amd64'], defaultPlatform: 'linux/amd64',
       templates: { manual: true }, sampleSource: {} },
-    bases: [], editions: [], builds: [], 'package-sources': [], contributions: [], capabilities: [],
+    bases: [], editions: [], builds: [], 'package-sources': [], capabilities: [],
+    contributions: ['1.0.0', '2.0.0'].map(version => ({
+      title: 'Audit', id: 'audit', version, requires: [],
+      mapping: { host: host('server').host, features: ['Log', 'Trace'], assets: [],
+        settings: [{ feature: 'Log', name: 'Verbose', value: version === '2.0.0' }] }
+    })),
     'composition-inspection': { catalog: JSON.stringify(catalog), mappings: '{"rules":[]}',
       baseline: { targets: Object.keys(targets).map(host) } }
   };
@@ -29,12 +34,18 @@ async function fixtures(page, origin) {
       if (target === 'studio') features.pop();
       else features.push({ ...features[0], id: 'OtherDepartment', packageId: 'Reports.Accounting.Runtime' });
       features.push({ ...features[0], id: 'Unconfirmed', manifestVerified: false });
-      return r.fulfill({ json: { host: host(target).host, features, packages: features.map(f =>
+      const issues = [];
+      if (target === 'server') {
+        for (const id of ['Log', 'Trace'])
+          features.push({ ...features[0], id, packageId: 'Audit.' + id, displayName: id });
+        issues.push({ host: 'Backend', kind: 'missing', chain: ['Log', 'Storage'], message: 'Requires Storage' });
+      }
+      return r.fulfill({ json: { host: host(target).host, issues, features, packages: features.map(f =>
         ({ package: { id: f.packageId, version: '1.0.0' }, staged: true })) } });
     }
     if (path.startsWith('capabilities/from-features')) {
       const input = r.request().postDataJSON();
-      if (path.endsWith('/preview') && input.title === 'Invalid')
+      if (path.endsWith('/preview') && (input.title === 'Invalid' || input.existing.length))
         return r.fulfill({ status: 400, json: { error: 'Check the selected version.' } });
       if (!path.endsWith('/preview')) saved.push(input);
       const plan = { targets: Object.keys(targets).map(id => ({
@@ -131,6 +142,29 @@ async function verify(page, origin, catalog) {
     await title.fill('Invalid');
     await page.getByRole('alert').filter({ hasText: 'Check the selected version.' }).waitFor();
     assert(await approve.isDisabled());
+    await title.fill('Quarterly balance report');
+    const identifier = page.getByLabel('Identifier', { exact: true });
+    const version = page.getByLabel('Version', { exact: true });
+    await identifier.fill('qbr');
+    await version.fill('9.9.9');
+    await button('Adjust features').click();
+    const remove = page.locator('.feature-picked button');
+    await remove.first().click();
+    await remove.first().click();
+    await page.getByText('Choose features for Quarterly balance report').waitFor();
+    page.once('dialog', d => d.dismiss());
+    await button('Discard draft').click();
+    assert(await page.evaluate(async () => !(await import('/unsaved.js')).canLeave()));
+    for (const role of ['Runtime', 'Studio'])
+      await page.locator('.feature-row').filter({ hasText: 'Reports.Export.' + role }).getByRole('checkbox').first().check();
+    await page.getByRole('button', { name: /Review selection/ }).click();
+    assert.equal(await title.inputValue(), 'Quarterly balance report');
+    assert.equal(await identifier.inputValue(), 'qbr');
+    assert.equal(await version.inputValue(), '9.9.9');
+    await validated.waitFor();
+    assert(await approve.isEnabled());
+    await identifier.fill('');
+    await version.fill('1.0.0');
   }
   await title.fill('Operations inbox');
   await button('Adjust features').click();
@@ -155,7 +189,20 @@ async function verify(page, origin, catalog) {
     assert.deepEqual(saved[0].drafts.map(d => d.feature), ['ReportsRuntime', 'ReportsStudio']);
     assert.equal(saved[0].digest, 'reviewed-operations-inbox');
     await button('Review another suggestion').click();
+    await search.fill('Audit');
+    assert.equal(await rows.count(), 2);
+    assert.match(await rows.first().innerText(), /audit@/);
+    await button('Review Audit audit@2.0.0').click();
+    const removeGroup = button('Remove contribution “Audit” (2 features)');
+    await removeGroup.waitFor();
+    assert(await approve.isDisabled());
+    await removeGroup.click();
+    await page.getByText('Choose features for Audit').waitFor();
+    page.once('dialog', d => d.accept());
+    await button('Discard draft').click();
+    await button('Suggest capabilities').click();
     await search.waitFor();
+    assert.equal(saved.length, 1);
   }
   assert.deepEqual(errors, []);
 }

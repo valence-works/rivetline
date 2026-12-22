@@ -186,7 +186,8 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
     for (const { feature, edit, matches } of activeItems()) {
       const host = inventories.get(feature.target);
       const features = new Map(host.features.map(f => [f.id, f]));
-      const roots = matches.find(c => c.key === edit.reuse)?.mapping.features ?? [feature.id];
+      const contribution = matches.find(c => c.key === edit.reuse);
+      const roots = contribution?.mapping.features ?? [feature.id];
       const related = new Set(roots);
       for (const id of related)
         for (const dep of features.get(id)?.requires ?? []) related.add(dep);
@@ -199,7 +200,10 @@ export function featureReview(ui, page, { selected, inventory, reviewed, snapsho
           applyExclusions();
           findProvider(missing);
         }));
-      actions.append(button('Remove requesting feature', () => {
+      const remove = roots.length > 1
+        ? 'Remove contribution “' + contribution.title + '” (' + roots.length + ' features)'
+        : 'Remove requesting feature';
+      actions.append(button(remove, () => {
         for (const item of items)
           if (item.feature.key === feature.key || edit.reuse && item.edit.reuse === edit.reuse) excluded.add(item);
         adjust();

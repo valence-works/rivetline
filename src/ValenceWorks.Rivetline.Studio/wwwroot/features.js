@@ -31,8 +31,10 @@ export async function features(ui, page, params) {
   if (!page.isConnected) return;
   const included = new Set(snapshot.baseline.targets.flatMap(t => t.closure.map(f => featureKey(t.id, f.id))));
   const selected = new Map();
-  const release = protectChanges(() => selected.size > 0, 'Discard the feature selection and unsaved capability changes?');
   const identity = {};
+  const hasIdentity = () => Object.keys(identity).length > 0;
+  const hasDraft = () => selected.size > 0 || hasIdentity();
+  const release = protectChanges(hasDraft, 'Discard the feature selection and unsaved capability changes?');
   const hostTitle = targets.length > 1 ? app.name : app.name + ' · ' + targetName(app.primary);
   let inventory = base, reviewed = null, offset = 0;
   const hosts = node('select', { 'aria-label': 'Filter by host' }, new Option('All hosts', ''),
@@ -52,10 +54,14 @@ export async function features(ui, page, params) {
     selected.clear();
     for (const key of Object.keys(identity)) delete identity[key];
   }
-  const clear = button('Clear selection', () => { reset(); update(); }, 'text-action');
+  const clear = button('Clear selection', () => {
+    if (hasIdentity() && !window.confirm('Discard this capability draft and its feature selection?')) return;
+    reset();
+    update();
+  }, 'text-action');
   function reviewSelection() {
     featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release,
-      back: () => { if (!selected.size) reset(); show(); },
+      back: show,
       discard: () => { reset(); show(); openGroups(); },
       inventories, findProvider: name => scanFeed(name) });
   }
@@ -63,14 +69,14 @@ export async function features(ui, page, params) {
   const suggest = button('Suggest contributions', suggestFromManifests);
   const groups = button('Suggest capabilities', openGroups);
   async function openGroups() {
-    if (groups.disabled || selected.size) return;
+    if (groups.disabled || hasDraft()) return;
     groups.disabled = true;
     try {
       const library = (await api('/capabilities')).map(c => ({ ...c,
         href: '#/inspect/authored?key=' + encodeURIComponent(c.id + '@' + c.version) }));
       for (const c of JSON.parse(snapshot.catalog).capabilities ?? [])
         library.push({ ...c, href: c.id === snapshot.reference?.intent?.capabilities?.[0] ? '#/inspect/' + app.reference : null });
-      if (!layout.isConnected || selected.size) return;
+      if (!layout.isConnected || hasDraft()) return;
       const entries = allFeatures().filter(f => owner(f) && !included.has(f.key)).map(feature => ({
         feature, host: targetName(feature.target), version: owner(feature).package.version, existing: mappings(feature)
       }));
@@ -126,14 +132,16 @@ export async function features(ui, page, params) {
   }
 
   function update() {
-    groups.hidden = !!selected.size;
+    groups.hidden = hasDraft();
     suggest.hidden = !allFeatures().some(canSuggest);
     selectionTitle.textContent = quantity(selected.size, 'feature') + ' selected';
-    clear.hidden = !selected.size;
+    if (!selected.size && hasIdentity()) selectionTitle.textContent = 'Choose features for ' + (identity.title?.trim() || 'your draft');
+    clear.hidden = !hasDraft();
+    clear.textContent = hasIdentity() ? 'Discard draft' : 'Clear selection';
     review.disabled = !selected.size || selected.size > 128;
     review.textContent = selected.size > 128 ? 'Choose up to 128 features' : 'Review selection →';
     chosen.replaceChildren(...[...selected.values()].map(({ feature }) => {
-      const remove = button('×', () => { selected.delete(feature.key); if (!selected.size) reset(); update(); }, 'text-action');
+      const remove = button('×', () => { selected.delete(feature.key); update(); }, 'text-action');
       remove.setAttribute('aria-label', 'Remove ' + display(feature));
       return node('div', { class: 'feature-picked' }, node('div', {}, display(feature), p(targetName(feature.target) + ' · ' + feature.packageId, 'hint')), remove);
     }));
@@ -169,7 +177,6 @@ export async function features(ui, page, params) {
       toggle.onchange = () => {
         if (toggle.checked) selected.set(feature.key, { feature, pkg });
         else selected.delete(feature.key);
-        if (!selected.size) reset();
         update();
         results.querySelectorAll('input')[matches.indexOf(feature) - offset]?.focus({ preventScroll: true });
       };
@@ -245,7 +252,6 @@ export async function features(ui, page, params) {
         toggle: checked => {
           if (checked) selected.set(feature.key, { feature, pkg: owner(feature) });
           else selected.delete(feature.key);
-          if (!selected.size) reset();
           return selected.size;
         }
       })), selected.size, missing);
