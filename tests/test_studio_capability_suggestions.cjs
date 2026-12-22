@@ -34,6 +34,9 @@ async function fixtures(page, origin) {
       if (target === 'studio') features.pop();
       else features.push({ ...features[0], id: 'OtherDepartment', packageId: 'Reports.Accounting.Runtime' });
       features.push({ ...features[0], id: 'Unconfirmed', manifestVerified: false });
+      features.push({ ...features[0], capabilityGroupId: 'orders.user-tasks',
+        ...(target === 'server' ? { id: 'AssignWork', displayName: 'Assign work', packageId: 'Workflow.Actions' }
+          : { id: 'Inbox', displayName: 'My inbox', packageId: 'Portal.Widgets' }) });
       const issues = [];
       if (target === 'server') {
         for (const id of ['Log', 'Trace'])
@@ -87,14 +90,68 @@ async function verify(page, origin, catalog) {
       return capabilitySuggestions(entries, []).map(g => g.hostCount);
     });
     assert.deepEqual(competing, [1, 1, 1]);
+    const checks = await page.evaluate(async () => {
+      const { capabilitySuggestions } = await import('/capability-suggestions.js');
+      const entry = (target, id, capabilityGroupId, existing = []) => ({
+        host: target, existing, feature: { id, target, key: target + ':' + id, displayName: 'Export',
+          packageId: 'Reports.Export', manifestVerified: true, capabilityGroupId }
+      });
+      const suggest = entries => capabilitySuggestions(entries, []).map(g => [g.hostCount, g.confidence]);
+      const mapping = { key: 'combined', title: 'Export', mapping: { features: ['A', 'B'] } };
+      return {
+        separate: suggest([entry('server', 'A', 'acme.foo-bar'), entry('studio', 'B', 'acme.foobar'),
+          entry('web', 'C', undefined)]),
+        mixed: suggest([entry('server', 'A', 'orders.task', [mapping]), entry('server', 'B', 'other.task', [mapping]),
+          entry('studio', 'C', 'orders.task')]),
+        partial: suggest([entry('server', 'A', 'orders.task', [mapping]), entry('server', 'B', undefined, [mapping]),
+          entry('studio', 'C', 'orders.task')]),
+        versions: suggest(['A', 'B'].map(id => entry('server', id, 'orders.task',
+          [{ id: 'orders', key: 'orders@' + id, title: 'Export', mapping: { features: [id] } }]))),
+        reused: suggest([entry('server', 'A', 'orders.task', [mapping]), entry('server', 'B', 'orders.task', [mapping]),
+          entry('studio', 'C', 'orders.task')]),
+        alternatives: suggest([entry('server', 'A', 'orders.task', [mapping, { ...mapping, key: 'other' }]),
+          entry('server', 'B', 'orders.task'), entry('studio', 'C', 'orders.task')]),
+        unverified: suggest([entry('server', 'A', 'orders.task'), { host: 'Studio', feature: {
+          id: 'B', target: 'studio', key: 'studio:B', capabilityGroupId: 'orders.task', manifestVerified: false } }])
+      };
+    });
+    assert.deepEqual(checks.separate, [[1, 'High'], [1, 'High'], [1, 'Low']]);
+    assert.deepEqual(checks.mixed, [[1, 'Low'], [1, 'High']]);
+    assert.deepEqual(checks.partial, [[1, 'Low'], [1, 'High']]);
+    assert.deepEqual(checks.versions, [[1, 'Low'], [1, 'Low']]);
+    assert.deepEqual(checks.reused, [[2, 'High']]);
+    assert.deepEqual(checks.alternatives, [[1, 'Low'], [1, 'Low'], [1, 'Low']]);
+    assert.deepEqual(checks.unverified, [[1, 'High']]);
   }
   assert(await search.evaluate(s => s === document.activeElement));
+  if (!catalog) {
+    await search.fill('orders.user-tasks');
+    const card = dialog.locator('.capability-suggestion');
+    assert.equal(await card.count(), 1);
+    assert.match(await card.locator('summary').innerText(), /High confidence.*orders\.user-tasks/);
+    await card.locator('summary').click();
+    assert.match(await card.innerText(), /Workflow.Actions/);
+    assert.match(await card.innerText(), /Portal.Widgets/);
+    await shot('manifest-group');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot('manifest-group-mobile');
+    await button('Review User tasks orders.user-tasks').click();
+    await validated.waitFor();
+    assert.equal(await page.locator('.host-impact').count(), 2);
+    await page.getByText(/Original suggestion.*High confidence.*orders\.user-tasks/).waitFor();
+    assert.equal(saved.length, 0);
+    page.once('dialog', d => d.accept());
+    await button('Discard suggestion').click();
+    await page.setViewportSize({ width: 1320, height: 950 });
+    await search.waitFor();
+  }
   await search.fill('no-such-behavior');
   await dialog.getByText(/No matches/).waitFor();
   await search.fill(catalog ? 'User tasks' : 'Invoice export');
   await dialog.getByLabel('Filter suggestions').selectOption('paired');
   const rows = dialog.locator('.capability-suggestion');
   assert.equal(await rows.count(), 1);
+  assert.match(await rows.locator('summary').innerText(), catalog ? /High confidence.*library/ : /Medium confidence.*families/);
   await rows.locator('summary').click();
   assert.match(await rows.innerText(), /Backend.*Studio/);
   if (!catalog) assert.doesNotMatch(await rows.innerText(), /Other|Unconfirmed/);
@@ -191,6 +248,7 @@ async function verify(page, origin, catalog) {
     await button('Review another suggestion').click();
     await search.fill('Audit');
     assert.equal(await rows.count(), 2);
+    assert.match(await rows.first().locator('summary').innerText(), /Low confidence.*Competing/);
     assert.match(await rows.first().innerText(), /audit@/);
     await button('Review Audit audit@2.0.0').click();
     const removeGroup = button('Remove contribution “Audit” (2 features)');

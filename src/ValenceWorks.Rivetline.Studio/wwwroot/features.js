@@ -82,7 +82,7 @@ export async function features(ui, page, params) {
       }));
       suggestCapabilities(ui, page, entries, library, group => {
         reset();
-        identity.suggestion = group.reason;
+        identity.suggestion = 'Original suggestion · ' + group.confidence + ' confidence · ' + group.reason;
         identity.title = group.existing ? group.title.slice(0, 51).trim() + ' (custom)' : group.title.slice(0, 60).trim();
         for (const part of group.parts)
           for (const { feature } of part.members)

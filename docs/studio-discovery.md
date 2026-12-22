@@ -66,9 +66,38 @@ Open **Capabilities → Suggest capabilities** with an application selected. In 
 3. Name the capability. Uncheck a contribution to leave it out, or choose **Adjust features** to add or remove individual features. Review the updated plan for each host, including any dependencies that remain necessary.
 4. Choose **Approve and save** once the plan validates. This saves the capability and any new declarations to the library. Existing recipes stay unchanged. Choose **Create recipe** or **Create preset** to use it.
 
-Studio looks for matching behavior names across complete host mappings, ignoring host and role suffixes such as `Studio` and `Runtime`. For optional features from verified manifests it also checks the package family, so `Reports.Export.Runtime` and `Reports.Export.Studio` can pair. Competing mappings on the same host appear separately. Names are clues to related behavior. Use **Suggest contributions** or select features manually when the names differ or you need a different combination.
+The confidence label explains why Studio grouped the features. Expand it to compare the hosts, contributions, package versions and group IDs. Confidence describes the grouping only. Dependency and host validation still run separately.
+
+| Confidence | Evidence |
+| --- | --- |
+| High | Verified features declare a common group ID, or the contributions exactly match a capability in the library. |
+| Medium | Studio found a complete mapping or inferred a group from matching names and, for unmapped features, package families. |
+| Low | A feature stands alone without a mapping or ID, a mapping has inconsistent declarations, or there are competing choices. Review the features manually. |
 
 In Application Designer, choose **Suggest capabilities** in an empty capability at **Map capabilities to hosts**. **Add to draft** fills in editable mappings. Review them before exporting the application.
+
+### Declare related features in a package manifest
+
+A package author can add `capabilityGroupId` to an individual feature’s `extensions` in the host manifest, such as `elsa-package.json`. This example shows one feature inside `features`.
+
+```json
+{
+  "id": "Example.AssignWork",
+  "displayName": "Assign work",
+  "extensions": {
+    "cshellsFeatureName": "AssignWork",
+    "capabilityGroupId": "example.user-tasks"
+  }
+}
+```
+
+Give the Studio inbox feature the same `example.user-tasks` ID as the Backend feature. Studio suggests **User tasks** even when the features have different names and come from unrelated package families. Search for the ID to find the suggestion. Each feature can declare one ID, so a package can contribute to multiple capabilities.
+
+Use a publisher prefix to avoid collisions. IDs are case-insensitive, up to 128 characters, with dot-separated segments. Start each segment with an ASCII letter or digit and use ASCII letters, digits, hyphens or underscores for the rest. Punctuation is significant. Studio ignores malformed IDs.
+
+Studio groups verified IDs first. Features without a valid ID retain the existing name-based matching rules. Studio ignores host and role suffixes such as `Studio` and `Runtime` when comparing behavior names. For unmapped features it also checks the package family, so `Reports.Export.Runtime` and `Reports.Export.Studio` can pair. A name match never pulls an untagged feature into a declared group.
+
+Existing contribution mappings stay intact. If only some features in a mapping declare an ID, or their IDs disagree, Studio presents the mapping separately for review. A group ID neither declares a dependency nor enables a feature. Use **Adjust features** to change the proposal before approval.
 
 ## Start with suggested contributions
 
