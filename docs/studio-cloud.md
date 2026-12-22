@@ -138,6 +138,10 @@ Studio checks ownership while holding the account lock and checks build capacity
 
 The public app runs in Azure Container Apps. PostgreSQL stores accounts, workspace memberships, invitations, and durable build records. The app uses the OIDC issuer and subject to identify a person, so accounts with the same email address remain separate. Azure Blob Storage stores the workspace catalog and build artifacts. Key Vault stores private feed credentials and protects the web session key ring.
 
+To speed up navigation, each Studio replica can reuse the extracted catalog for read-only pages such as Capabilities and Contributions. Every request still checks workspace membership and takes the workspace lock. Studio checks the blob version (ETag) before reuse. A change forces a fresh download. If storage cannot confirm the version, Studio does not serve the cached copy. Edits use a separate working directory and a conditional upload.
+
+The cache uses temporary disk space. Each replica retains up to eight idle catalogs totaling at most 1 GiB of extracted file content. Entries expire after three minutes without use and are swept every 30 seconds. Larger catalogs remain usable within the workspace limit and are extracted on demand.
+
 The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The Ubuntu HPC VM runs a host task that uses the preinstalled worker or loads the private worker archive into Docker and starts the bundled Rivetline SDK without the Studio app’s identity. Leave Batch container mode off for this pool. Enabling it requires a container image in the task definition and prevents the host launcher from running. The build downloads become available after the worker produces and verifies the distribution receipt.
 
 ## Deploy

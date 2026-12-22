@@ -6,21 +6,40 @@ using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
-internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements)
+internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements) : IDisposable
 {
+    private readonly CatalogReadCache reads = new(TimeProvider.System);
+
+    public void Dispose() => reads.Dispose();
+
     internal async Task RunAsync(Guid workspaceId, HttpContext context, Func<Task> endpoint)
     {
         var blob = blobs.GetBlobContainerClient("workspaces").GetBlobClient($"catalog/{workspaceId:N}.zip");
+        var token = context.RequestAborted;
+        var read = HttpMethods.IsGet(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>() is not null;
         var root = Path.GetFullPath(CloudAuthentication.Required(configuration, "Cloud:WorkspaceRoot"));
-        Directory.CreateDirectory(root);
-        var directory = Directory.CreateDirectory(Path.Combine(root, $"catalog-{Guid.NewGuid():N}")).FullName;
+        string NewDirectory() => Path.Combine(root, $"catalog-{Guid.NewGuid():N}");
+        var cached = read ? reads.Take(workspaceId) : null;
+        var directory = cached?.Directory ?? NewDirectory();
+        var retained = false;
         try
         {
+            if (cached is not null && !await IsCurrentAsync(blob, cached, token))
+            {
+                cached.Delete();
+                cached = null;
+                directory = NewDirectory();
+            }
             var catalog = Path.Combine(directory, "catalog");
-            Directory.CreateDirectory(catalog);
-            var snapshot = Path.Combine(directory, "previous.zip");
-            var token = context.RequestAborted;
-            var expected = await RestoreAsync(blob, snapshot, catalog, token);
+            var expected = cached?.Version;
+            if (cached is null)
+            {
+                Directory.CreateDirectory(catalog);
+                var (version, bytes) = await RestoreAsync(blob, Path.Combine(directory, "previous.zip"), catalog, token);
+                expected = version;
+                if (read && version.HasValue)
+                    cached = new CatalogSnapshot(directory, version.Value, bytes);
+            }
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
             if (HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
             {
@@ -36,20 +55,41 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                         ? new BlobRequestConditions { IfMatch = etag }
                         : new BlobRequestConditions { IfNoneMatch = ETag.All };
                     await blob.UploadAsync(stream, new BlobUploadOptions { Conditions = conditions }, token);
+                    reads.Take(workspaceId)?.Delete();
                 });
             }
 
             await endpoint();
             if (!context.Response.HasStarted)
                 await context.Response.StartAsync(token);
+            if (cached is not null && context.Response.StatusCode is >= 200 and < 300 && !token.IsCancellationRequested)
+            {
+                reads.Return(workspaceId, cached);
+                retained = true;
+            }
         }
         finally
         {
-            DistributionFiles.TryCleanup(() => Directory.Delete(directory, recursive: true));
+            if (!retained)
+                DistributionFiles.TryCleanup(() => Directory.Delete(directory, recursive: true));
         }
     }
 
-    private static async Task<ETag?> RestoreAsync(BlobClient blob, string snapshot, string catalog, CancellationToken token)
+    private static async Task<bool> IsCurrentAsync(BlobClient blob, CatalogSnapshot cached, CancellationToken token)
+    {
+        if (!Directory.Exists(Path.Combine(cached.Directory, "catalog"))) return false;
+        try
+        {
+            var properties = await blob.GetPropertiesAsync(cancellationToken: token);
+            return properties.Value.ETag == cached.Version;
+        }
+        catch (RequestFailedException error) when (error.Status == StatusCodes.Status404NotFound)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<(ETag? Version, long Bytes)> RestoreAsync(BlobClient blob, string snapshot, string catalog, CancellationToken token)
     {
         Response<BlobDownloadStreamingResult> response;
         try
@@ -59,12 +99,18 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         catch (RequestFailedException error) when (error.Status == StatusCodes.Status404NotFound &&
             error.ErrorCode == BlobErrorCode.BlobNotFound.ToString())
         {
-            return null;
+            return (null, 0);
         }
         await using var content = response.Value.Content;
         await using (var file = File.Create(snapshot))
             await content.CopyToAsync(file, token);
-        ZipFile.ExtractToDirectory(snapshot, catalog);
-        return response.Value.Details.ETag;
+        long bytes;
+        using (var zip = ZipFile.OpenRead(snapshot))
+        {
+            zip.ExtractToDirectory(catalog);
+            bytes = zip.Entries.Sum(entry => entry.Length);
+        }
+        File.Delete(snapshot);
+        return (response.Value.Details.ETag, bytes);
     }
 }
