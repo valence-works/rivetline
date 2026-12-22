@@ -32,7 +32,7 @@ const state = { settings: null, recipes: [], bases: [], sources: [], builds: [] 
 let pageChange = 0;
 let refreshTimer;
 let submitTask;
-let apiRoot = '/api';
+let apiRoot;
 let cloudWorkspace;
 let workspaceSummary = false;
 let opening;
@@ -108,7 +108,7 @@ function showError(error) {
 
 function connection(ready) {
   element('connection-dot').classList.toggle('ready', ready);
-  element('connection').textContent = ready ? (cloudWorkspace ? 'Cloud workspace connected' : 'Local worker connected') : 'Worker unavailable';
+  element('connection').textContent = ready ? (cloudWorkspace ? 'Cloud workspace connected' : 'Local worker connected') : (cloudWorkspace ? 'Workspace unavailable' : 'Worker unavailable');
 }
 
 function heading(title, description, actions = []) {
@@ -2214,9 +2214,9 @@ async function route() {
         (section === 'registries' && !settings.registryPublishing && !settings.registryBases))) return navigate('#/recipes');
     if (cloudWorkspace) {
       const library = document.querySelector('[data-section="applications"]');
-      const available = settings.customApplication && settings.applicationOwner;
+      const canChooseApplication = settings.applicationLibrary && settings.applicationOwner;
       for (const section of applicationSections)
-        document.querySelector('[data-section="' + section + '"]').hidden = !available;
+        document.querySelector('[data-section="' + section + '"]').hidden = !canChooseApplication;
       for (const group of document.querySelectorAll('.nav-group'))
         group.hidden = !group.querySelector('a:not([hidden])');
       if (settings.applicationLibrary) {
@@ -2232,8 +2232,8 @@ async function route() {
         selected.textContent = settings.applicationLabel || settings.application?.name || 'Base images & packages';
         selected.title = 'Switch application';
       }
-      if (!available && applicationSections.includes(section)) {
-        if (!settings.applicationLibrary || !settings.applicationOwner) return navigate('#/recipes');
+      if (applicationSections.includes(section) && !canChooseApplication) return navigate('#/recipes');
+      if (applicationSections.includes(section) && !settings.customApplication) {
         useApplication(settings.application);
         connection(true);
         return await chooseLibraryApplication(section, token);
@@ -2377,7 +2377,8 @@ window.addEventListener('hashchange', event => {
   toggleMenu(false);
   listState = { query: '', selected: new Set() };
   notice();
-  if (!document.body.classList.contains('cloud-entry')) route();
+  // Initialization will open the latest hash once the workspace scope is known.
+  if (apiRoot && !document.body.classList.contains('cloud-entry')) route();
 });
 initialize();
 
@@ -2386,6 +2387,7 @@ async function initialize() {
   try {
     const response = await fetch('/cloud');
     if (response.status === 404) {
+      apiRoot = '/api';
       await route();
       return;
     }
