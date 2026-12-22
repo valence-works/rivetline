@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
 
@@ -5,6 +6,27 @@ internal static class FeatureDependencyCheck
 {
     internal static void Run()
     {
+        var profile = JsonNode.Parse("""
+            { "CShells": { "Shells": { "shop": {
+              "Values": { "Limit": 3 },
+              "Configuration": { "Retries": "$value:Limit" },
+              "Features": { "Orders": { "Count": "$value:Limit" }, "Legacy": false, "Inventory": true }
+            } } } }
+            """)!;
+        var original = profile.ToJsonString();
+        var (enabled, disabled) = Workspace.InspectHostShell(profile);
+        if (!enabled.SequenceEqual(["Inventory", "Orders"]) || !disabled.SequenceEqual(["Legacy"]) || original != profile.ToJsonString())
+            throw new Exception("Discovery must preserve authored settings and identify explicit host choices.");
+        var shell = profile["CShells"]!["Shells"]!["shop"]!;
+        shell["Values"] = new JsonObject();
+        Reject(() => Workspace.InspectHostShell(profile), "missing named value");
+        shell.AsObject().Remove("Values");
+        Workspace.InspectHostShell(profile); // Legacy tokens are literal without Values.
+        shell["Features"]!["Orders"] = 42;
+        Reject(() => Workspace.InspectHostShell(profile), "feature map");
+        shell["Features"] = new JsonArray();
+        Reject(() => Workspace.InspectHostShell(profile), "one shell");
+
         PackageArchive[] pins = [new("Orders", "1.0.0", ""), new("Shared", "2.0.1", "")];
         var graph = new FeatureDependencies("API", [
             new("Order", "Orders", ["Archive", "BuiltIn"], [new("Archive", "Shared", "[2.0,3.0)", false)]),
