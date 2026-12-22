@@ -1,3 +1,4 @@
+import { suggestCapabilities } from './capability-suggestions.js';
 import { catalogCheck, requiredFeatures, requiredPins } from './feature-dependencies.js';
 import { suggestContributions, suggestedName } from './manifest-suggestions.js';
 import { protectChanges } from './unsaved.js';
@@ -162,13 +163,16 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
     const entries = inventory.flatMap(host => host.features
       .filter(f => f.packageId && f.manifestId && !f.manifestId.startsWith('cshells:') &&
         !host.enabled.includes(f.id) && !parts.some(c => c.target === host.id && c.features.includes(f.id)))
-      .map(f => ({ feature: { ...f, target: host.id }, host: selection.targets[host.id],
+      .map(f => ({ feature: { ...f, target: host.id, key: host.id + ':' + f.id, manifestVerified: true }, host: selection.targets[host.id],
         version: host.packages.find(pin => pin.id === f.packageId).version })));
     if (!entries.length) return null;
-    return button('Suggest contributions', () =>
-      suggestContributions(ui, page, entries, add, 'Add to capability'));
+    const blank = parts.every(c => !c.title.trim() && !c.features.length && !c.assets.length && !c.settings.length);
+    return actions(blank ? button('Suggest capabilities', () =>
+      suggestCapabilities(ui, page, entries, [], suggestion =>
+        add(suggestion.parts.flatMap(p => p.members), suggestion.title), true)) : null,
+      button('Suggest contributions', () => suggestContributions(ui, page, entries, add, 'Add to capability')));
 
-    function add(picks) {
+    function add(picks, suggestedTitle) {
       controls.markChanged();
       const names = new Set(design.contributions.map(c => c.title.trim().toLowerCase()));
       const empty = parts.filter(c => !c.title.trim() && !c.features.length && !c.assets.length && !c.settings.length);
@@ -187,7 +191,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         added.push(part);
       }
       if (!capabilityNames()[group].trim()) {
-        const title = suggestedName(picks[0].feature);
+        const title = suggestedTitle || suggestedName(picks[0].feature);
         if (!group) design.capability = title;
         else design.otherCapabilities[group - 1] = title;
       }

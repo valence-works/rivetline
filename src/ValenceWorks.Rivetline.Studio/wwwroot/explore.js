@@ -364,5 +364,6 @@ async function capabilities(ui, page) {
   const features = node('section', { class: 'explore-surface' }, node('h2', {}, 'Contributions'), parts);
   page.replaceChildren(node('div', { class: 'explore-bar' }, search, ui.cloud ? null : link('Shared catalogs', '#/catalogs', 'button'),
     link('Host pairs', '#/pairs', 'button'), link('Create capability', '#/capabilities/new', 'button'),
-    primaryLink('Suggest contributions', '#/explore/features?suggest=true')), empty, list, features);
+    link('Suggest contributions', '#/explore/features?suggest=true', 'button'),
+    primaryLink('Suggest capabilities', '#/explore/features?suggest=capabilities')), empty, list, features);
 }

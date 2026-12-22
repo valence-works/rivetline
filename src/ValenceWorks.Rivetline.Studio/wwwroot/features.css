@@ -132,3 +132,17 @@
 .dependency-row { border-top: 1px solid var(--line); padding: .6rem 0; font-size: .88rem; }
 .dependency-row .hint { margin: .2rem 0 0; }
 .catalog-check { margin-block: .65rem; }
+
+.capability-suggestion { display: flex; align-items: start; justify-content: space-between; gap: .75rem; padding: 1rem 1.25rem; }
+.capability-suggestion + .capability-suggestion { border-top: 1px solid var(--line); }
+.capability-suggestion > div:first-child { min-width: 0; }
+.capability-suggestion .actions { margin: 0; flex-shrink: 0; }
+.suggestion-results .capability-suggestion h3 { background: none; padding: 0; font-size: 1rem; }
+.capability-suggestion .feature-route { margin: .25rem 0; }
+.capability-suggestion details { color: var(--muted); font-size: .83rem; }
+.capability-suggestion .hint { margin: .15rem 0 0; }
+.capability-suggestion summary { cursor: pointer; }
+@media (max-width: 580px) {
+  .capability-suggestions .feature-tools select { flex: 1 1 100%; }
+  .capability-suggestion { flex-direction: column; padding: .9rem; }
+}

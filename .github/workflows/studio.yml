@@ -77,7 +77,7 @@ jobs:
           server=$!
           trap 'kill "$server"' EXIT
           curl --retry 5 --retry-connrefused --fail --silent --show-error "$origin/" > /dev/null
-          for suite in foundations authoring_navigation workspaces delivery dependencies git registry_guidance handoff worker_review output; do
+          for suite in foundations authoring_navigation capability_suggestions workspaces delivery dependencies git registry_guidance handoff worker_review output; do
             node "tests/test_studio_$suite.cjs" "$origin"
           done
 

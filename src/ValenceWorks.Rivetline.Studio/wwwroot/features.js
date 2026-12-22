@@ -1,3 +1,4 @@
+import { suggestCapabilities } from './capability-suggestions.js';
 import { catalogCheck } from './feature-dependencies.js';
 import { protectChanges } from './unsaved.js';
 import { app, featureKey, targetName } from './application.js';
@@ -30,8 +31,10 @@ export async function features(ui, page, params) {
   if (!page.isConnected) return;
   const included = new Set(snapshot.baseline.targets.flatMap(t => t.closure.map(f => featureKey(t.id, f.id))));
   const selected = new Map();
-  const release = protectChanges(() => selected.size > 0, 'Discard the feature selection and unsaved capability changes?');
   const identity = {};
+  const hasIdentity = () => Object.keys(identity).length > 0;
+  const hasDraft = () => selected.size > 0 || hasIdentity();
+  const release = protectChanges(hasDraft, 'Discard the feature selection and unsaved capability changes?');
   const hostTitle = targets.length > 1 ? app.name : app.name + ' · ' + targetName(app.primary);
   let inventory = base, reviewed = null, offset = 0;
   const hosts = node('select', { 'aria-label': 'Filter by host' }, new Option('All hosts', ''),
@@ -47,13 +50,50 @@ export async function features(ui, page, params) {
   const footer = node('div', { class: 'explore-bar feature-pages' });
   const chosen = node('div', { class: 'feature-chosen' });
   const selectionTitle = node('h2', { 'aria-live': 'polite' });
-  const clear = button('Clear selection', () => { selected.clear(); identity.title = identity.id = identity.version = null; update(); }, 'text-action');
+  function reset() {
+    selected.clear();
+    for (const key of Object.keys(identity)) delete identity[key];
+  }
+  const clear = button('Clear selection', () => {
+    if (hasIdentity() && !window.confirm('Discard this capability draft and its feature selection?')) return;
+    reset();
+    update();
+  }, 'text-action');
   function reviewSelection() {
-    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release, back: show,
+    featureReview(ui, page, { selected, inventory, reviewed, snapshot, contributions, mappings, hostTitle, identity, packageList, release,
+      back: show,
+      discard: () => { reset(); show(); openGroups(); },
       inventories, findProvider: name => scanFeed(name) });
   }
   const review = button('Review selection →', reviewSelection, 'primary');
   const suggest = button('Suggest contributions', suggestFromManifests);
+  const groups = button('Suggest capabilities', openGroups);
+  async function openGroups() {
+    if (groups.disabled || hasDraft()) return;
+    groups.disabled = true;
+    try {
+      const library = (await api('/capabilities')).map(c => ({ ...c,
+        href: '#/inspect/authored?key=' + encodeURIComponent(c.id + '@' + c.version) }));
+      for (const c of JSON.parse(snapshot.catalog).capabilities ?? [])
+        library.push({ ...c, href: c.id === snapshot.reference?.intent?.capabilities?.[0] ? '#/inspect/' + app.reference : null });
+      if (!layout.isConnected || hasDraft()) return;
+      const entries = allFeatures().filter(f => owner(f) && !included.has(f.key)).map(feature => ({
+        feature, host: targetName(feature.target), version: owner(feature).package.version, existing: mappings(feature)
+      }));
+      suggestCapabilities(ui, page, entries, library, group => {
+        reset();
+        identity.suggestion = group.reason;
+        identity.title = group.existing ? group.title.slice(0, 51).trim() + ' (custom)' : group.title.slice(0, 60).trim();
+        for (const part of group.parts)
+          for (const { feature } of part.members)
+            selected.set(feature.key, { feature, pkg: owner(feature), preferred: part.mapping?.key });
+        update();
+        if (selected.size <= 128) reviewSelection();
+      });
+    } catch (e) {
+      note.append(p(e.message, 'form-error'));
+    } finally { groups.disabled = false; }
+  }
   const canSuggest = f => f.manifestVerified && owner(f) && !included.has(f.key) && !selected.has(f.key);
   function suggestFromManifests() {
     const entries = allFeatures().filter(canSuggest).map(feature => ({
@@ -73,7 +113,7 @@ export async function features(ui, page, params) {
   const list = node('section', { class: 'explore-surface feature-browser' },
     node('div', { class: 'explore-bar' }, node('div', {}, node('h2', {}, hostTitle),
       p(targets.length > 1 ? 'Combine features from several hosts in one capability.' : 'Choose features from one or more packages.', 'hint')), node('div', { class: 'actions' },
-        suggest, app.runtimeKind ? catalog : null, add)), note, controls, count, results, footer);
+        groups, suggest, app.runtimeKind ? catalog : null, add)), note, controls, count, results, footer);
   const sidebar = node('aside', { class: 'explore-surface feature-basket' }, selectionTitle,
     p('Review the contributions and host mappings before saving a capability.', 'hint'),
     chosen, node('div', { class: 'actions' }, review, clear));
@@ -92,9 +132,12 @@ export async function features(ui, page, params) {
   }
 
   function update() {
+    groups.hidden = hasDraft();
     suggest.hidden = !allFeatures().some(canSuggest);
     selectionTitle.textContent = quantity(selected.size, 'feature') + ' selected';
-    clear.hidden = !selected.size;
+    if (!selected.size && hasIdentity()) selectionTitle.textContent = 'Choose features for ' + (identity.title?.trim() || 'your draft');
+    clear.hidden = !hasDraft();
+    clear.textContent = hasIdentity() ? 'Discard draft' : 'Clear selection';
     review.disabled = !selected.size || selected.size > 128;
     review.textContent = selected.size > 128 ? 'Choose up to 128 features' : 'Review selection →';
     chosen.replaceChildren(...[...selected.values()].map(({ feature }) => {
@@ -240,6 +283,7 @@ export async function features(ui, page, params) {
     } else return browse({ sourceId: params.get('source'), packages: [{ id, version, sha512: params.get('sha512') }], suggest: requested });
   }
   show();
+  if (params.get('suggest') === 'capabilities') return openGroups();
   if (requested) openSuggestions(id ? { id, version, sha512: params.get('sha512') } : null);
 }
 
