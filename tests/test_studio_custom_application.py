@@ -35,7 +35,7 @@ def verify(origin, build):
         data = io.BytesIO(package_fixture(name, "Orders.Shared"))
         manifest = dict(schemaVersion="1.0", package=dict(id=name, version="1.0.0"), features=[
             dict(id=name + ".Feature", displayName="Process orders",
-                 extensions=dict(cshellsFeatureName="Orders" + role.title()))])
+                 extensions=dict(cshellsFeatureName="Orders" + role.title(), capabilityGroupId="Orders.Processing"))])
         with zipfile.ZipFile(data, "a") as archive:
             # Supply the Web feature name in Studio, and discover the API feature automatically.
             if role == "api":
@@ -70,15 +70,32 @@ def verify(origin, build):
     discovered = api(origin, "/discovery?target=api")["packages"]
     assert any(p["package"]["id"] == "Orders.api" for p in discovered)
     found = next(f for f in api(origin, "/discovery?target=api")["features"] if f["id"] == "OrdersApi")
-    assert found["manifestVerified"]
+    assert found["manifestVerified"] and found["capabilityGroupId"] == "orders.processing"
     # No runtimeKinds in the manifest. The application defines the primary runtime.
     inspection = api(origin, "/discovery/inspect", dict(sourceId=source["id"], allRuntimes=True,
                                                        package=dict(id="Orders.api", version="1.0.0")))
     assert inspection["features"][0]["runtimeKinds"] == ["api"]
+    assert inspection["features"][0]["capabilityGroupId"] == "orders.processing"
     assert not any(p["hasAssembly"] for p in discovered)
     manual = next(f for f in api(origin, "/discovery?target=web")["features"] if f["id"] == "OrdersWeb")
-    assert not manual.get("manifestVerified")
+    assert not manual.get("manifestVerified") and "capabilityGroupId" not in manual
     assert manual["description"] == "Declared by the application author." and manual["packageId"] == "Orders.web"
+    # Invalid or missing hints leave the features available for name-based suggestions.
+    hints = ["Acme.USER_tasks-1", "a" * 128, "a" * 129, "orders..tasks", "spaces here", "", {}, None]
+    data = io.BytesIO(package_fixture("Orders.Hints"))
+    package = dict(id="Orders.Hints", version="1.0.0")
+    manifest = dict(schemaVersion="1.0", package=package, features=[
+        dict(id=f"Orders.Hint{i}", extensions=dict(cshellsFeatureName=f"Hint{i}", capabilityGroupId=hint))
+        for i, hint in enumerate(hints)])
+    del manifest["features"][-1]["extensions"]["capabilityGroupId"]
+    with zipfile.ZipFile(data, "a") as archive:
+        archive.writestr("orders-package.json", json.dumps(manifest))
+    api(origin, path, data.getvalue())
+    features = api(origin, "/discovery/inspect", dict(sourceId=source["id"], allRuntimes=True, package=package))["features"]
+    assert len(features) == len(hints)
+    assert {f["id"]: f["capabilityGroupId"] for f in features if "capabilityGroupId" in f} == {
+        "Hint0": "acme.user_tasks-1", "Hint1": "a" * 128}
+
     rules = json.loads(api(origin, "/composition-inspection")["mappings"])["rules"]
     mapping = dict(id="team", name="Team", version="1.0.0", host="orders/api", rules=[
         dict(contribution=r["contribution"], packageId=r["packages"][0]["id"] if len(r["packages"]) == 1 else "",

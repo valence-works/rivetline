@@ -1,12 +1,15 @@
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record DiscoveredFeature(string Id, string ManifestId, string PackageId, string[] Requires,
     string[] PublicBooleanSettings, string? DisplayName, string? Description, string[] RuntimeKinds, string[] Categories,
-    [property: System.Text.Json.Serialization.JsonIgnore] ManifestRule[]? Rules = null);
+    [property: JsonIgnore] ManifestRule[]? Rules = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CapabilityGroupId = null);
 internal sealed record DiscoveryRequest(Guid SourceId, PackageSelection Package, bool AllRuntimes = false);
 internal sealed record PackageMetadata(PackageArchive Package, DiscoveredFeature[] Features, bool HasAssembly,
     LocalContribution[] Contributions, string? Diagnostic)
@@ -21,6 +24,14 @@ internal sealed record FeatureInventory(string Host, JsonArray Features, Guid? R
 
 internal sealed partial class Workspace
 {
+    // This optional hint affects suggestions only. Unsupported hints must not block a package.
+    private static string? CapabilityGroup(JsonNode? value)
+    {
+        if (value is not JsonValue json || !json.TryGetValue<string>(out var id) || id.Length > 128) return null;
+        return Regex.IsMatch(id, @"\A[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*\z")
+            ? id.ToLowerInvariant() : null;
+    }
+
     // Inspect bounded JSON records only. No assembly loading or feature activation.
     private PackageMetadata InspectArchive(PackageArchive package, string path, bool allRuntimes = false, AdditionalTarget? options = null, HostContract? contract = null,
         SortedSet<string>? manifestHints = null)
@@ -102,7 +113,8 @@ internal sealed partial class Workspace
                 if (requires.Any(string.IsNullOrWhiteSpace) || settings.Any(string.IsNullOrWhiteSpace))
                     throw new ArgumentException($"Incomplete feature metadata for {id}.");
                 features.Add(new(id, native, package.Id, requires.Distinct().ToArray(), settings, (string?)f["displayName"],
-                    (string?)f["description"], runtimes, categories, rules.ToArray()));
+                    (string?)f["description"], runtimes, categories, rules.ToArray(),
+                    CapabilityGroup(f["extensions"]?["capabilityGroupId"])));
             }
             return Result(FeatureDependencies.ResolveNames(features), features.Count != 0 ? null
                 : allRuntimes || manifest["features"] is not JsonArray { Count: > 0 } ? "No declared features." : "No compatible target features.");
@@ -175,6 +187,7 @@ internal sealed partial class Workspace
         {
             // This evidence belongs to this read, never to an imported inventory.
             f!.AsObject().Remove("manifestVerified");
+            f.AsObject().Remove("capabilityGroupId");
             if ((string?)f["manifestId"] is not { } manifest)
             {
                 if (options is not null && f["packageId"] is not null)
@@ -185,6 +198,7 @@ internal sealed partial class Workspace
                 (string?)f["packageId"] == metadata.PackageId)
             {
                 f["manifestVerified"] = true;
+                if (metadata.CapabilityGroupId is { } group) f["capabilityGroupId"] = group;
                 f["categories"] = JsonSerializer.SerializeToNode(metadata.Categories, Json);
                 f["description"] = metadata.Description;
                 f["displayName"] = metadata.DisplayName;
