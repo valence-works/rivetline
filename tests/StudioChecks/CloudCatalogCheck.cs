@@ -88,6 +88,11 @@ internal static class CloudCatalogCheck
         var leased = cache.Take(second)!;
         cache.Return(first, Make(11));
         Check(cache.Take(first) is null && Directory.Exists(leased.Directory));
+        var idle = Make(2);
+        cache.Return(first, idle);
+        clock.Now += TimeSpan.FromMinutes(4);
+        clock.Tick();
+        Check(!Directory.Exists(idle.Directory) && Directory.Exists(leased.Directory));
         cache.Return(second, leased);
         clock.Now += TimeSpan.FromMinutes(4);
         Check(cache.Take(second) is null && !Directory.Exists(leased.Directory));
@@ -124,12 +129,15 @@ internal static class CloudCatalogCheck
             identity.Account = null;
             Check((await http.GetAsync("workspace-summary")).StatusCode == HttpStatusCode.Unauthorized);
             Check(store.Downloads == 1 && store.Checks == 2);
+            identity.Account = await accounts.AccountAsync(new("https://example.test", Guid.NewGuid().ToString()), default);
+            Check((await http.GetAsync("workspace-summary")).StatusCode == HttpStatusCode.NotFound);
+            Check(store.Downloads == 1 && store.Checks == 2);
             identity.Account = owner;
             var rules = new[] { new SourceRule(Guid.Empty, "Orders.*") };
             (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
             Check(store.Version == 2);
             var saved = await http.GetFromJsonAsync<SourceRule[]>("dependency-source-rules");
-            Check(saved!.SequenceEqual(rules) && store.Downloads == 3);
+            Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 2);
             Console.WriteLine("Passed hosted catalog reuse, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
@@ -144,6 +152,12 @@ internal static class CloudCatalogCheck
     {
         internal DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => Now;
+        internal Action Tick { get; private set; } = null!;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Tick = () => callback(state);
+            return new Timer(callback, state, Timeout.Infinite, Timeout.Infinite);
+        }
     }
 
     private sealed class Storage(Guid first) : HttpMessageHandler
