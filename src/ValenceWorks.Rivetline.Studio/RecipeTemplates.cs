@@ -14,9 +14,9 @@ public sealed class RecipeTemplatesFeature : IShellFeature
 
     internal static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/recipe-templates", (Workspace workspace) => workspace.RecipeTemplates()).WithMetadata(new CatalogRead());
+        api.MapGet("/recipe-templates", (Workspace workspace) => workspace.RecipeTemplates()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         api.MapGet("/recipe-templates/manage", (Workspace workspace) =>
-            workspace.CanManageTemplates ? Results.Ok(workspace.TemplateEditor()) : Results.StatusCode(403)).WithMetadata(new CatalogRead());
+            workspace.CanManageTemplates ? Results.Ok(workspace.TemplateEditor()) : Results.StatusCode(403)).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         api.MapPost("/recipe-templates/manage", (TemplateUpdate update, Workspace workspace) =>
             workspace.CanManageTemplates ? Results.Ok(workspace.SaveTemplates(update)) : Results.StatusCode(403));
     }

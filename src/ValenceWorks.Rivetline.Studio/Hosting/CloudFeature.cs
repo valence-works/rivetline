@@ -158,7 +158,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 workspace.Settings, Recipes = workspace.Editions(), Bases = workspace.BaseImages(),
                 Sources = workspace.PackageSources(), Builds = builds
             });
-        }).WithMetadata(new CatalogRead());
+        }).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         api.MapPost("/package-sources/{id:guid}/disconnect", (Guid id, Workspace workspace) =>
         {
             workspace.DisconnectFeed(id);
@@ -174,10 +174,10 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 } || app.Configuration.GetValue<bool>("Cloud:ApplicationLibrary"))
         {
             api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
-                workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead());
+                workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
             // The intent travels in the request body. Planning writes only to a temporary directory.
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
-                workspace.ReviewCompositionAsync(intent, token)).WithMetadata(new CatalogRead(HttpMethods.Post));
+                workspace.ReviewCompositionAsync(intent, token)).WithMetadata(new CatalogRead(HttpMethods.Post, CatalogScope.Packages));
         }
         if (app.Environment.IsDevelopment())
         {

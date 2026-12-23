@@ -15,12 +15,12 @@ internal static class CloudApplicationRoutes
             context.HttpContext.RequestServices.GetRequiredService<Workspace>().IsCloudApplication
                 ? next(context) : ValueTask.FromResult<object?>(Results.NotFound()));
         WorkerFeature.MapLibrary(library, Owners(library));
-        api.MapGet("/applications", (Workspace workspace) => workspace.ApplicationLibrary()).WithMetadata(new CatalogRead());
+        api.MapGet("/applications", (Workspace workspace) => workspace.ApplicationLibrary()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         var owners = Owners(api);
         ApplicationBundlesFeature.MapHosts(owners);
         var upgrades = owners.MapGroup("/editions/{id:guid}/upgrades/{target:guid}");
         upgrades.MapGet("", (Guid id, Guid target, Workspace workspace, CancellationToken token) =>
-            workspace.ReviewUpgradeAsync(id, target, token)).WithMetadata(new CatalogRead());
+            workspace.ReviewUpgradeAsync(id, target, token)).WithMetadata(new CatalogRead(Scope: CatalogScope.Packages));
         upgrades.MapPost("", (Guid id, Guid target, SaveRecipeUpgrade request, Workspace workspace, CancellationToken token) =>
             workspace.SaveUpgradeAsync(id, target, request, token));
         owners.MapGet("/applications/{id:guid}/design", (Guid id, Workspace workspace) => workspace.EditApplication(id));
@@ -34,7 +34,7 @@ internal static class CloudApplicationRoutes
         var bundles = owners.MapGroup("/application-bundles");
         ApplicationBundlesFeature.MapCatalog(bundles);
         bundles.MapGet("/comparison", (Guid review, Workspace workspace) => workspace.Designer().CompareCatalog(review));
-        bundles.MapGet("", (Workspace workspace) => workspace.Designer().BundleStatus()).WithMetadata(new CatalogRead());
+        bundles.MapGet("", (Workspace workspace) => workspace.Designer().BundleStatus()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         bundles.MapPost("/discover", (HostSelection request, Workspace workspace, CancellationToken token) =>
             request.Custom is null ? throw new ArgumentException("Choose your own host definitions.") :
                 workspace.Designer().DiscoverHostsAsync(request, token));

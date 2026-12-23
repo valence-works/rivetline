@@ -5,9 +5,13 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 // Only opt in handlers that never change the extracted catalog. No response, user or
 // application state is cached. Membership and the per-workspace lock precede every read.
 // Bind the opt-in to a verb so a normal POST never inherits GET reuse.
-internal sealed record CatalogRead(string Method = "GET");
+// Larger scopes include everything required by the smaller ones. Only a complete
+// catalog includes the original downloadable bundles and can be used for writes.
+internal enum CatalogScope { Metadata, Packages, Complete }
 
-internal sealed record CatalogSnapshot(string Directory, ETag Version, long Bytes)
+internal sealed record CatalogRead(string Method = "GET", CatalogScope Scope = CatalogScope.Complete);
+
+internal sealed record CatalogSnapshot(string Directory, ETag Version, long Bytes, CatalogScope Scope = CatalogScope.Complete)
 {
     internal void Delete() => DistributionFiles.TryCleanup(() => System.IO.Directory.Delete(Directory, recursive: true));
 }

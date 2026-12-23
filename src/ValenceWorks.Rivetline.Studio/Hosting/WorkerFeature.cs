@@ -82,20 +82,20 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
 
     internal static void MapLibrary(RouteGroupBuilder api, RouteGroupBuilder write)
     {
-        api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions()).WithMetadata(new CatalogRead());
+        api.MapGet("/contributions", (Workspace workspace) => workspace.Contributions()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         write.MapPost("/contributions/preview", (LocalContribution input, Workspace workspace, CancellationToken token) =>
             workspace.ContributionAsync(input, false, token));
         write.MapPost("/contributions", (LocalContribution input, Workspace workspace, CancellationToken token) =>
             workspace.ContributionAsync(input, true, token));
-        api.MapGet("/discovery", (Guid? reviewId, string? target, Workspace workspace) => workspace.Discovery(reviewId, target)).WithMetadata(new CatalogRead());
+        api.MapGet("/discovery", (Guid? reviewId, string? target, Workspace workspace) => workspace.Discovery(reviewId, target)).WithMetadata(new CatalogRead(Scope: CatalogScope.Packages));
         write.MapPost("/discovery/inspect", (DiscoveryRequest input, Workspace workspace, CancellationToken token) =>
             workspace.DiscoverPackageAsync(input, token));
-        api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings()).WithMetadata(new CatalogRead());
+        api.MapGet("/host-mappings", (Workspace workspace) => workspace.LocalMappings()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         write.MapPost("/host-mappings/preview", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
             workspace.PreviewMappingAsync(input, token));
         write.MapPost("/host-mappings", (LocalHostMapping input, Workspace workspace, CancellationToken token) =>
             workspace.PreviewMappingAsync(input, token, save: true));
-        api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities()).WithMetadata(new CatalogRead());
+        api.MapGet("/capabilities", (Workspace workspace) => workspace.LocalCapabilities()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         write.MapPost("/capabilities/preview", (LocalCapability input, Workspace workspace, CancellationToken token) =>
             workspace.PreviewCapabilityAsync(input, token));
         write.MapPost("/capabilities", (LocalCapability input, Workspace workspace, CancellationToken token) =>
@@ -106,7 +106,7 @@ public sealed class WorkerFeature(WebApplicationBuilder builder) : IStudioHost
             workspace.FeatureCapabilityAsync(input, true, token));
         api.MapGet("/capabilities/{key}/export", (string key, Workspace workspace, CancellationToken token) =>
             workspace.ExportCapabilityAsync(key, token));
-        api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets()).WithMetadata(new CatalogRead());
+        api.MapGet("/presets", (Workspace workspace) => workspace.LocalPresets()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         write.MapPost("/presets", (SavePreset request, Workspace workspace, CancellationToken token) =>
             workspace.SavePresetAsync(request, token));
         api.MapGet("/presets/{key}/export", (string key, Workspace workspace) =>
