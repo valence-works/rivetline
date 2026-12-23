@@ -24,7 +24,8 @@ switch (scenario)
         var digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("quartz"u8));
         var target = new TargetBuildReceipt("test", "linux/arm64", "", "", "", digest, "", "", []);
         var verifyTimeout = TimeSpan.FromSeconds(kind == "timeout" ? 2 : 15);
-        var verification = new DistributionBuilder().VerifyAsync(target, "test:tag", verifyTimeout, cancellation.Token);
+        var verifiedArchive = Path.GetFullPath(kind + ".tar");
+        var verification = new DistributionBuilder().VerifyAsync(target, "test:tag", verifyTimeout, verifiedArchive, cancellation.Token);
         if (kind == "cancel")
         {
             while (!File.Exists(started) && !verification.IsCompleted) await Task.Delay(20);
@@ -39,6 +40,7 @@ switch (scenario)
         catch (InvalidOperationException) when (kind is "missing" or "stopped" && verification.IsFaulted) { }
         catch (OperationCanceledException) when (kind == "cancel") { }
         catch (TimeoutException) when (kind == "timeout") { }
+        Check(File.Exists(verifiedArchive) == (kind == "healthy"), "Save the checked archive only on success");
         break;
 
     case "prepare":

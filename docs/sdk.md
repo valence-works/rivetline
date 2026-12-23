@@ -99,9 +99,10 @@ var result = await builder.BuildAsync(new DistributionBuildRequest(
     recipePath, outputDirectory, LockPath: lockPath, RequireLock: true)
     { Load = true, Tags = tags }, cancellationToken);
 var server = result.Receipt.Targets.Single(t => t.Name == "server");
-var imageId = await builder.VerifyAsync(server, tags["server"], TimeSpan.FromMinutes(2), cancellationToken);
+var imageId = await builder.VerifyAsync(server, tags["server"], TimeSpan.FromMinutes(2),
+    archivePath: "verified-server.tar", cancellationToken: cancellationToken);
 ```
 
-The check compares the loaded configuration digest and platform, then starts the immutable Docker image ID with networking disabled and pulls disabled. The image must declare a Docker health check that can succeed offline. A stopped container or missing check fails verification. Timeout and caller cancellation are distinct outcomes. Rivetline attempts to remove the container and its anonymous volumes on every exit. Use the returned image ID for subsequent export. The caller decides whether to publish.
+The check compares the loaded configuration digest and platform, then starts the immutable Docker image ID with networking disabled and pulls disabled. The image must declare a Docker health check that can succeed offline. A stopped container or missing check fails verification. Timeout and caller cancellation are distinct outcomes. Rivetline attempts to remove the container and its anonymous volumes on every exit. Omit `archivePath` to skip export. When supplied, it receives the exact archive checked against the receipt after health succeeds. A later change to the Docker tag cannot replace it. The caller decides whether to publish.
 
 For hosts that supply part of the NuGet dependency graph, see [host packages](recipe-and-lock.md#host-packages).

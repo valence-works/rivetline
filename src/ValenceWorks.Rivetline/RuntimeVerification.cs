@@ -6,8 +6,16 @@ public sealed partial class DistributionBuilder
     /// Check a local Docker tag against its build receipt, run the image with networking disabled and
     /// return the immutable Docker image ID after its health check passes. Does not publish the image.
     /// </summary>
+    public Task<string> VerifyAsync(TargetBuildReceipt target, string tag, TimeSpan timeout,
+        CancellationToken cancellationToken = default) =>
+        VerifyAsync(target, tag, timeout, null, cancellationToken);
+
+    /// <summary>
+    /// Optionally retain the exact Docker archive checked against the receipt after health succeeds.
+    /// The destination must be a new file. No mutable tag is read again after verification.
+    /// </summary>
     public async Task<string> VerifyAsync(TargetBuildReceipt target, string tag, TimeSpan timeout,
-        CancellationToken cancellationToken = default)
+        string? archivePath, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);
@@ -38,7 +46,11 @@ public sealed partial class DistributionBuilder
                     directory.FullName, token, true);
                 switch (state)
                 {
-                    case "true healthy": return parts[0];
+                    case "true healthy":
+                        token.ThrowIfCancellationRequested();
+                        if (archivePath is not null)
+                            File.Move(Path.Combine(directory.FullName, "import.tar"), archivePath);
+                        return parts[0];
                     case "true missing": throw new InvalidOperationException("The image must declare a Docker health check.");
                     case "true starting":
                     case "true unhealthy":
