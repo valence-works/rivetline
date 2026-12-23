@@ -139,7 +139,7 @@ Hosted Studio loads the Entitlements feature at startup. If its policy is missin
 
 - Each account can own up to five workspaces. Joining someone else's workspace uses no ownership slot.
 - Each workspace can have one queued or running build at a time and start up to three builds in a rolling 24-hour window. Failed and archived builds still count during that window.
-- The 2 GiB workspace catalog limit counts shared packages at every installed path, including ZIP and index overhead. Downloadable build artifacts are stored separately.
+- The 2 GiB workspace catalog limit counts shared packages at every installed path. Downloadable build artifacts are stored separately.
 
 Studio checks ownership while holding the account lock and checks build capacity while holding the workspace lock. It checks the catalog size before uploading a replacement. The [local hosting modes](studio.md#hosting-modes) omit Entitlements.
 
@@ -151,7 +151,7 @@ To speed up navigation, each Studio replica can reuse the extracted catalog for 
 
 When a workspace is larger than 4 MiB, Studio opens Recipes and the application library by reading the ZIP directory and the ranges containing metadata. It skips installed application bundles and their package archives. Composition reviews fetch the packages in the plan. Upgrade reviews do this for both versions. Custom host mappings can also require the full inventory for that host to check for conflicting or missing features. Studio verifies planned package hashes again on every review, even when it can reuse the files. Each range must match the same blob version. A cached set of files can serve a request only if it includes everything that request needs. Saves, downloads and builds still open a complete copy.
 
-Studio stores each distinct installed package once per workspace ZIP. A versioned index maps each SHA-512 digest to its installed paths. Two versions with the same package name and version but different bytes remain separate. When comparing catalogs, Studio can reuse verified bytes from the first version without fetching them again for the second. Restored paths are independent files. Publisher bundles stay byte-for-byte intact for download. This change is internal to cloud storage. Recipe locks, exported backups and local workspaces keep their existing formats.
+Studio stores each distinct installed package once per workspace ZIP. A versioned index maps each SHA-512 digest to its installed paths. Two versions with the same package name and version but different bytes remain separate. When comparing catalogs, Studio can reuse verified bytes from the first version without fetching them again for the second. Restored paths are independent files with their own Unix permission bits. Publisher bundles stay byte-for-byte intact for download. This change is internal to cloud storage. Recipe locks, exported backups and local workspaces keep their existing formats.
 
 The cache uses temporary disk space. Each replica retains up to eight idle catalogs totaling at most 1 GiB of extracted file content. Entries expire after three minutes without use and are swept every 30 seconds. Larger catalogs remain usable within the workspace limit and are extracted on demand.
 
@@ -159,7 +159,7 @@ The app prepares an immutable build input archive. It identifies the build in a 
 
 ### Upgrading and rolling back catalog storage
 
-The new web app reads both formats. On the next successful catalog write, it rebuilds the index from the complete workspace and drops unreferenced objects. Reads alone do not convert storage. Keep old writers offline once conversion begins.
+The new web app reads both formats. On the next successful catalog write, it rebuilds the index from the complete workspace and drops unreferenced objects. Reads and hosted build submissions do not convert storage. Near the workspace limit or when the index would exceed 16 MiB, Studio falls back to the original format so that a previously valid catalog still fits and rollback stays possible. Keep old writers offline once conversion begins.
 
 An operator can convert one workspace without editing a recipe. Run the following in the new cloud web container with the workspace GUID. Use `compact` for the upgrade. Before rolling back to a reader that only supports the original format, pause writes and use `expand` for each converted workspace.
 
@@ -168,7 +168,7 @@ dotnet ValenceWorks.Rivetline.Studio.dll rewrite-cloud-catalog "$WORKSPACE_ID" c
 dotnet ValenceWorks.Rivetline.Studio.dll rewrite-cloud-catalog "$WORKSPACE_ID" expand
 ```
 
-The command takes the workspace lock, restores the replacement into temporary storage and checks all paths and file hashes before uploading under the original ETag. Compaction skips a replacement that would not shrink the blob. Allow temporary disk for the expanded catalog and a second ZIP.
+The command takes the workspace lock, restores the replacement into temporary storage and checks paths, file hashes and Unix file permissions before uploading under the original ETag. Compaction skips a replacement that would not shrink the blob. Allow temporary disk for the expanded catalog and a second ZIP.
 
 ## Deploy
 

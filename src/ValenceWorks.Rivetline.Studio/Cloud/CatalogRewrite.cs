@@ -69,7 +69,9 @@ internal static class CatalogRewrite
         foreach (var path in Directory.EnumerateFileSystemEntries(catalog, "*", SearchOption.AllDirectories))
         {
             token.ThrowIfCancellationRequested();
-            result.Add(Path.GetRelativePath(catalog, path), Directory.Exists(path) ? "directory" : await CatalogContent.HashAsync(path, token));
+            var file = !Directory.Exists(path);
+            var mode = file && !OperatingSystem.IsWindows() ? File.GetUnixFileMode(path) : 0;
+            result.Add(Path.GetRelativePath(catalog, path), file ? $"{mode}:{await CatalogContent.HashAsync(path, token)}" : "directory");
         }
         return result;
     }

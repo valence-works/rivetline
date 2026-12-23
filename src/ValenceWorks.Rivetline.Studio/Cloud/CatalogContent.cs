@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
@@ -12,9 +13,9 @@ internal static class CatalogContent
     private const string Index = Prefix + "packages-v1.json";
     private const string Objects = Prefix + "sha512/";
     private const int IndexLimit = 16 * 1024 * 1024;
-    private sealed record ObjectPaths(string Hash, string[] Paths);
+    private sealed record ObjectPaths(string Hash, string[] Paths, int[]? Modes);
 
-    internal static bool IsPackage(string name) =>
+    private static bool IsPackage(string name) =>
         name.Split('/') is ["applications", var id, "application", "profile", "archives", _, ..] &&
         Guid.TryParseExact(id, "N", out _) && name.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase);
 
@@ -25,10 +26,27 @@ internal static class CatalogContent
     }
 
     // Return the bytes omitted by sharing, so quota checks still bound extraction.
-    internal static async Task<long> WriteAsync(string catalog, string destination, CancellationToken token)
+    internal static async Task<long> WriteAsync(string catalog, string destination, CancellationToken token,
+        long limit = Entitlements.PreviewEntitlements.CatalogLimit)
+    {
+        var indexed = await WriteIndexedAsync(catalog, destination, token);
+        // Keep enough room to expand back to the original format. Near the limit,
+        // measure and use the actual legacy ZIP instead of rejecting a valid write.
+        if (indexed is { } size && new FileInfo(destination).Length + size.Shared + size.Headers <= limit)
+            return size.Shared;
+        File.Delete(destination);
+        await ZipFile.CreateFromDirectoryAsync(catalog, destination, CompressionLevel.NoCompression, false, token);
+        if (new FileInfo(destination).Length > limit) throw new IOException("The workspace has reached its storage limit.");
+        return 0;
+    }
+
+    private static async Task<(long Shared, long Headers)?> WriteIndexedAsync(string catalog, string destination, CancellationToken token)
     {
         var packages = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         long shared = 0;
+        // Upper bound for the extra ZIP64 end records and both headers per
+        // restored path. Existing non-package entries are already counted.
+        long headers = 98;
         using var zip = ZipFile.Open(destination, ZipArchiveMode.Create);
         foreach (var file in Directory.EnumerateFileSystemEntries(catalog, "*", SearchOption.AllDirectories))
         {
@@ -42,6 +60,7 @@ internal static class CatalogContent
             }
             else if (IsPackage(name))
             {
+                headers += 76 + 2L * Encoding.UTF8.GetByteCount(name);
                 var hash = await HashAsync(file, token);
                 if (!packages.TryGetValue(hash, out var paths)) packages.Add(hash, paths = []);
                 else shared += new FileInfo(file).Length;
@@ -49,22 +68,30 @@ internal static class CatalogContent
             }
             else await zip.CreateEntryFromFileAsync(file, name, CompressionLevel.NoCompression, token);
         }
-        if (packages.Count == 0) return 0;
+        if (packages.Count == 0) return (0, 0);
 
         // Put shared bytes together, then group version-specific bytes by application
         // so an upgrade can skip the shared region without reading through it.
-        var index = packages.Select(p => new ObjectPaths(p.Key, p.Value.ToArray()))
+        int[]? Modes(List<string> paths)
+        {
+            if (OperatingSystem.IsWindows() || paths.Count == 1) return null;
+            var modes = new int[paths.Count];
+            for (var i = 0; i < paths.Count; i++)
+                modes[i] = (int)File.GetUnixFileMode(Path.Combine(catalog, paths[i])) & 0x1ff;
+            return modes;
+        }
+        var index = packages.Select(p => new ObjectPaths(p.Key, p.Value.ToArray(), Modes(p.Value)))
             .OrderByDescending(p => p.Paths.Length > 1).ThenBy(p => p.Paths[0], StringComparer.Ordinal).ToArray();
         foreach (var item in index)
             await zip.CreateEntryFromFileAsync(Path.Combine(catalog, item.Paths[0]), Objects + item.Hash, CompressionLevel.NoCompression, token);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(index);
-        if (bytes.Length > IndexLimit) throw new InvalidDataException("The catalog package index is too large.");
+        if (bytes.Length > IndexLimit) return null;
         await using var output = await zip.CreateEntry(Index, CompressionLevel.NoCompression).OpenAsync(token);
         await output.WriteAsync(bytes, token);
-        return shared;
+        return (shared, headers);
     }
 
-    internal sealed record Entry(string Name, long Length, string[] Paths, string? Hash = null);
+    internal sealed record Entry(string Name, long Length, string[] Paths, string? Hash = null, int[]? Modes = null);
 
     internal static async Task<Entry[]> ReadAsync(ZipArchive zip, CancellationToken token)
     {
@@ -95,10 +122,12 @@ internal static class CatalogContent
         {
             if (item?.Hash is not { Length: 128 } || !item.Hash.All(char.IsAsciiHexDigitLower) ||
                 item.Paths is not { Length: > 0 } || !objects.Remove(Objects + item.Hash, out var entry)) throw InvalidIndex();
+            if (item.Modes is { } modes && (modes.Length != item.Paths.Length || modes.Any(mode => mode is < 0 or > 511)))
+                throw InvalidIndex();
             foreach (var path in item.Paths)
                 if (path is null || !IsPackage(path) || path.Contains('\\') || path.Split('/').Any(s => s is "" or "." or "..") ||
                     !names.Add(path)) throw InvalidIndex();
-            result.Add(new(entry.FullName, entry.Length, item.Paths, item.Hash));
+            result.Add(new(entry.FullName, entry.Length, item.Paths, item.Hash, item.Modes));
         }
         if (objects.Count != 0) throw InvalidIndex();
         // Reject unbounded fan-out before creating any files, even for partial reads.

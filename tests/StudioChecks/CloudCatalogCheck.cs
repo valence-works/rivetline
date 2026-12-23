@@ -126,9 +126,25 @@ internal static class CloudCatalogCheck
         var a = Add(1);
         var b = Add(1);
         var c = Add(2);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Path.Combine(catalog, a), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.SetUnixFileMode(Path.Combine(catalog, b), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         using var original = new MemoryStream();
         ZipFile.CreateFromDirectory(catalog, original, CompressionLevel.NoCompression, false);
         store.Written = original.ToArray();
+        // An existing workspace just at its limit still fits after a normal save.
+        var boundary = Path.Combine(folder, "boundary.zip");
+        Check(await CatalogContent.WriteAsync(catalog, boundary, default, original.Length) == 0);
+        Check(new FileInfo(boundary).Length == original.Length);
+        File.Delete(boundary);
+        try
+        {
+            await CatalogContent.WriteAsync(catalog, boundary, default, original.Length - 1);
+            throw new Exception("A catalog too large for rollback was accepted.");
+        }
+        catch (IOException) { }
         await files.RewriteAsync(workspace, true, default);
         Check(store.Version == 2 && store.Written.Length < original.Length);
         var compact = store.Written;
@@ -140,7 +156,10 @@ internal static class CloudCatalogCheck
             Check(restored.Entries.Count == 3 && store.Version == 3);
             foreach (var name in new[] { a, b, c })
             {
-                using var input = restored.GetEntry(name)!.Open();
+                var entry = restored.GetEntry(name)!;
+                if (!OperatingSystem.IsWindows())
+                    Check(((entry.ExternalAttributes >> 16) & 511) == (int)File.GetUnixFileMode(Path.Combine(catalog, name)));
+                using var input = entry.Open();
                 var bytes = new byte[16384];
                 input.ReadExactly(bytes);
                 Check(bytes.SequenceEqual(File.ReadAllBytes(Path.Combine(catalog, name))));
@@ -221,6 +240,7 @@ internal static class CloudCatalogCheck
         app.MapGet("/api/w/{workspaceId:guid}/test-summary", Inspect)
             .WithMetadata(routes.Single(route => route.RoutePattern.RawText!.EndsWith("/workspace-summary"))
                 .Metadata.GetMetadata<CatalogRead>()!);
+        app.MapPost("/api/w/{workspaceId:guid}/test-staging", Inspect).WithMetadata(new TransientCatalog());
         var upgrade = routes.Single(route => route.RoutePattern.RawText!.Contains("/upgrades/"));
         var current = Guid.NewGuid();
         var next = Guid.NewGuid();
@@ -363,6 +383,11 @@ internal static class CloudCatalogCheck
         store.RejectRange = false;
         Check((await http.GetFromJsonAsync<string[]>("test-upgrade"))!.SequenceEqual([other, "marker"]));
 
+        // A staged job gets a complete copy but cannot trigger a conversion or upload.
+        var version = store.Version;
+        var staged = (await http.PostAsync("test-staging", null)).EnsureSuccessStatusCode();
+        Check((await staged.Content.ReadFromJsonAsync<string[]>())!.Contains(bundle) && store.Version == version);
+
         // A write after a partial read must still carry both payloads through the real upload.
         (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
         using var saved = new ZipArchive(new MemoryStream(store.Written));
@@ -394,9 +419,11 @@ internal static class CloudCatalogCheck
         using var dense = new MemoryStream();
         using (var zip = new ZipArchive(dense, ZipArchiveMode.Create, leaveOpen: true))
         {
+            byte value = 0;
             foreach (var name in parts.Append(unused))
             {
                 using var output = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+                data[0] = ++value;
                 output.Write(data, 0, 256 * 1024);
             }
         }
@@ -412,6 +439,13 @@ internal static class CloudCatalogCheck
         var transferred = store.RangeBytes;
         (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
         Check(store.RangeBytes == transferred);
+
+        // Repeat the parallel read against indexed objects after a real save.
+        (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
+        using (var indexed = new ZipArchive(new MemoryStream(store.Written)))
+            Check(indexed.Entries.Count(e => e.FullName.StartsWith(".rivetline/sha512/")) == 65);
+        var indexedPlan = (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
+        Check((await indexedPlan.Content.ReadFromJsonAsync<string[]>())!.Where(n => n.EndsWith(".nupkg")).SequenceEqual(parts.Order()));
 
         using var malformed = new MemoryStream();
         using (var zip = new ZipArchive(malformed, ZipArchiveMode.Create, leaveOpen: true))

@@ -6,6 +6,10 @@ using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
+// These POSTs stage inputs or change database records. Keep their temporary
+// directory isolated and never upload it after committing the operation.
+internal sealed record TransientCatalog;
+
 internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements) : IDisposable
 {
     private readonly CatalogReadCache reads = new(TimeProvider.System);
@@ -73,7 +77,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                 packages = new CatalogPackages(blob, cached.Version, catalog);
                 context.Items[typeof(CatalogPackages)] = packages;
             }
-            if (!read && HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
+            if (!read && HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<TransientCatalog>() is null)
             {
                 context.Response.OnStarting(async () =>
                 {

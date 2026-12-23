@@ -92,8 +92,9 @@ internal static class CatalogArchive
                 ? item.Paths.Select(Destination).FirstOrDefault(File.Exists) : null;
             if (existing is not null && await CatalogContent.HashAsync(existing, token) != item.Hash)
                 throw new InvalidDataException("Cached package content changed.");
-            foreach (var name in item.Paths)
+            for (var i = 0; i < item.Paths.Length; i++)
             {
+                var name = item.Paths[i];
                 if (requested is not null && !requested.Contains(name)) continue;
                 var path = Destination(name);
                 if (Path.EndsInDirectorySeparator(path))
@@ -112,6 +113,8 @@ internal static class CatalogArchive
                     existing = path;
                 }
                 else File.Copy(existing, path);
+                if (item.Modes is { } modes && !OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(path, (UnixFileMode)modes[i]);
                 bytes += item.Length;
             }
         }
