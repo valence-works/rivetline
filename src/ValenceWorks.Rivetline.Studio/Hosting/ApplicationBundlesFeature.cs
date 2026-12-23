@@ -11,6 +11,12 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
     public void MapEndpoints(RouteGroupBuilder api)
     {
         MapHosts(api);
+        MapCatalog(api.MapGroup("/application-bundles"));
+        api.MapPost("/application-bundles/compare", (HttpContext context, Workspace workspace, CancellationToken token) =>
+        {
+            CoreFeature.ConfigureBackupTransfer(context);
+            return workspace.CompareLocalCatalogAsync(context.Request.Body, token);
+        });
         api.MapGet("/application-bundles", (Workspace workspace) => workspace.BundleStatus());
         api.MapPost("/application-bundles/hosts", (HostLookup request, Workspace workspace) =>
             workspace.MatchHosts(request.Reference));
@@ -36,6 +42,14 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
             workspace.FinishApplicationAsync(request, install: true, token));
         api.MapPost("/application-bundles/discard", (BundleConfirmation request, Workspace workspace, CancellationToken token) =>
             workspace.FinishApplicationAsync(request, install: false, token));
+    }
+
+    internal static void MapCatalog(RouteGroupBuilder bundles)
+    {
+        bundles.MapGet("/catalog", (Guid? key, Workspace workspace) => workspace.CatalogInputs(key));
+        bundles.MapGet("/updates", (Guid? key, string target, Guid sourceId, bool? prerelease, string? prefix,
+            Workspace workspace, CancellationToken token) =>
+            workspace.CheckCatalogAsync(key, target, sourceId, prerelease == true, prefix, token));
     }
 
     internal static void MapHosts(RouteGroupBuilder api)

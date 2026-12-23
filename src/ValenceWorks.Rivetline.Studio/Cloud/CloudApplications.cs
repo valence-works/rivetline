@@ -124,9 +124,9 @@ internal sealed partial class Workspace
         return result;
     }
 
-    internal async Task<object> ReviewCloudExportAsync(Guid id, CancellationToken token)
+    internal async Task<object> ReviewCloudExportAsync(Guid id, CancellationToken token, Guid? from = null)
     {
-        var result = await ReviewExportAsync(id, token);
+        var result = await ReviewExportAsync(id, token, from);
         File.Copy(Path.Combine(ExportDirectory, id.ToString("N"), "design.json"), Path.Combine(ReviewDirectoryPath, "design.json"));
         return result;
     }

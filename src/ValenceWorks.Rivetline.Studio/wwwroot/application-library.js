@@ -28,6 +28,8 @@ export async function applicationLibrary(ui, current, page, info, describe) {
       p(summary.variants[0].targets.map(t => t.name).join(' · ') + ' · Linux AMD64', 'hint'),
       node('details', { class: 'bundle-hosts' }, node('summary', {}, 'Templates and build inputs'), describe(summary, true)),
       actions(archived ? null : create(key), archived ? null : open(key),
+        applicationOwner && !archived && info.plannerRevision && !info.pending
+          ? link('Check for updates', '#/applications/upgrades?from=' + key, 'button') : null,
         applicationOwner && editable && !archived ? link('Create new version', '#/applications/design?from=' + key, 'button') : null,
         applicationOwner ? link('Download bundle', apiUrl(route + '/download'), 'button') : null,
         applicationOwner ? archive : null));

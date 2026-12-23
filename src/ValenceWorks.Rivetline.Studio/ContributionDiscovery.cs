@@ -150,6 +150,16 @@ internal sealed partial class Workspace
     private PackageArchive[] BaselinePackages() => PilotDocument("preset")["targets"]!.AsArray()
         .Single(t => (string?)t!["id"] == App.Primary)!["packages"]!.Deserialize<PackageArchive[]>(Json)!;
 
+    private string VerifiedArchivePath(PackageArchive pkg, string feed, string targetId)
+    {
+        var name = new PackageSelection(pkg.Id, pkg.Version).FileName;
+        if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
+        var path = Path.Combine(pilot, feed, name);
+        if (HashPackage(path) != "sha512:" + pkg.Sha512)
+            throw new ArgumentException($"Restore the pinned {pkg.Id} archive for {targetId}.");
+        return path;
+    }
+
     internal FeatureInventory Discovery(Guid? reviewId, string? targetId = null)
     {
         targetId ??= App.Primary;
@@ -165,11 +175,7 @@ internal sealed partial class Workspace
         var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
         foreach (var pkg in staged)
         {
-            var name = new PackageSelection(pkg.Id, pkg.Version).FileName;
-            if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
-            var path = Path.Combine(pilot, feed, name);
-            if (HashPackage(path) != "sha512:" + pkg.Sha512)
-                throw new ArgumentException($"Restore the pinned {pkg.Id} archive for {targetId}.");
+            var path = VerifiedArchivePath(pkg, feed, targetId);
             packages.Add(InspectArchive(pkg, path, options: options));
         }
         string? graphSha256 = null;

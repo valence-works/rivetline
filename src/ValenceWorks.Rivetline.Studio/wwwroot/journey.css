@@ -337,3 +337,11 @@ button.move-template { font-size: 1.1rem; width: 2rem; padding: .2rem; }
   .image-switch > :is(button, span) { flex: 1 1 8rem; }
   .image-heading > h2 { min-width: 0; flex: 1; }
 }
+
+.catalog-host { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.catalog-host h3 { margin: 0; }
+.catalog-host, .catalog-check, .catalog-rows { min-width: 0; overflow-wrap: anywhere; }
+.catalog-rows { max-height: 19rem; overflow: auto; padding: .3rem .6rem; }
+.catalog-row, .catalog-rows .check { padding-block: .6rem; border-bottom: 1px solid var(--line); }
+.catalog-row p, .catalog-check p { margin: 0; }
+.catalog-check .bundle-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }

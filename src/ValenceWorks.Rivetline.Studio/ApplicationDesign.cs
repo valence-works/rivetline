@@ -14,7 +14,7 @@ internal sealed record MappedContribution(string Title, string Target, string[] 
 
 internal sealed partial class Workspace
 {
-    internal async Task<object> ReviewExportAsync(Guid id, CancellationToken token)
+    internal async Task<object> ReviewExportAsync(Guid id, CancellationToken token, Guid? from = null)
     {
         FileStream input;
         lock (edits)
@@ -22,7 +22,7 @@ internal sealed partial class Workspace
             if (preparedApplication?.Id != id) throw new ArgumentException("Review the current export first.");
             input = File.Open(preparedApplication.Path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         }
-        await using (input) return await ReviewApplicationAsync(input, token);
+        await using (input) return await ReviewApplicationAsync(input, token, from);
     }
 
     internal Task<object> CreateApplicationAsync(ApplicationDesign draft, CancellationToken token, GitRecipes? git = null) =>

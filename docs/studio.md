@@ -242,6 +242,12 @@ Check the contexts, packages and configuration for private material before shari
 
 A worker supports one application. A mounted profile or existing application definitions prevent replacement. Use another clean workspace for a different application. Keep the application ZIP alongside your workspace backups. To move workspaces, install the same application first, then import the backup. The backup carries user selections and definitions separately from the application files.
 
+### Compare a catalog update locally
+
+After installing a bundle, open **Application → Check for updates**. Choose a trusted feed per host and review the package IDs before selecting **Check versions**. Only those IDs are sent to the chosen feed. Use **Include prereleases** for preview packages. Version checks are optional and do not change the installed package set.
+
+Use **Compare bundle** to check a newer ZIP for the same application ID. Studio verifies the candidate in a temporary workspace. Review package and dependency changes, CShells features, capability grouping hints and mappings per host. For example, a Nuplane package update can add a grouping hint while the enabled CShells features stay the same. Verify the ZIP digest with the publisher before trying the new version on a separate clean worker. The original workspace stays on its installed release. [Hosted workspaces](studio-cloud.md#review-a-catalog-upgrade) can keep both versions side by side.
+
 ### Prepare a generic local worker
 
 The operator supplies the trusted Keelchart planner once. Use a published CLI from a reviewed ACS checkout matching the revision required by the publisher. The planner mount contains only `cli/` and `revision`. The application ZIP cannot install or replace the planner. The local worker uses the same planner for imported and mounted profiles.

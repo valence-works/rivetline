@@ -1,3 +1,4 @@
+import { catalogComparison, catalogUpgrades } from './catalog-upgrades.js';
 import { catalogCheck } from './feature-dependencies.js';
 import { applicationLibrary } from './application-library.js';
 import { applicationDesigner } from './application-designer.js';
@@ -51,12 +52,35 @@ export async function applicationBundles(ui, current, creating) {
 
   function review({ summary, confirmation }) {
     const trust = node('input', { type: 'checkbox' });
-    const submit = button('Install application', () => finish(true), 'primary');
+    const submit = button(confirmation.previous ? 'Install alongside existing version' : 'Install application', () => finish(true), 'primary');
     const cancel = button('Discard', () => finish(false));
-    submit.disabled = true;
-    trust.onchange = () => { submit.disabled = !trust.checked; };
+    const changes = node('div');
+    let ready = !confirmation.previous;
+    let finishing = false;
+    function controls() {
+      cancel.disabled = finishing;
+      trust.disabled = !ready || finishing;
+      submit.disabled = trust.disabled || !trust.checked;
+    }
+    async function compare() {
+      controls();
+      changes.replaceChildren(p('Comparing the installed catalog and the reviewed bundle…'));
+      try {
+        const result = await api(path + '/comparison?review=' + confirmation.review);
+        if (!current()) return;
+        changes.replaceChildren(catalogComparison(ui, result));
+        ready = true;
+        controls();
+      } catch (e) {
+        changes.replaceChildren(p(e.message, 'form-error'), button('Retry comparison', compare));
+      }
+    }
+    if (confirmation.previous) compare();
+    controls();
+    trust.onchange = controls;
     async function finish(install) {
-      cancel.disabled = submit.disabled = trust.disabled = true;
+      finishing = true;
+      controls();
       error.textContent = '';
       try {
         const result = await api(path + (install ? '/install' : '/discard'), confirmation);
@@ -64,12 +88,13 @@ export async function applicationBundles(ui, current, creating) {
         if (current()) await navigate('#/applications', install ? summary.name + ' is ready. Choose a template to create your first recipe.' : '');
       } catch (failure) {
         error.textContent = failure.message;
-        cancel.disabled = trust.disabled = false;
-        submit.disabled = !trust.checked;
+        finishing = false;
+        controls();
       }
     }
-    page.replaceChildren(title('Review application', 'Studio checked the files and planned each host. Review what this workspace will gain.'),
-      describe(summary, false),
+    page.replaceChildren(title(confirmation.previous ? 'Review catalog upgrade' : 'Review application', summary.name + ' · Studio checked the files and planned each host.'),
+      changes, confirmation.previous ? node('details', { class: 'bundle-hosts' },
+        node('summary', {}, 'New catalog details and ZIP digest'), describe(summary, false)) : describe(summary, false),
       node('label', { class: 'check' }, trust, cloud ? 'I trust this application and its package sources.' : 'I trust this publisher and its build files. Studio supports one application per workspace.'),
       p('File checks confirm integrity. Verify the ZIP digest with the publisher if you are unsure of its origin.', 'hint'),
       error, actions(submit, cancel));
@@ -78,9 +103,20 @@ export async function applicationBundles(ui, current, creating) {
   }
 
   if (cloud && (!state.settings.applicationOwner || !info.plannerRevision ||
-    !['design', 'import', 'review'].includes(creating) || creating === 'review' && !info.pending))
+    !['design', 'import', 'review', 'upgrades'].includes(creating) || creating === 'review' && !info.pending))
     return applicationLibrary(ui, current, page, info, describe);
 
+  if (creating === 'upgrades' && info.pending) return review(info.pending);
+  if (creating === 'upgrades') {
+    const edit = async (design, changes) => {
+      ui.upgradeChanges = changes;
+      ui.design = design;
+      ui.upgradeFrom = ui.from;
+      ui.hosts = (await api('/host-definitions')).filter(item => !item.archived);
+      if (current()) applicationDesigner(ui, current, page, describe, review, true);
+    };
+    return catalogUpgrades(ui, current, page, info, edit, review, describe);
+  }
   if (creating === 'design') {
     if (cloud && ui.from) ui.design = await api('/applications/' + encodeURIComponent(ui.from) + '/design');
     ui.hosts = (await api('/host-definitions')).filter(item => !item.archived);
@@ -94,7 +130,7 @@ export async function applicationBundles(ui, current, creating) {
 
   if (info.installed || info.mounted) {
     page.append(title('Application', info.mounted ? 'Your worker operator manages this application.' : 'These templates and capabilities are available in this workspace.'));
-    if (info.installed) page.append(describe(info.installed, true));
+    if (info.installed) page.append(actions(link('Check for updates', '#/applications/upgrades', 'button')), describe(info.installed, true));
     else if (info.ready) page.append(panel(state.settings.application.name, p(state.settings.application.description)));
     page.append(info.ready ? steps() : setup());
     return;

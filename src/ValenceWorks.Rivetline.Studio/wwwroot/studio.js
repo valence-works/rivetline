@@ -2248,7 +2248,7 @@ async function route() {
     }
     if (section === 'applications') {
       if (!settings.applicationBundles && !settings.applicationLibrary) return navigate('#/recipes');
-      breadcrumbs(section, id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : id === 'design' ? 'Design application' : null);
+      breadcrumbs(section, id === 'upgrades' ? 'Catalog upgrades' : id === 'new' ? 'Create bundle' : id === 'create' ? 'Create application' : id === 'design' ? 'Design application' : null);
       return await applicationBundles({ ...registryUi, link, primaryLink, browsePackages, definitions,
         from: locationUrl.searchParams.get('from'), requestedHost: locationUrl.searchParams.get('host') }, () => token === pageChange, id);
     }

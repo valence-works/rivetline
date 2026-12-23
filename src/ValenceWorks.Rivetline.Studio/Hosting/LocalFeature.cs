@@ -44,7 +44,7 @@ public sealed class LocalFeature(WebApplicationBuilder builder) : IStudioHost
             }
 
             var largeTransfer = request.Path == "/api/workspace-backup" || request.Path == "/api/application-bundles/review" ||
-                request.Path == "/api/application-bundles/prepare" || request.Path.StartsWithSegments("/api/application-bundles/download");
+                request.Path == "/api/application-bundles/compare" || request.Path == "/api/application-bundles/prepare" || request.Path.StartsWithSegments("/api/application-bundles/download");
             if (largeTransfer)
                 CoreFeature.ConfigureBackupTransfer(context);
             using var target = new HttpRequestMessage(new HttpMethod(request.Method),
