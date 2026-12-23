@@ -39,6 +39,7 @@ internal static class CloudApplicationCheck
         Open().SaveDefinition(null, definition);
         Check(Open().SavedHosts().Length == 1 && access.Open(Guid.NewGuid(), null).SavedHosts().Length == 0);
         Console.WriteLine("Passed Cloud host policy, owner and workspace boundaries.");
+        CheckUpgradeReferences();
         if (string.IsNullOrEmpty(profile)) return;
         Check(Document(access.Open(workspace, null, application: "foundation").Settings).GetProperty("application").ValueKind == JsonValueKind.Object);
 
@@ -164,6 +165,25 @@ internal static class CloudApplicationCheck
             }
         }
         finally { root.Delete(true); }
+    }
+
+    private static void CheckUpgradeReferences()
+    {
+        var selected = new Composition("base", true);
+        var original = (Id: "catalog/capability", Title: "Scheduling");
+        var reordered = (original.Id, "Reports");
+        var setting = new FeatureSetting("Timer", "Enabled", true);
+        Workspace.CheckUpgradeReference(selected, original, original, null, null);
+        Reject(() => Workspace.CheckUpgradeReference(selected, original, reordered, null, null));
+        Reject(() => Workspace.CheckUpgradeReference(selected, original, ("other", original.Title), null, null));
+        var overridden = selected with { IncludeReference = false, SettingOverride = false };
+        Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Value = false });
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, reordered, setting, setting));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, null));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Feature = "Cron" }));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Name = "Visible" }));
+        Workspace.CheckUpgradeReference(selected with { IncludeReference = false }, original, reordered, null, null);
+        Console.WriteLine("Passed primary capability and setting identity checks for recipe upgrades.");
     }
 
     // Two publisher ZIPs, using the same operator planner and approved bases as the test profile.

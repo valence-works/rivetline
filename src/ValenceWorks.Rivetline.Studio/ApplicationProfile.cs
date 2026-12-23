@@ -82,13 +82,18 @@ internal sealed partial class Workspace
     {
         if (!PilotReady) return null;
         var primary = PrimaryRecipe;
-        var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
-        var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
         return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.PrimaryTarget, App.Baseline, App.Reference,
             App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
             images = FoundationRecipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
-            primary.TargetFramework, title = (string)capability["title"]!, readinessTarget = App.Readiness?.Target,
+            primary.TargetFramework, title = ReferenceCapability().Title, readinessTarget = App.Readiness?.Target,
             setting = ReferenceSetting()?["name"] };
+    }
+
+    private (string Id, string Title) ReferenceCapability()
+    {
+        var capabilityId = (string)PilotDocument(App.Reference)["capabilities"]!.AsArray().Single()!;
+        var capability = PilotDocument("catalog")["capabilities"]!.AsArray().Single(c => (string?)c!["id"] == capabilityId)!;
+        return (capabilityId, (string)capability["title"]!);
     }
 
     private JsonNode? ReferenceSetting(string? compositionRoot = null)

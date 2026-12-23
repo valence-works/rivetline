@@ -33,6 +33,18 @@ internal sealed partial class Workspace
             registryBases: registryBases, connectionOwner: connectionOwner);
     }
 
+    // A publisher can reuse the same reference ID for a different first capability.
+    // The primary setting override is also positional. Never retarget either silently.
+    internal static void CheckUpgradeReference(Composition source, (string Id, string Title) current,
+        (string Id, string Title) proposed, FeatureSetting? setting, FeatureSetting? replacement)
+    {
+        if ((source.IncludeReference || source.SettingOverride.HasValue) && current != proposed)
+            throw new ArgumentException($"Cannot safely match the primary capability “{current.Title}”. Choose another version or recreate the selection there.");
+        if (source.SettingOverride.HasValue && (setting is null || replacement is null ||
+            setting.Feature != replacement.Feature || setting.Name != replacement.Name))
+            throw new ArgumentException("The overridden feature setting changed. Reset the override or configure it in a new recipe there.");
+    }
+
     // Recipes store the full selection. Preserve overrides, replacing only the declaration pins.
     // Designer IDs may be positional, so a matching ID with a different name needs manual review.
     private Composition Rebind(Composition source, Workspace destination)
@@ -47,6 +59,9 @@ internal sealed partial class Workspace
         }
         if (App.Primary != destination.App.Primary || !App.Targets.Keys.ToHashSet().SetEquals(destination.App.Targets.Keys))
             throw new ArgumentException("The image targets changed. Create a recipe in the new version and review its host assignments.");
+        if (source.IncludeReference || source.SettingOverride.HasValue)
+            CheckUpgradeReference(source, ReferenceCapability(), destination.ReferenceCapability(),
+                ReferenceSetting()?.Deserialize<FeatureSetting>(Json), destination.ReferenceSetting()?.Deserialize<FeatureSetting>(Json));
         var preset = source.LocalPreset is { } key ? ExportPreset(key).Presets[^1] : null;
         var capabilities = destination.LocalCapabilities();
         return source with
@@ -76,7 +91,7 @@ internal sealed partial class Workspace
         }).ToArray();
         var preset = intent.LocalPreset is { } key ? ExportPreset(key).Presets[^1] : null;
         return new(active.Bundle!.Summary.Version, preset is null ? App.Name : $"{preset.Name} · v{preset.Version}",
-            [.. intent.IncludeReference ? new[] { App.Capability } : Array.Empty<string>(),
+            [.. intent.IncludeReference ? new[] { ReferenceCapability().Title } : Array.Empty<string>(),
              .. (intent.Capabilities ?? []).Select(c => $"{c.Title} · v{c.Version}")],
             intent.HostMapping is { } mapping ? $"{mapping.Name} · v{mapping.Version}" : null, hosts);
     }
