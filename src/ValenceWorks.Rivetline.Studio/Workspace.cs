@@ -64,6 +64,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         applicationKey = SelectedApplication,
         applicationLabel = cloudLibrary && active.Bundle?.Summary is { } summary ? $"{summary.Name} · v{summary.Version}" : null,
         applicationOwner = cloudLibrary && canManageTemplates,
+        recipeUpgrades = UpgradeDestinations(),
         customApplication = IsCloudApplication,
         templates = TemplateSettings(),
         cloudConnections = hostedWorkspace,

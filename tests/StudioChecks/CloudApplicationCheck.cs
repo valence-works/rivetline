@@ -39,6 +39,7 @@ internal static class CloudApplicationCheck
         Open().SaveDefinition(null, definition);
         Check(Open().SavedHosts().Length == 1 && access.Open(Guid.NewGuid(), null).SavedHosts().Length == 0);
         Console.WriteLine("Passed Cloud host policy, owner and workspace boundaries.");
+        CheckUpgradeReferences();
         if (string.IsNullOrEmpty(profile)) return;
         Check(Document(access.Open(workspace, null, application: "foundation").Settings).GetProperty("application").ValueKind == JsonValueKind.Object);
 
@@ -129,6 +130,18 @@ internal static class CloudApplicationCheck
             var review = await Open(first).ReviewCompositionAsync(intent, default);
             var saved = Open(first).Create(new("All orders", "linux/amd64", false, Composition: intent with { Approval = review.Digest }));
             Check(Open(second).Editions().Count == 0 && Open(third).Editions().Count == 0 && Open().Editions().Count == 0);
+            Check(Open(first).UpgradeDestinations().Single().Key == third);
+            var member = access.Open(workspace, null, false, first.ToString());
+            Check(member.UpgradeDestinations().Length == 0);
+            Reject(() => member.ReviewUpgradeAsync(saved.Id, third, default).GetAwaiter().GetResult());
+            Reject(() => Open(first).ReviewUpgradeAsync(saved.Id, second, default).GetAwaiter().GetResult());
+            var comparison = await Open(first).ReviewUpgradeAsync(saved.Id, third, default);
+            Check(comparison.After.Hosts.Single().Id == "api");
+            var copy = await Open(first).SaveUpgradeAsync(saved.Id, third, new(saved.Name, comparison.Review), default);
+            Check(copy.Composition is { IncludeReference: true, Approval: null } && Open(third).GetEdition(copy.Id).Name == saved.Name);
+            Check(Open(first).GetEdition(saved.Id).Composition!.Approval == review.Digest);
+            Reject(() => Open(first).SaveUpgradeAsync(saved.Id, third, new(saved.Name, comparison.Review), default).GetAwaiter().GetResult());
+            Check(Open(third).Editions().Count == 1);
             Open().ArchiveApplication(first, true);
             Reject(() => Open(first));
             Reject(() => Open().CatalogInputs(first));
@@ -152,6 +165,25 @@ internal static class CloudApplicationCheck
             }
         }
         finally { root.Delete(true); }
+    }
+
+    private static void CheckUpgradeReferences()
+    {
+        var selected = new Composition("base", true);
+        var original = (Id: "catalog/capability", Title: "Scheduling");
+        var reordered = (original.Id, "Reports");
+        var setting = new FeatureSetting("Timer", "Enabled", true);
+        Workspace.CheckUpgradeReference(selected, original, original, null, null);
+        Reject(() => Workspace.CheckUpgradeReference(selected, original, reordered, null, null));
+        Reject(() => Workspace.CheckUpgradeReference(selected, original, ("other", original.Title), null, null));
+        var overridden = selected with { IncludeReference = false, SettingOverride = false };
+        Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Value = false });
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, reordered, setting, setting));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, null));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Feature = "Cron" }));
+        Reject(() => Workspace.CheckUpgradeReference(overridden, original, original, setting, setting with { Name = "Visible" }));
+        Workspace.CheckUpgradeReference(selected with { IncludeReference = false }, original, reordered, null, null);
+        Console.WriteLine("Passed primary capability and setting identity checks for recipe upgrades.");
     }
 
     // Two publisher ZIPs, using the same operator planner and approved bases as the test profile.
@@ -184,6 +216,39 @@ internal static class CloudApplicationCheck
         Check(Document(reopened.GetEdition(saved.Id)).GetRawText() == snapshot);
         Check((await reopened.ReviewCompositionAsync(intent, default)).Digest == approval);
         Console.WriteLine("Passed side-by-side publisher upgrade, exact comparison, recipe and approval preservation.");
+        var target = pending.Review;
+        var destination = Open(target);
+        Check(reopened.UpgradeDestinations().Single().Key == target && destination.UpgradeDestinations().Length == 0);
+        var preview = await reopened.ReviewUpgradeAsync(saved.Id, target, default);
+        Check(preview.After.Hosts.Length == preview.Before.Hosts.Length && destination.Editions().Count == 0);
+        var copy = await reopened.SaveUpgradeAsync(saved.Id, target, new(saved.Name, preview.Review), default);
+        Check(copy.Id != saved.Id && copy.Composition is { Approval: null });
+        Check(Document(Open(original.Review).GetEdition(saved.Id)).GetRawText() == snapshot);
+        Check((await Open(target).ReviewCompositionAsync(copy.Composition!, default)).Digest != approval);
+        var preset = reopened.LocalPresets().FirstOrDefault(p => p.Composition.Capabilities is { Length: > 0 });
+        if (preset is not null)
+        {
+            var customized = reopened.Create(new("Selected capabilities", "linux/amd64", false, Composition: preset.Composition));
+            var comparison = await reopened.ReviewUpgradeAsync(customized.Id, target, default);
+            Check(comparison.Before.Preset == $"{preset.Definition.Name} · v{preset.Definition.Version}");
+            Check(comparison.After.Capabilities.Length == preset.Composition.Capabilities!.Length +
+                (preset.Composition.IncludeReference ? 1 : 0));
+            var upgraded = await reopened.SaveUpgradeAsync(customized.Id, target, new(customized.Name, comparison.Review), default);
+            Check(upgraded.Composition!.LocalPreset == destination.LocalPresets().Single(p => p.Definition.Id == preset.Definition.Id).Key);
+            Check(upgraded.Composition.Capabilities!.All(c => destination.LocalCapabilities().Any(d => d.Key == c.Key && d.PilotSha256 == c.PilotSha256)));
+        }
+        reopened.Save(saved.Id, new("Changed after comparison", "linux/amd64", false, Composition: intent));
+        var count = destination.Editions().Count;
+        try
+        {
+            await reopened.SaveUpgradeAsync(saved.Id, target, new("Stale", preview.Review), default);
+            throw new InvalidOperationException("Stale recipe upgrade was accepted.");
+        }
+        catch (ArgumentException e) when (e.Message.Contains("changed")) { }
+        Check(destination.Editions().Count == count);
+        Open().ArchiveApplication(target, true);
+        Check(reopened.UpgradeDestinations().Length == 0);
+        Console.WriteLine("Passed guided upgrade with distinct recipe, preserved selections, fresh approval, stale edits and archived destinations.");
     }
 
     private static JsonElement Document(object value) => JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);

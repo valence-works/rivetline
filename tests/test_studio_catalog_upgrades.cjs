@@ -128,14 +128,78 @@ async function verify(page, origin) {
   assert.deepEqual(errors, []);
 }
 
+async function recipeUpgrade(page, origin) {
+  const recipe = { id: 'one', name: 'Reports', composition: { preset: 'starter' } };
+  const host = { id: 'api', label: 'API', image: 'pinned', platform: 'linux/amd64', context: 'old',
+    packages: [{ id: 'Export', version: '1.0.0', sha512: 'abc' }], settings: [], assets: [],
+    enabled: ['Print'], closure: ['Print', 'Writer'], disabled: [] };
+  const before = { version: '1.0.0', capabilities: ['Print'], hosts: [host, { ...host, id: 'web', label: 'Portal' }] };
+  const after = { ...before, version: '1.1.0', hosts: [{ ...host, enabled: ['Print', 'Writer'],
+    packages: [{ ...host.packages[0], sha512: 'xyz' }] }, before.hosts[1]] };
+  let reads = 0, writes = 0;
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
+  await page.route(origin + '/cloud/workspaces', r => r.fulfill({ json: [{ id: 'existing', role: 'Owner', name: 'Team' }] }));
+  await page.route(origin + '/api/w/existing/**', r => {
+    const url = new URL(r.request().url());
+    const settings = { applicationLibrary: true, applicationOwner: true, templates: { manual: true },
+      recipeUpgrades: [{ key: 'next', version: after.version }, { key: 'other', version: '1.0.1' }] };
+    if (url.pathname.endsWith('/workspace-summary'))
+      return r.fulfill({ json: { settings, recipes: [recipe], builds: [], bases: [], sources: [] } });
+    assert.equal(url.searchParams.get('application'), 'old');
+    if (url.pathname.endsWith('/upgrades/other'))
+      return r.fulfill({ status: 400, json: { error: 'Cannot safely match Print.' } });
+    assert(url.pathname.endsWith('/editions/one/upgrades/next'));
+    if (r.request().method() === 'GET')
+      return r.fulfill({ json: { name: recipe.name, before, after, review: 'review-' + ++reads } });
+    assert.deepEqual(r.request().postDataJSON(), { name: 'Reports copy', review: 'review-' + reads });
+    writes++;
+    return r.fulfill({ status: 400, json: { error: 'The recipe changed. Compare again.' } });
+  });
+  await page.goto(origin + '/?workspace=existing&application=old#/recipes/one?upgrade');
+  const save = page.getByRole('button', { name: 'Save upgraded copy' });
+  await page.getByRole('heading', { name: 'Portal' }).waitFor();
+  await page.getByText(/Package bytes changed/).waitFor();
+  await page.getByText('Feature changes · 1').click();
+  await page.getByText('Writer · Required → Selected').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const select = page.getByLabel('Destination version');
+  await select.selectOption('other');
+  await page.getByText('Cannot safely match Print.').waitFor();
+  assert(await save.isDisabled());
+  await select.selectOption('next');
+  const name = page.getByLabel('New recipe name');
+  await name.fill('Reports copy');
+  page.once('dialog', d => d.dismiss());
+  await page.getByRole('link', { name: 'Cancel' }).click();
+  assert.equal(await name.inputValue(), 'Reports copy');
+  assert.equal(writes, 0);
+  await save.click();
+  await page.getByText(/The recipe changed/).waitFor();
+  assert(await save.isDisabled());
+  await page.getByRole('button', { name: 'Compare again' }).click();
+  await name.waitFor();
+  assert.equal(await name.inputValue(), 'Reports copy');
+  assert(await save.isEnabled());
+  assert.equal(reads, 3);
+  assert.equal(writes, 1);
+  assert.deepEqual(errors, []);
+}
+
 (async () => {
   const origin = process.argv[2];
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
-  const page = await browser.newPage();
+  let page = await browser.newPage();
   page.setDefaultTimeout(5000);
   try {
     await verify(page, origin);
+    page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await recipeUpgrade(page, origin);
+    console.log('Passed recipe upgrade comparison, blocked matches and stale review recovery.');
     console.log('Passed catalog discovery, upgrade review, resume, trust and ownership.');
   } catch (e) {
     console.error((await page.locator('#view').innerText()).slice(0, 600));

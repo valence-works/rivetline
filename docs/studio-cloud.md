@@ -66,7 +66,16 @@ As a workspace owner, open **Applications → Check for updates** on the version
 2. For an application designed here, select direct package updates from the original source and choose **Review selected updates**. Studio copies the design into a new version. Resolve dependencies again, check the host plans, then choose **Check and export → Review installation**. Changing a filter clears that host's selections.
 3. For an imported catalog, choose a trusted source explicitly to look up feature providers. To upgrade, use **Compare bundle** with a newer publisher ZIP for the same application ID. A version lookup alone cannot reproduce the publisher's design.
 4. Review the capability definitions and preset selections, even if the names stayed the same. For each host, check the base image, package versions and dependencies, features, grouping hints and contribution mappings. A grouping hint helps Studio suggest a capability. It does not enable a feature. Investigate any package whose bytes changed at the same version.
-5. Check the ZIP digest with the publisher. If you trust the release, choose **Install alongside existing version**. Existing recipes, approvals and locks stay on the original version. Select the new version and create a recipe to test it. Comparing plans does not build or run images.
+5. Check the ZIP digest with the publisher. If you trust the release, choose **Install alongside existing version**. Existing recipes, approvals and locks stay on the original version. Comparing plans does not build or run images.
+
+### Upgrade one saved recipe
+
+As a workspace owner, open the **original** installed application version, then **Recipes → your recipe → Upgrade recipe**. The action appears for composition recipes when a newer, active version of the same application is installed.
+
+1. Choose a destination if several versions are available. Studio checks the existing plan and matches its preset, capabilities and host mapping to the destination. It preserves overrides. If the hosts changed or a selection has no unambiguous match, choose another version or recreate the selection there.
+2. Review each image. Expand the details to inspect changed packages, selected and required features, settings, assets and pinned image inputs. Investigate packages that changed bytes without changing version.
+3. Choose a name and select **Save upgraded copy**. Studio rechecks both plans before saving. If something changed, compare again. A duplicate name cannot overwrite an existing recipe.
+4. The copy opens as a draft in the destination. Choose **Review build** to approve its new plan before building. The original recipe and its history remain available in the original application version.
 
 ## Build Elsa Backend and Studio together
 
