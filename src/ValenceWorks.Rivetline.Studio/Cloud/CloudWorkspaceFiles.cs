@@ -16,8 +16,10 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
     {
         var blob = blobs.GetBlobContainerClient("workspaces").GetBlobClient($"catalog/{workspaceId:N}.zip");
         var token = context.RequestAborted;
-        var read = context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>() is { } policy &&
+        var policy = context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>();
+        var read = policy is not null &&
             string.Equals(context.Request.Method, policy.Method, StringComparison.OrdinalIgnoreCase);
+        var scope = read ? policy!.Scope : CatalogScope.Complete;
         var root = Path.GetFullPath(CloudAuthentication.Required(configuration, "Cloud:WorkspaceRoot"));
         string NewDirectory() => Path.Combine(root, $"catalog-{Guid.NewGuid():N}");
         var cached = read ? reads.Take(workspaceId) : null;
@@ -25,7 +27,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         var retained = false;
         try
         {
-            if (cached is not null && !await IsCurrentAsync(blob, cached, token))
+            if (cached is not null && (cached.Scope < scope || !await IsCurrentAsync(blob, cached, token)))
             {
                 cached.Delete();
                 cached = null;
@@ -36,10 +38,10 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
             if (cached is null)
             {
                 Directory.CreateDirectory(catalog);
-                var (version, bytes) = await RestoreAsync(blob, Path.Combine(directory, "previous.zip"), catalog, token);
+                var (version, bytes, restored) = await RestoreAsync(blob, Path.Combine(directory, "previous.zip"), catalog, scope, token);
                 expected = version;
                 if (read && version.HasValue)
-                    cached = new CatalogSnapshot(directory, version.Value, bytes);
+                    cached = new CatalogSnapshot(directory, version.Value, bytes, restored);
             }
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
             if (!read && HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
@@ -90,8 +92,28 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         }
     }
 
-    private static async Task<(ETag? Version, long Bytes)> RestoreAsync(BlobClient blob, string snapshot, string catalog, CancellationToken token)
+    private static async Task<(ETag? Version, long Bytes, CatalogScope Scope)> RestoreAsync(
+        BlobClient blob, string snapshot, string catalog, CatalogScope scope, CancellationToken token)
     {
+        if (scope != CatalogScope.Complete)
+        {
+            BlobProperties info;
+            try
+            {
+                info = (await blob.GetPropertiesAsync(cancellationToken: token)).Value;
+            }
+            catch (RequestFailedException error) when (error.ErrorCode == BlobErrorCode.BlobNotFound.ToString() && error.Status == 404)
+            {
+                return (null, 0, CatalogScope.Complete);
+            }
+            // Small workspaces cost less to read once and can serve every subsequent read.
+            if (info.ContentLength > 4 * 1024 * 1024)
+            {
+                var size = await CatalogArchive.ExtractAsync(blob, info.ETag, catalog, scope, token);
+                return (info.ETag, size, scope);
+            }
+        }
+
         Response<BlobDownloadStreamingResult> response;
         try
         {
@@ -100,7 +122,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         catch (RequestFailedException error) when (error.Status == StatusCodes.Status404NotFound &&
             error.ErrorCode == BlobErrorCode.BlobNotFound.ToString())
         {
-            return (null, 0);
+            return (null, 0, CatalogScope.Complete);
         }
         await using var content = response.Value.Content;
         await using (var file = File.Create(snapshot))
@@ -112,6 +134,6 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
             bytes = zip.Entries.Sum(entry => entry.Length);
         }
         File.Delete(snapshot);
-        return (response.Value.Details.ETag, bytes);
+        return (response.Value.Details.ETag, bytes, CatalogScope.Complete);
     }
 }
