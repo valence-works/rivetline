@@ -19,6 +19,14 @@ const { chromium } = require('playwright');
     const recipe = { id: 'example', name: 'Hello', platform: platforms[0], baseId: zero, sourceId: zero,
       packages: [sample], helloEnabled: true };
     const bases = [{ id: zero, builtIn: true, name: 'Stock host', reference: 'stock@sha256:' + '0'.repeat(64), platforms }];
+    // A previous workspace pin and a registered current host have different startup capabilities.
+    settings.baseImage = bases[0].reference;
+    settings.startupBaseImage = 'stock@sha256:' + '1'.repeat(64);
+    bases.push({ id: 'current', name: 'Current host', reference: settings.startupBaseImage, platforms });
+    recipe.startup = {
+      feeds: [{ id: 'deploy', name: 'Deployment', serviceIndex: 'https://example.test/index.json', connected: false }],
+      packages: [{ sourceId: 'deploy', id: 'Example.Feature', version: '1.0.0' }]
+    };
     const requests = [];
     let rejection = 0;
     await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn: true } }));
@@ -55,23 +63,15 @@ const { chromium } = require('playwright');
     await page.getByText(/request a worker when you build/).waitFor();
     assert.ok(await button('Build image').isEnabled());
     assert.deepEqual(requests, Array(3).fill('editions/example/worker'));
-    // A previous workspace pin and a registered current host have different startup capabilities.
-    settings.baseImage = bases[0].reference;
-    settings.startupBaseImage = 'stock@sha256:' + '1'.repeat(64);
-    bases.push({ id: 'current', name: 'Current host', reference: settings.startupBaseImage, platforms });
-    recipe.startup = {
-      feeds: [{ id: 'deploy', name: 'Deployment', serviceIndex: 'https://example.test/index.json', connected: false }],
-      packages: [{ sourceId: 'deploy', id: 'Example.Feature', version: '1.0.0' }]
-    };
-    await page.reload();
+    await button('Back').click();
     await button('Edit recipe').click();
     await page.getByText('Startup and shell settings', { exact: true }).click();
     const mode = page.getByLabel('Nuplane startup mode');
     const additional = mode.locator('option[value="additional"]');
     assert.equal(await mode.inputValue(), 'additional');
-    assert.ok(await additional.isDisabled());
+    assert.equal(await additional.evaluate(option => option.disabled), true);
     await page.getByLabel('Pinned base image').selectOption('current');
-    assert.ok(await additional.isEnabled());
+    assert.equal(await additional.evaluate(option => option.disabled), false);
     assert.equal(await mode.inputValue(), 'additional');
     await button('Remove startup package Example.Feature').waitFor();
     assert.deepEqual(requests, Array(3).fill('editions/example/worker'));
