@@ -87,10 +87,19 @@ internal sealed partial class Workspace
 
     private const string UpgradeStartupHost = "Select the CShells 0.0.36 host for startup packages or replay the original exported bundle.";
 
+    private void CheckStartupHosts(Edition recipe)
+    {
+        foreach (var image in Images(recipe))
+            if (image.Startup is not null && GetBase(image.BaseId).Reference != BaseImage)
+                throw new ArgumentException(UpgradeStartupHost);
+    }
+
     private static void StageStartup(string context, BaseImageEntry image, StartupProfile startup)
     {
+        // A queue snapshot may have been accepted by an earlier worker.
         if (image.Reference != BaseImage)
-            throw new ArgumentException(UpgradeStartupHost);
+            throw new DistributionBuildException(new DistributionBuildFailure(DistributionBuildPhase.BaseResolution,
+                null, DistributionFailureCategory.Integrity, UpgradeStartupHost));
         Write(Path.Combine(context, "startup.json"), startup);
         File.AppendAllText(Path.Combine(context, "Dockerfile"), "\nCOPY startup.json /app/profile/startup.json\n");
     }

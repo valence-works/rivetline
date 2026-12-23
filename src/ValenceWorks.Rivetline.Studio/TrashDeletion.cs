@@ -36,6 +36,7 @@ internal sealed partial class Workspace
             var deleted = plan.Preview.Entries.Where(entry => entry.BlockedBy is null).Select(entry => entry.Item).ToArray();
             if (deleted.Length == 0)
                 throw new ArgumentException("There are no items ready for permanent deletion.");
+            if (deleted.Any(item => item.Kind == TrashItemKind.Recipe)) PinStockHost();
             var directory = Directory.CreateDirectory(Path.Combine(PurgeRoot, Guid.NewGuid().ToString("N"))).FullName;
             var pending = Path.Combine(directory, "pending.json");
             try

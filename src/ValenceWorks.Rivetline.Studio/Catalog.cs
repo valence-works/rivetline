@@ -42,6 +42,14 @@ internal sealed partial class Workspace
             _ => throw new InvalidDataException("This workspace uses an unknown stock image.")
         }
         : HasStockRecipes ? PreviousBaseImage : BaseImage;
+    // Called under the workspace edit lock, before an old recipe can disappear.
+    private void PinStockHost(bool savingStock = false)
+    {
+        if (File.Exists(StockPinPath)) return;
+        if (HasStockRecipes) Write(StockPinPath, PreviousBaseImage);
+        else if (savingStock) Write(StockPinPath, BaseImage);
+    }
+
     private BaseImageEntry StockBase => new(Guid.Empty, "Stock CShells Host", StockReference, Platforms, BuiltIn: true);
     private static readonly PackageSourceEntry SampleSource = new(Guid.Empty, "Bundled Hello sample", BuiltIn: true);
     private static readonly PackageSelection SamplePackage = new(PackageId, PackageVersion);

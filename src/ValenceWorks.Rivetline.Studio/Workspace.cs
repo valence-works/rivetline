@@ -73,6 +73,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         registryPublishing = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:RegistryPublishing") : features?.RegistryPublishing == true,
         runtimeValidation = features?.RuntimeValidation == true,
         baseImage = StockReference,
+        startupBaseImage = BaseImage,
         baseVersion = StockReference == BaseImage ? "0.0.36" : "0.1.0-preview.3",
         platforms = hostedWorkspace ? ["linux/amd64"] : Platforms,
         defaultPlatform = !hostedWorkspace && RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
@@ -134,6 +135,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         if (recipe.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         RequireBuildable(recipe);
+        CheckStartupHosts(recipe);
         var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
         IEnumerable<string> targets = Images(recipe).Select(image => image.Name);
         try
@@ -151,6 +153,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 if (JsonSerializer.Serialize(recipe, Json) != JsonSerializer.Serialize(GetEdition(edition), Json))
                     throw new ArgumentException("The recipe changed. Reopen it before starting a build.");
                 if (push is not null) build = build with { Push = PreparePush(push, targets, PushStatus.Waiting) };
+                PinStockHost();
                 Save(build);
                 return build;
             }
@@ -450,8 +453,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 return composed;
             }
             var saved = SaveManualImages(id, name, input, current);
-            if (Images(saved).Any(target => target.BaseId == Guid.Empty) && !File.Exists(StockPinPath))
-                Write(StockPinPath, StockReference);
+            PinStockHost(Images(saved).Any(target => target.BaseId == Guid.Empty));
             Write(EditionPath(id), saved);
             return saved;
         }

@@ -330,7 +330,7 @@ async Task CheckManualImagesAsync()
     Check(workspace.GetBase(Guid.Empty).Reference == Workspace.BaseImage, "New workspace uses the current host");
     await using var oldWorker = Local("previous-stock");
     var previous = oldWorker.Services.GetRequiredService<Workspace>();
-    previous.Create(input);
+    var oldRecipe = previous.Create(input);
     File.Delete(Path.Combine(root.FullName, "previous-stock", "stock-image.json"));
     Check(previous.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Keep historical stock digest");
     await using var previousBackup = previous.ExportWorkspace(default);
@@ -356,6 +356,34 @@ async Task CheckManualImagesAsync()
         throw new InvalidOperationException("Accepted startup additions on the previous host");
     }
     catch (ArgumentException error) when (error.Message.Contains("0.0.36", StringComparison.Ordinal)) { }
+    var queued = await previous.QueueBuildAsync(oldRecipe.Id, null, default);
+    var upgraded = previous.RegisterBase(new("Current host", Workspace.BaseImage, [input.Platform]));
+    previous.Save(oldRecipe.Id, input with { BaseId = upgraded.Id });
+    Check(previous.GetBase(queued.Edition.BaseId).Reference == Workspace.PreviousBaseImage,
+        "Editing the last stock recipe must not retarget a queued build");
+    await using var emptyStock = previous.ExportWorkspace(default);
+    await using var emptyWorker = Local("stock-after-edit");
+    var afterEdit = emptyWorker.Services.GetRequiredService<Workspace>();
+    await afterEdit.ImportWorkspaceAsync(emptyStock, default);
+    Check(afterEdit.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Retain the pin without stock recipes");
+
+    await using var oldStartupWorker = Local("old-startup");
+    var oldStartup = oldStartupWorker.Services.GetRequiredService<Workspace>();
+    var oldStartupRecipe = oldStartup.Create(input with { Startup = startup });
+    File.Delete(Path.Combine(root.FullName, "old-startup", "stock-image.json"));
+    try
+    {
+        await oldStartup.QueueBuildAsync(oldStartupRecipe.Id, null, default);
+        throw new InvalidOperationException("Queued an incompatible startup host");
+    }
+    catch (ArgumentException error) when (error.Message.Contains("0.0.36", StringComparison.Ordinal)) { }
+    Check(oldStartup.Builds().Count == 0, "Incompatible startup rejected before queueing");
+    var replacement = oldStartup.RegisterBase(new("Current host", Workspace.BaseImage, [input.Platform]));
+    var edited = oldStartup.Save(oldStartupRecipe.Id, input with { BaseId = replacement.Id });
+    Check(edited.Startup?.Packages.Single().Id == "Deploy.Package" &&
+        oldStartup.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Keep startup settings and old pin on upgrade");
+    await oldStartup.QueueBuildAsync(edited.Id, null, default);
+
     var second = new ManualImageInput("portal", "linux/arm64", false, otherBase.Id, Guid.Empty, null, "{}", null, startup);
     var pair = input with { ImageName = "api", AdditionalImages = [second] };
     var saved = workspace.Save(single.Id, pair);

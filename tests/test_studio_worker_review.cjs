@@ -55,6 +55,26 @@ const { chromium } = require('playwright');
     await page.getByText(/request a worker when you build/).waitFor();
     assert.ok(await button('Build image').isEnabled());
     assert.deepEqual(requests, Array(3).fill('editions/example/worker'));
+    // A previous workspace pin and a registered current host have different startup capabilities.
+    settings.baseImage = bases[0].reference;
+    settings.startupBaseImage = 'stock@sha256:' + '1'.repeat(64);
+    bases.push({ id: 'current', name: 'Current host', reference: settings.startupBaseImage, platforms });
+    recipe.startup = {
+      feeds: [{ id: 'deploy', name: 'Deployment', serviceIndex: 'https://example.test/index.json', connected: false }],
+      packages: [{ sourceId: 'deploy', id: 'Example.Feature', version: '1.0.0' }]
+    };
+    await page.reload();
+    await button('Edit recipe').click();
+    await page.getByText('Startup and shell settings', { exact: true }).click();
+    const mode = page.getByLabel('Nuplane startup mode');
+    const additional = mode.locator('option[value="additional"]');
+    assert.equal(await mode.inputValue(), 'additional');
+    assert.ok(await additional.isDisabled());
+    await page.getByLabel('Pinned base image').selectOption('current');
+    assert.ok(await additional.isEnabled());
+    assert.equal(await mode.inputValue(), 'additional');
+    await button('Remove startup package Example.Feature').waitFor();
+    assert.deepEqual(requests, Array(3).fill('editions/example/worker'));
     assert.deepEqual(errors, []);
     console.log('Passed predictive review, readiness, no premature build and on-demand fallback.');
   } finally { await browser.close(); }
