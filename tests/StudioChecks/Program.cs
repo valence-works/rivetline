@@ -22,6 +22,7 @@ var database = Environment.GetEnvironmentVariable("RIVETLINE_CHECK_DATABASE");
 try
 {
     FeatureDependencyCheck.Run();
+    await CloudCatalogCheck.RunAsync(root.FullName);
     await using (var local = StudioHosting.Build(Builder()))
     {
         Check(local.Services.GetService<IStudioEntitlements>() is null, "Local applied a plan");
@@ -201,6 +202,7 @@ try
     }
     var target = new NpgsqlConnectionStringBuilder(database);
     Check(target.Host == "127.0.0.1" && target.Database == "rivetline_checks", "Expected local rivetline_checks database");
+    await CloudCatalogCheck.VerifyHostAsync(Builder(cloud: true));
     await hosted.StartAsync();
     try
     {

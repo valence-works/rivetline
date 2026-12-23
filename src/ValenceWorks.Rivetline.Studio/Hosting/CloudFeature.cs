@@ -158,7 +158,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 workspace.Settings, Recipes = workspace.Editions(), Bases = workspace.BaseImages(),
                 Sources = workspace.PackageSources(), Builds = builds
             });
-        });
+        }).WithMetadata(new CatalogRead());
         api.MapPost("/package-sources/{id:guid}/disconnect", (Guid id, Workspace workspace) =>
         {
             workspace.DisconnectFeed(id);
@@ -174,7 +174,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 } || app.Configuration.GetValue<bool>("Cloud:ApplicationLibrary"))
         {
             api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
-                workspace.InspectCompositionAsync(null, token));
+                workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead());
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
                 workspace.ReviewCompositionAsync(intent, token));
         }
@@ -198,11 +198,11 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 AzureBatchBuildRunner runner, CancellationToken token) => jobs.ReviewStatusAsync(workspaceId, id, runner, token));
         }
         builds.MapGet("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
-            Results.Ok(await jobs.ListAsync(workspaceId, id, token)));
+            Results.Ok(await jobs.ListAsync(workspaceId, id, token))).WithMetadata(new CatalogRead());
         builds.MapGet("/builds", async (Guid workspaceId, CloudBuildJobs jobs, CancellationToken token) =>
-            Results.Ok(await jobs.ListAsync(workspaceId, null, token)));
+            Results.Ok(await jobs.ListAsync(workspaceId, null, token))).WithMetadata(new CatalogRead());
         builds.MapGet("/builds/{id:guid}", async (Guid workspaceId, Guid id, CloudBuildJobs jobs, CancellationToken token) =>
-            await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token) is { } build ? Results.Ok(build) : Results.NotFound());
+            await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token) is { } build ? Results.Ok(build) : Results.NotFound()).WithMetadata(new CatalogRead());
         builds.MapPost("/builds/{id:guid}/archive", async (Guid workspaceId, Guid id, ArchiveInput input, CloudBuildJobs jobs, CancellationToken token) =>
             await jobs.ArchiveAsync(new CloudBuildMessage(workspaceId, id), input.Archived, token) is { } build
                 ? Results.Ok(build) : Results.NotFound());
