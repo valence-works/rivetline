@@ -18,6 +18,11 @@ internal static class CloudApplicationRoutes
         api.MapGet("/applications", (Workspace workspace) => workspace.ApplicationLibrary()).WithMetadata(new CatalogRead());
         var owners = Owners(api);
         ApplicationBundlesFeature.MapHosts(owners);
+        var upgrades = owners.MapGroup("/editions/{id:guid}/upgrades/{target:guid}");
+        upgrades.MapGet("", (Guid id, Guid target, Workspace workspace, CancellationToken token) =>
+            workspace.ReviewUpgradeAsync(id, target, token)).WithMetadata(new CatalogRead());
+        upgrades.MapPost("", (Guid id, Guid target, SaveRecipeUpgrade request, Workspace workspace, CancellationToken token) =>
+            workspace.SaveUpgradeAsync(id, target, request, token));
         owners.MapGet("/applications/{id:guid}/design", (Guid id, Workspace workspace) => workspace.EditApplication(id));
         owners.MapGet("/applications/{id:guid}/download", (Guid id, Workspace workspace) => workspace.DownloadVersion(id));
         owners.MapPost("/applications/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) =>

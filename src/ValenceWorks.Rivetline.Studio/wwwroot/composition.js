@@ -114,7 +114,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     next.textContent = 'Review build';
     const enabled = [draft.includeReference ? app.title : null, ...(draft.capabilities ?? []).map(item => item.title)].filter(Boolean);
     journey(ui, 0, recipe.name, baseName,
-      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit), author, next),
+      node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit), author,
+        ui.state.settings.recipeUpgrades?.length ? link('Upgrade recipe', directions('recipes', recipe.id) + '?upgrade', 'button') : null, next),
       panel('Capabilities', p(enabled.join(', ') || 'Preset defaults', 'hint')),
       node('aside', {}, panel('Images', summary, error), historyPanel(ui, recipe)),
       recipeActions(ui, recipe));

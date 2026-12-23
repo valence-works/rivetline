@@ -14,6 +14,7 @@ import { registryPage, buildControl, choosePush, pushPanel, publishing } from '.
 import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
+import { upgradeRecipe } from './recipe-upgrades.js';
 import { compositionEditor } from './composition.js';
 import { inspectComposition } from './inspection.js';
 import { sharedCatalogs } from './shared-catalogs.js';
@@ -901,6 +902,13 @@ async function recipePage(id, query, token, presetAction = null) {
       [button('Restore recipe', () => archiveTask('recipes', recipe.id, recipe.name, true)),
         link('Open Trash', directions('trash'), 'button')]));
     return;
+  }
+  if (recipe?.composition && query.has('upgrade')) {
+    if (!state.settings.recipeUpgrades?.length)
+      return view.replaceChildren(heading('No newer catalog available', 'Ask a workspace owner to install a newer version.',
+        [link('Back to recipe', directions('recipes', recipe.id), 'button')]));
+    return upgradeRecipe({ node, label, link, p, button, panel, api, heading, view, directions, openApplication, state },
+      recipe, () => pageChange === token);
   }
   async function chooseStart(resume) {
     const catalog = await api('/recipe-templates');
