@@ -161,7 +161,21 @@ td small { display: block; margin-top: .2rem; color: var(--muted); }
 .notice.error, .form-error { background: var(--error-bg); color: var(--error); }
 .form-error { margin-top: .6rem; padding: .48rem .6rem; border-radius: 5px; font-size: .86rem; }
 .status { width: fit-content; display: inline-block; padding: .16rem .48rem; border-radius: 4px; background: var(--soft); color: var(--muted); font-size: .775rem; font-weight: 500; white-space: nowrap; }
-.status.pushed, .status.verified, .status.passed, .status.active { background: var(--accent-soft); color: var(--accent-text); }
+.recipe-field { display: none; }
+@media (max-width: 650px) {
+  table[data-list="recipes"] { display: block; }
+  table[data-list="recipes"] :is(thead, tbody) { display: block; }
+  table[data-list="recipes"] tr { display: grid; grid-template-columns: 2rem minmax(0, 1fr); align-items: center; padding: .5rem; }
+  table[data-list="recipes"] tr + tr { border-top: 1px solid var(--line); }
+  table[data-list="recipes"] thead { background: var(--soft); }
+  table[data-list="recipes"] th:nth-child(n+3) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  table[data-list="recipes"] :is(th, td) { border: 0; padding-block: .2rem; }
+  table[data-list="recipes"] td:nth-child(n+3) { grid-column: 2; }
+  table[data-list="recipes"] .table-empty { grid-column: 1 / -1; }
+  .recipe-field { display: inline-block; margin-right: .5rem; font-size: .8rem; color: var(--muted); }
+}
+.status.recipe-upgrade { white-space: normal; }
+.status.recipe-upgrade, .status.pushed, .status.verified, .status.passed, .status.active { background: var(--accent-soft); color: var(--accent-text); }
 .status.failed, .status.interrupted { background: var(--error-bg); color: var(--error); }
 .pills > p { overflow-wrap: anywhere; }
 .status.draft, .status.waiting, .status.running, .status.queued { background: var(--warning-bg); color: var(--warning); }

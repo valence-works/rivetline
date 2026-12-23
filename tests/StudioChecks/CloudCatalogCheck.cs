@@ -113,7 +113,17 @@ internal static class CloudCatalogCheck
             .OfType<RouteEndpoint>().Where(route => route.Metadata.GetMetadata<CatalogRead>() is not null).ToArray();
         foreach (var name in new[] { "workspace-summary", "composition-inspection", "discovery", "contributions", "capabilities" })
             Check(routes.Any(route => route.RoutePattern.RawText == "/api/w/{workspaceId:guid}/" + name));
-        Check(routes.All(route => route.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods is ["GET"]));
+        const string reviewPath = "/api/w/{workspaceId:guid}/composition-reviews";
+        var review = routes.Single(route => route.RoutePattern.RawText == reviewPath);
+        foreach (var route in routes)
+        {
+            var verb = route == review ? "POST" : "GET";
+            Check(route.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods is [var method] && method == verb);
+            Check(route.Metadata.GetMetadata<CatalogRead>()!.Method == verb);
+        }
+        // Exercise the real OnStarting upload path even when CI has no installed planner.
+        app.MapPost("/api/w/{workspaceId:guid}/test-plan", () => Results.Ok())
+            .WithMetadata(review.Metadata.GetMetadata<CatalogRead>()!);
         await app.StartAsync();
         try
         {
@@ -133,12 +143,15 @@ internal static class CloudCatalogCheck
             Check((await http.GetAsync("workspace-summary")).StatusCode == HttpStatusCode.NotFound);
             Check(store.Downloads == 1 && store.Checks == 2);
             identity.Account = owner;
+            (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
+            (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
+            Check(store.Version == 1 && store.Downloads == 1 && store.Checks == 4);
             var rules = new[] { new SourceRule(Guid.Empty, "Orders.*") };
             (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
             Check(store.Version == 2);
             var saved = await http.GetFromJsonAsync<SourceRule[]>("dependency-source-rules");
-            Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 2);
-            Console.WriteLine("Passed hosted catalog reuse, membership recheck and conditional save followed by a fresh read.");
+            Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 4);
+            Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
     }

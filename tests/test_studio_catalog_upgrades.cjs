@@ -136,7 +136,7 @@ async function recipeUpgrade(page, origin) {
   const before = { version: '1.0.0', capabilities: ['Print'], hosts: [host, { ...host, id: 'web', label: 'Portal' }] };
   const after = { ...before, version: '1.1.0', hosts: [{ ...host, enabled: ['Print', 'Writer'],
     packages: [{ ...host.packages[0], sha512: 'xyz' }] }, before.hosts[1]] };
-  let reads = 0, writes = 0;
+  let reads = 0, writes = 0, available = true;
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
@@ -144,9 +144,10 @@ async function recipeUpgrade(page, origin) {
   await page.route(origin + '/api/w/existing/**', r => {
     const url = new URL(r.request().url());
     const settings = { applicationLibrary: true, applicationOwner: true, templates: { manual: true },
-      recipeUpgrades: [{ key: 'next', version: after.version }, { key: 'other', version: '1.0.1' }] };
+      recipeUpgrades: available ? [{ key: 'next', version: after.version }, { key: 'other', version: '1.0.1' }] : [] };
     if (url.pathname.endsWith('/workspace-summary'))
-      return r.fulfill({ json: { settings, recipes: [recipe], builds: [], bases: [], sources: [] } });
+      return r.fulfill({ json: { settings, recipes: [recipe, { id: 'plain', name: 'Manual' },
+        { ...recipe, id: 'deleted', name: 'Deleted', archived: true }], builds: [], bases: [], sources: [] } });
     assert.equal(url.searchParams.get('application'), 'old');
     if (url.pathname.endsWith('/upgrades/other'))
       return r.fulfill({ status: 400, json: { error: 'Cannot safely match Print.' } });
@@ -157,7 +158,24 @@ async function recipeUpgrade(page, origin) {
     writes++;
     return r.fulfill({ status: 400, json: { error: 'The recipe changed. Compare again.' } });
   });
-  await page.goto(origin + '/?workspace=existing&application=old#/recipes/one?upgrade');
+  await page.goto(origin + '/?workspace=existing&application=old#/recipes');
+  const shortcut = page.getByRole('link', { name: /Upgrade available/ });
+  await shortcut.waitFor();
+  assert.equal(await shortcut.getAttribute('aria-label'), 'Upgrade available · v1.1.0 for Reports');
+  assert.equal(await shortcut.getAttribute('href'), '#/recipes/one?upgrade');
+  const manual = page.getByRole('link', { name: 'Manual', exact: true });
+  await manual.waitFor();
+  await page.getByRole('searchbox').fill('upgrade available');
+  assert.equal(await manual.count(), 0);
+  assert.equal(reads + writes, 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const selectAll = page.getByRole('checkbox', { name: 'Select all matching items' });
+  await selectAll.check();
+  assert(await page.getByRole('checkbox', { name: 'Select Reports' }).isChecked());
+  await selectAll.uncheck();
+  await shortcut.press('Enter');
+  await page.setViewportSize({ width: 1280, height: 800 });
   const save = page.getByRole('button', { name: 'Save upgraded copy' });
   await page.getByRole('heading', { name: 'Portal' }).waitFor();
   await page.getByText(/Package bytes changed/).waitFor();
@@ -185,6 +203,11 @@ async function recipeUpgrade(page, origin) {
   assert(await save.isEnabled());
   assert.equal(reads, 3);
   assert.equal(writes, 1);
+  available = false;
+  page.once('dialog', d => d.accept());
+  await page.goto(origin + '/?workspace=existing&application=old#/recipes');
+  await page.getByRole('link', { name: 'Reports', exact: true }).waitFor();
+  assert.equal(await shortcut.count(), 0);
   assert.deepEqual(errors, []);
 }
 

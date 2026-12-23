@@ -16,7 +16,8 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
     {
         var blob = blobs.GetBlobContainerClient("workspaces").GetBlobClient($"catalog/{workspaceId:N}.zip");
         var token = context.RequestAborted;
-        var read = HttpMethods.IsGet(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>() is not null;
+        var read = context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>() is { } policy &&
+            string.Equals(context.Request.Method, policy.Method, StringComparison.OrdinalIgnoreCase);
         var root = Path.GetFullPath(CloudAuthentication.Required(configuration, "Cloud:WorkspaceRoot"));
         string NewDirectory() => Path.Combine(root, $"catalog-{Guid.NewGuid():N}");
         var cached = read ? reads.Take(workspaceId) : null;
@@ -41,7 +42,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                     cached = new CatalogSnapshot(directory, version.Value, bytes);
             }
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
-            if (HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
+            if (!read && HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.OnStarting(async () =>
                 {

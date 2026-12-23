@@ -175,8 +175,9 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         {
             api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
                 workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead());
+            // The intent travels in the request body. Planning writes only to a temporary directory.
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
-                workspace.ReviewCompositionAsync(intent, token));
+                workspace.ReviewCompositionAsync(intent, token)).WithMetadata(new CatalogRead(HttpMethods.Post));
         }
         if (app.Environment.IsDevelopment())
         {

@@ -50,12 +50,12 @@ internal static class CloudApplicationCheck
         var root = Directory.CreateTempSubdirectory("cloud-library-");
         try
         {
-            async Task<Guid> Publish(string id, string version, Guid? previous = null)
+            async Task<Guid> Publish(string id, string version, Guid? previous = null, string? name = null)
             {
                 var custom = new CustomApplication(null, "package.json", "api", [host]);
                 var discovery = await Designer().DiscoverHostsAsync(new("", "linux/amd64", [], [], "", custom), default);
                 var selection = Document(discovery).GetProperty("selection").Deserialize<HostSelection>(JsonSerializerOptions.Web)!;
-                var design = new ApplicationDesign(selection, id, id, version, "Base", "Full", "Orders", "",
+                var design = new ApplicationDesign(selection, id, name ?? id, version, "Base", "Full", "Orders", "",
                     [new("List", "api", ["Orders"], [], [])], "Base", "Full", false, new() { ["api"] = [] });
                 var exported = Document(await Designer().DesignCloudApplicationAsync(design, default)).GetProperty("id").GetGuid();
                 var preview = Document(await Designer().ReviewCloudExportAsync(exported, default));
@@ -64,7 +64,8 @@ internal static class CloudApplicationCheck
                 if (previous is { } original)
                 {
                     var comparison = Document(Designer().CompareCatalog(confirmation.Review));
-                    Check(comparison.GetProperty("before").GetProperty("summary").GetProperty("version").GetString() == "1.0.0");
+                    var previousVersion = Open().Applications().Single(item => item.Key == original).Summary.Version;
+                    Check(comparison.GetProperty("before").GetProperty("summary").GetProperty("version").GetString() == previousVersion);
                     Check(comparison.GetProperty("after").GetProperty("summary").GetProperty("version").GetString() == version);
                     Check(Open().CatalogInputs(original).Single().Id == "api");
                     Reject(() => Designer().CompareCatalog(Guid.NewGuid()));
@@ -142,6 +143,11 @@ internal static class CloudApplicationCheck
             Check(Open(first).GetEdition(saved.Id).Composition!.Approval == review.Digest);
             Reject(() => Open(first).SaveUpgradeAsync(saved.Id, third, new(saved.Name, comparison.Review), default).GetAwaiter().GetResult());
             Check(Open(third).Editions().Count == 1);
+            // The suggested version must not depend on alphabetical application names.
+            var newest = await Publish("orders", "1.1.0", third, "Warehouse orders");
+            Check(Open(first).UpgradeDestinations().Select(item => item.Key).SequenceEqual([newest, third]));
+            Open().ArchiveApplication(newest, true);
+            Check(Open(first).UpgradeDestinations().Single().Key == third);
             Open().ArchiveApplication(first, true);
             Reject(() => Open(first));
             Reject(() => Open().CatalogInputs(first));
