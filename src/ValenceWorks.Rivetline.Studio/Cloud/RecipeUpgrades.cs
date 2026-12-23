@@ -19,6 +19,7 @@ internal sealed partial class Workspace
         var source = active.Bundle!.Summary;
         return Applications().Where(item => !item.Archived && item.Summary.Id == source.Id &&
                 Version.Parse(item.Summary.Version) > Version.Parse(source.Version))
+            .OrderByDescending(item => Version.Parse(item.Summary.Version))
             .Select(item => new UpgradeDestination(item.Key, item.Summary.Version)).ToArray();
     }
 

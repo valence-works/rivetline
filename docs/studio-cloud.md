@@ -70,7 +70,7 @@ As a workspace owner, open **Applications → Check for updates** on the version
 
 ### Upgrade one saved recipe
 
-As a workspace owner, open the **original** installed application version, then **Recipes → your recipe → Upgrade recipe**. The action appears for composition recipes when a newer, active version of the same application is installed.
+As a workspace owner, open the **original** installed application version and go to **Recipes**. Select **Upgrade available** beside a composition recipe to compare it with the newest active version of the same application. Search for `upgrade available` to find eligible recipes. You can also open a recipe and choose **Upgrade recipe**. Neither path changes the saved recipe.
 
 1. Choose a destination if several versions are available. Studio checks the existing plan and matches its preset, capabilities and host mapping to the destination. It preserves overrides. If the hosts changed or a selection has no unambiguous match, choose another version or recreate the selection there.
 2. Review each image. Expand the details to inspect changed packages, selected and required features, settings, assets and pinned image inputs. Investigate packages that changed bytes without changing version.
@@ -147,7 +147,7 @@ Studio checks ownership while holding the account lock and checks build capacity
 
 The public app runs in Azure Container Apps. PostgreSQL stores accounts, workspace memberships, invitations, and durable build records. The app uses the OIDC issuer and subject to identify a person, so accounts with the same email address remain separate. Azure Blob Storage stores the workspace catalog and build artifacts. Key Vault stores private feed credentials and protects the web session key ring.
 
-To speed up navigation, each Studio replica can reuse the extracted catalog for read-only pages such as Capabilities and Contributions. Every request still checks workspace membership and takes the workspace lock. Studio checks the blob version (ETag) before reuse. A change forces a fresh download. If storage cannot confirm the version, Studio does not serve the cached copy. Edits use a separate working directory and a conditional upload.
+To speed up navigation, each Studio replica can reuse the extracted catalog for read-only pages such as Capabilities and Contributions. Every request still checks workspace membership and takes the workspace lock. Studio checks the blob version (ETag) before reuse. A change forces a fresh download. If storage cannot confirm the version, Studio does not serve the cached copy. The composition review sends your selections in a POST but computes a fresh plan in temporary storage without uploading the workspace. Edits use a separate working directory and a conditional upload.
 
 The cache uses temporary disk space. Each replica retains up to eight idle catalogs totaling at most 1 GiB of extracted file content. Entries expire after three minutes without use and are swept every 30 seconds. Larger catalogs remain usable within the workspace limit and are extracted on demand.
 

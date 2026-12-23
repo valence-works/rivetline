@@ -233,7 +233,8 @@ function table(headers, rows, searchLabel, section) {
     boxes.clear();
     body.replaceChildren(...(visible.length
       ? visible.map(row => {
-        const cells = row.columns.map(value => node('td', {}, value));
+        const cells = row.columns.map((value, i) => node('td', {},
+          section === 'recipes' && i > 0 ? node('span', { class: 'recipe-field', 'aria-hidden': 'true' }, headers[i]) : null, value));
         if (section) {
           const checkbox = node('input', { type: 'checkbox', 'aria-label': 'Select ' + row.name, checked: saved.selected.has(row.id) });
           checkbox.addEventListener('change', () => {
@@ -255,7 +256,7 @@ function table(headers, rows, searchLabel, section) {
   update();
   return node('section', { class: 'table-panel' },
     node('div', { class: 'toolbar' }, search, section ? actions : null),
-    node('div', { class: 'table-scroll' }, node('table', { class: section ? 'selectable-table' : '' },
+    node('div', { class: 'table-scroll' }, node('table', { class: section ? 'selectable-table' : '', 'data-list': section },
       node('thead', {}, node('tr', {}, section ? node('th', { scope: 'col', class: 'selection-cell' }, selectShown) : null,
         headers.map(title => node('th', { scope: 'col' }, title)))), body
     ))
@@ -337,11 +338,15 @@ function recipesPage() {
     const description = images.length > 1 ? images.length + ' images · ' +
       images.map(image => image.imageName ?? image.name).join(', ') : base?.name ?? 'Unknown base';
     const build = latestBuild(recipe.id);
+    const target = recipe.composition && state.settings.recipeUpgrades?.[0];
+    const upgrade = target ? 'Upgrade available · v' + target.version : '';
     return {
       id: recipe.id, name: recipe.name,
-      search: [recipe.name, recipe.isDraft ? 'Draft' : '', description, platforms, ...images.map(i => baseById(i.baseId)?.name)].join(' '),
+      search: [recipe.name, recipe.isDraft ? 'Draft' : '', upgrade, description, platforms, ...images.map(i => baseById(i.baseId)?.name)].join(' '),
       columns: [
-        node('div', { class: 'pills' }, link(recipe.name, directions('recipes', recipe.id)), recipe.isDraft ? status('Draft') : null),
+        node('div', { class: 'pills' }, link(recipe.name, directions('recipes', recipe.id)), recipe.isDraft ? status('Draft') : null,
+          upgrade ? node('a', { class: 'entity status recipe-upgrade', href: directions('recipes', recipe.id) + '?upgrade',
+            'aria-label': upgrade + ' for ' + recipe.name, title: 'Compare versions before saving a copy' }, upgrade) : null),
         description,
         platforms,
         build ? link(build.status, directions('builds', build.id), 'status ' + build.status.toLowerCase()) : 'No builds'

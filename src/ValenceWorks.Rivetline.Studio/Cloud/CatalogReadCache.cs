@@ -4,7 +4,8 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 // Only opt in handlers that never change the extracted catalog. No response, user or
 // application state is cached. Membership and the per-workspace lock precede every read.
-internal sealed class CatalogRead;
+// Bind the opt-in to a verb so a normal POST never inherits GET reuse.
+internal sealed record CatalogRead(string Method = "GET");
 
 internal sealed record CatalogSnapshot(string Directory, ETag Version, long Bytes)
 {
