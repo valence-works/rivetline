@@ -44,8 +44,12 @@ export function customHosts(ui, controls, done, editor) {
     return columns(name, id);
   }
   function identity() {
-    show(0, 'Design your application', 'Give this application a name and a version. Each host you add will produce a separate image.',
-      panel('Application', stack(names(design, 'name', 'Application name', 'Order management'),
+    show(0, ui.upgradeFrom ? 'Review package updates' : 'Design your application',
+      ui.upgradeFrom ? 'Choose a new version of ' + design.id + '. Review each host and resolve dependencies before installing.'
+        : 'Give this application a name and a version. Each host you add will produce a separate image.',
+      panel('Application', stack(ui.upgradeFrom
+        ? field(design, 'name', 'Application name') : names(design, 'name', 'Application name', 'Order management'),
+        ui.upgradeFrom ? node('div', { class: 'catalog-rows', tabindex: 0 }, ui.upgradeChanges.map(change => p(change, 'hint'))) : null,
         columns(field(design, 'version', 'Version', { pattern: '[0-9]+[.][0-9]+[.][0-9]+' }),
           choice(model, 'platform', 'Build platform', state.settings.platforms.map(v => [v, v]))))),
       null, 'Define hosts', editHosts);

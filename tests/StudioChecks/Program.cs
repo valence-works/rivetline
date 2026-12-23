@@ -98,6 +98,9 @@ try
               HasRoute(app, "/api/application-bundles/authoring") == bundles &&
               HasRoute(app, "/api/application-bundles/hosts") == bundles &&
               HasRoute(app, "/api/application-bundles/discover") == bundles &&
+              HasRoute(app, "/api/application-bundles/catalog") == bundles &&
+              HasRoute(app, "/api/application-bundles/updates") == bundles &&
+              HasRoute(app, "/api/application-bundles/compare") == bundles &&
               HasRoute(app, "/api/application-bundles/create") == bundles &&
               HasRoute(app, "/api/application-bundles/review-export/{id:guid}") == bundles &&
               HasRoute(app, "/api/application-bundles/prepare") == bundles &&

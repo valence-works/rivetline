@@ -348,7 +348,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
         const install = button('Review installation', async () => {
           install.disabled = true;
           try {
-            const pending = await api(path + 'review-export/' + result.id, {});
+            const pending = await api(path + 'review-export/' + result.id + (ui.upgradeFrom ? '?from=' + encodeURIComponent(ui.upgradeFrom) : ''), {});
             if (current()) review(pending);
           } catch (e) { error.textContent = e.message; install.disabled = false; }
         });
@@ -359,6 +359,7 @@ export function applicationDesigner(ui, current, page, describe, review, custom)
       }, 'Checking all presets, package hashes and the portable ZIP with the receiving planner…');
   }
   if (custom) {
+    if (ui.upgradeFrom) controls.markChanged();
     customHosts(ui, controls, result => {
       ({ design, selection, inventory, match, back: goBack } = result);
       if (!design.contributions.length) design.contributions.push(newPart());

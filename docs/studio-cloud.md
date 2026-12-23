@@ -58,6 +58,16 @@ To transfer a version, use **Download bundle** and **Import bundle** in the rece
 
 Cloud accepts Designer bundles up to 256 MiB with the same trusted planner revision, approved image pins and generated copy-only build files. Authoring does not run your application. Readiness settings travel with the bundle for use on a local worker. Test your runtime separately.
 
+## Review a catalog upgrade
+
+As a workspace owner, open **Applications → Check for updates** on the version you want to compare. Opening the workspace does not query any feeds.
+
+1. For each host, review the package IDs before choosing **Check versions**. Only the selected feed receives those IDs. Use a prefix for large catalogs or private package families. Each check covers at most 200 IDs. Stable releases are the default. Select **Include prereleases** for preview packages. Check **Unchecked packages** before assuming everything is current.
+2. For an application designed here, select direct package updates from the original source and choose **Review selected updates**. Studio copies the design into a new version. Resolve dependencies again, check the host plans, then choose **Check and export → Review installation**. Changing a filter clears that host's selections.
+3. For an imported catalog, choose a trusted source explicitly to look up feature providers. To upgrade, use **Compare bundle** with a newer publisher ZIP for the same application ID. A version lookup alone cannot reproduce the publisher's design.
+4. Review the capability definitions and preset selections, even if the names stayed the same. For each host, check the base image, package versions and dependencies, features, grouping hints and contribution mappings. A grouping hint helps Studio suggest a capability. It does not enable a feature. Investigate any package whose bytes changed at the same version.
+5. Check the ZIP digest with the publisher. If you trust the release, choose **Install alongside existing version**. Existing recipes, approvals and locks stay on the original version. Select the new version and create a recipe to test it. Comparing plans does not build or run images.
+
 ## Build Elsa Backend and Studio together
 
 1. Go to **Applications → Elsa 4 Foundation → Open application**. Under **Explore → Foundations**, expand **Pinned images** for the approved Docker Hub references or choose **Inspect preset** to see the composition. There is no need to register individual images or connect a feed first.

@@ -4,7 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace ValenceWorks.Rivetline.Studio;
 
-internal sealed record BundleConfirmation(Guid Review, string Sha256);
+internal sealed record BundleConfirmation(Guid Review, string Sha256,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? Previous = null);
 internal sealed record ApplicationFile(string Path, string Sha256, int Mode);
 internal sealed record ApplicationBundle(string Schema, string Id, string Version, string Name, string PlannerRevision,
     HostTemplate[] Templates, SavePreset[] Presets, ApplicationFile[] Files,
@@ -81,7 +82,7 @@ internal sealed partial class Workspace
     }
 
     // One staged review per local worker. Only the exact preview can be activated, by a single directory rename.
-    internal async Task<object> ReviewApplicationAsync(Stream body, CancellationToken token)
+    internal async Task<object> ReviewApplicationAsync(Stream body, CancellationToken token, Guid? from = null)
     {
         await applicationGate.WaitAsync(token);
         var stage = ReviewDirectoryPath;
@@ -109,7 +110,7 @@ internal sealed partial class Workspace
             // The versioned defaults live in the receipt. Subsequent user-defined presets stay in the workspace.
             if (Directory.Exists(candidate.PresetFolder)) Directory.Delete(candidate.PresetFolder, true);
             Write(Path.Combine(stage, "installed.json"), bundle);
-            var confirmation = new BundleConfirmation(Guid.NewGuid(), digest);
+            var confirmation = new BundleConfirmation(Guid.NewGuid(), digest, PreviousCatalog(manifest, from));
             token.ThrowIfCancellationRequested();
             if (cloudLibrary) Write(Path.Combine(stage, "confirmation.json"), confirmation);
             pendingApplication = new(confirmation, candidate.App, bundle);

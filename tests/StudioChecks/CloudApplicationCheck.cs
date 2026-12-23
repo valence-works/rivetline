@@ -42,10 +42,14 @@ internal static class CloudApplicationCheck
         if (string.IsNullOrEmpty(profile)) return;
         Check(Document(access.Open(workspace, null, application: "foundation").Settings).GetProperty("application").ValueKind == JsonValueKind.Object);
 
+        if (Environment.GetEnvironmentVariable("RIVETLINE_CHECK_CATALOG") is { Length: > 0 } initial &&
+            Environment.GetEnvironmentVariable("RIVETLINE_CHECK_UPGRADE") is { Length: > 0 } next)
+            await CheckUpgradeAsync(access, initial, next);
+
         var root = Directory.CreateTempSubdirectory("cloud-library-");
         try
         {
-            async Task<Guid> Publish(string id, string version)
+            async Task<Guid> Publish(string id, string version, Guid? previous = null)
             {
                 var custom = new CustomApplication(null, "package.json", "api", [host]);
                 var discovery = await Designer().DiscoverHostsAsync(new("", "linux/amd64", [], [], "", custom), default);
@@ -55,6 +59,18 @@ internal static class CloudApplicationCheck
                 var exported = Document(await Designer().DesignCloudApplicationAsync(design, default)).GetProperty("id").GetGuid();
                 var preview = Document(await Designer().ReviewCloudExportAsync(exported, default));
                 var confirmation = preview.GetProperty("confirmation").Deserialize<BundleConfirmation>(JsonSerializerOptions.Web)!;
+                Check(confirmation.Previous == previous);
+                if (previous is { } original)
+                {
+                    var comparison = Document(Designer().CompareCatalog(confirmation.Review));
+                    Check(comparison.GetProperty("before").GetProperty("summary").GetProperty("version").GetString() == "1.0.0");
+                    Check(comparison.GetProperty("after").GetProperty("summary").GetProperty("version").GetString() == version);
+                    Check(Open().CatalogInputs(original).Single().Id == "api");
+                    Reject(() => Designer().CompareCatalog(Guid.NewGuid()));
+                    Reject(() => access.Open(workspace, null).CatalogInputs(original));
+                    Reject(() => access.Open(Guid.NewGuid(), null, true).CatalogInputs(original));
+                    Reject(() => Designer().FinishApplicationAsync(confirmation with { Previous = null }, true, default).GetAwaiter().GetResult());
+                }
                 Reject(() => Designer().FinishApplicationAsync(confirmation with { Review = Guid.NewGuid() }, true, default).GetAwaiter().GetResult());
                 var key = Document(await Designer().FinishApplicationAsync(confirmation, true, default)).GetProperty("key").GetGuid();
                 Check(Open().EditApplication(key).Id == id);
@@ -106,7 +122,7 @@ internal static class CloudApplicationCheck
                 catch (ArgumentException error) when (error.Message.StartsWith("Cloud accepts Designer", StringComparison.Ordinal)) { }
             }
             var second = await Publish("billing", "1.0.0");
-            var third = await Publish("orders", "1.0.1");
+            var third = await Publish("orders", "1.0.1", first);
             Check(Open().Applications().Length == 3 && Open(first).App.Preset != Open(second).App.Preset);
             Reject(() => access.Open(Guid.NewGuid(), null, true, first.ToString()));
             var intent = new Composition(Open(first).App.Preset, true, []);
@@ -115,6 +131,7 @@ internal static class CloudApplicationCheck
             Check(Open(second).Editions().Count == 0 && Open(third).Editions().Count == 0 && Open().Editions().Count == 0);
             Open().ArchiveApplication(first, true);
             Reject(() => Open(first));
+            Reject(() => Open().CatalogInputs(first));
             Open().ArchiveApplication(first, false);
             // Cloud restores the same catalog at a fresh absolute path on every request.
             var snapshot = Path.Combine(root.FullName, "catalog.zip");
@@ -135,6 +152,38 @@ internal static class CloudApplicationCheck
             }
         }
         finally { root.Delete(true); }
+    }
+
+    // Two publisher ZIPs, using the same operator planner and approved bases as the test profile.
+    private static async Task CheckUpgradeAsync(CloudWorkspaceAccess access, string initial, string next)
+    {
+        var workspace = Guid.NewGuid();
+        Workspace Open(Guid? key = null) => access.Open(workspace, null, true, key?.ToString() ?? "generic");
+        Workspace Designer() => Open().Designer();
+        async Task<BundleConfirmation> Review(string file, Guid? previous)
+        {
+            await using var stream = File.OpenRead(file);
+            var result = Document(await Designer().ReviewApplicationAsync(stream, default, previous));
+            return result.GetProperty("confirmation").Deserialize<BundleConfirmation>(JsonSerializerOptions.Web)!;
+        }
+        var original = await Review(initial, null);
+        await Designer().FinishApplicationAsync(original, true, default);
+        var before = Open(original.Review);
+        var intent = new Composition(before.App.Preset, false, []);
+        var approval = (await before.ReviewCompositionAsync(intent, default)).Digest;
+        var saved = before.Create(new("Before upgrade", "linux/amd64", false, Composition: intent with { Approval = approval }));
+        var snapshot = Document(before.GetEdition(saved.Id)).GetRawText();
+        var pending = await Review(next, original.Review);
+        Check(pending.Previous == original.Review && Open().Applications().Length == 1);
+        var diff = Document(Designer().CompareCatalog(pending.Review));
+        Check(diff.GetProperty("before").GetProperty("summary").GetProperty("sha256").GetString() == original.Sha256);
+        Check(diff.GetProperty("after").GetProperty("summary").GetProperty("sha256").GetString() == pending.Sha256);
+        await Designer().FinishApplicationAsync(pending, true, default);
+        Check(Open().Applications().Length == 2 && Open(pending.Review).Editions().Count == 0);
+        var reopened = Open(original.Review);
+        Check(Document(reopened.GetEdition(saved.Id)).GetRawText() == snapshot);
+        Check((await reopened.ReviewCompositionAsync(intent, default)).Digest == approval);
+        Console.WriteLine("Passed side-by-side publisher upgrade, exact comparison, recipe and approval preservation.");
     }
 
     private static JsonElement Document(object value) => JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);
