@@ -194,7 +194,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         {
             builds.MapPost("/editions/{id:guid}/worker", (Guid workspaceId, Guid id, Workspace workspace,
                 CloudBuildJobs jobs, AzureBatchBuildRunner runner, CancellationToken token) =>
-                jobs.PrepareWorkerAsync(workspaceId, workspace, id, runner, token));
+                jobs.PrepareWorkerAsync(workspaceId, workspace, id, runner, token)).WithMetadata(new TransientCatalog());
             builds.MapGet("/editions/{id:guid}/worker", (Guid workspaceId, Guid id, CloudBuildJobs jobs,
                 AzureBatchBuildRunner runner, CancellationToken token) => jobs.ReviewStatusAsync(workspaceId, id, runner, token));
         }
@@ -206,13 +206,13 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
             await jobs.GetAsync(new CloudBuildMessage(workspaceId, id), token) is { } build ? Results.Ok(build) : Results.NotFound()).WithMetadata(new CatalogRead());
         builds.MapPost("/builds/{id:guid}/archive", async (Guid workspaceId, Guid id, ArchiveInput input, CloudBuildJobs jobs, CancellationToken token) =>
             await jobs.ArchiveAsync(new CloudBuildMessage(workspaceId, id), input.Archived, token) is { } build
-                ? Results.Ok(build) : Results.NotFound());
+                ? Results.Ok(build) : Results.NotFound()).WithMetadata(new TransientCatalog());
         builds.MapPost("/builds/trash", (Guid workspaceId, TrashBatchInput input, CloudBuildJobs jobs, CancellationToken token) =>
-            jobs.MoveToTrashAsync(workspaceId, input, token));
+            jobs.MoveToTrashAsync(workspaceId, input, token)).WithMetadata(new TransientCatalog());
         api.MapPost("/trash/restore", (Guid workspaceId, RestoreTrashInput input, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
             workspace.RestoreTrashAsync(input, token, (ids, requestToken) => jobs.SetArchivedAsync(workspaceId, ids, false, requestToken)));
         builds.MapPost("/editions/{id:guid}/builds", async (Guid workspaceId, Guid id, string? approval, Workspace workspace, CloudBuildJobs jobs, CancellationToken token) =>
-            Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token, approval)));
+            Results.Accepted(value: await jobs.StageAsync(workspaceId, workspace, id, token, approval))).WithMetadata(new TransientCatalog());
         builds.MapGet("/builds/{id:guid}/downloads/{kind}", (Guid workspaceId, Guid id, string kind, CloudBuildJobs jobs, CancellationToken token) =>
             jobs.DownloadAsync(new CloudBuildMessage(workspaceId, id), kind, token));
     }

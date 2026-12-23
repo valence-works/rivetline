@@ -133,6 +133,11 @@ try
         Check(production.Services.GetRequiredService<IStudioEntitlements>() is PreviewEntitlements, "Production policy");
         _ = production.Services.GetRequiredService<CloudBuildJobs>();
         _ = production.Services.GetRequiredService<CloudWorkspaceFiles>();
+        var transient = ((IEndpointRouteBuilder)production).DataSources.SelectMany(s => s.Endpoints)
+            .OfType<RouteEndpoint>().Where(e => e.Metadata.GetMetadata<TransientCatalog>() is not null)
+            .Select(e => e.RoutePattern.RawText).ToArray();
+        foreach (var route in new[] { "builds/{id:guid}/archive", "builds/trash", "editions/{id:guid}/builds" })
+            Check(transient.Contains("/api/w/{workspaceId:guid}/" + route), "Build must not rewrite the catalog");
         Check(HasRoute(production, "/api/w/{workspaceId:guid}/builds/{id:guid}/downloads/{kind}")
             && !HasRoute(production, "/api/builds"), "Production build routes");
     }

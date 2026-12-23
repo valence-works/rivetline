@@ -6,22 +6,47 @@ using ValenceWorks.Rivetline.Studio.Entitlements;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
+// These POSTs stage inputs or change database records. Keep their temporary
+// directory isolated and never upload it after committing the operation.
+internal sealed record TransientCatalog;
+
 internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements) : IDisposable
 {
     private readonly CatalogReadCache reads = new(TimeProvider.System);
 
     public void Dispose() => reads.Dispose();
 
+    private BlobClient Catalog(Guid workspaceId) =>
+        blobs.GetBlobContainerClient("workspaces").GetBlobClient($"catalog/{workspaceId:N}.zip");
+
+    private string NewDirectory() => Path.Combine(Path.GetFullPath(CloudAuthentication.Required(configuration, "Cloud:WorkspaceRoot")),
+        $"catalog-{Guid.NewGuid():N}");
+
+    internal async Task<string> RewriteAsync(Guid workspaceId, bool compact, CancellationToken token)
+    {
+        var blob = Catalog(workspaceId);
+        var original = (await blob.GetPropertiesAsync(cancellationToken: token)).Value;
+        var directory = NewDirectory();
+        var catalog = Directory.CreateDirectory(Path.Combine(directory, "catalog")).FullName;
+        try
+        {
+            var (version, _, _) = await RestoreAsync(blob, Path.Combine(directory, "previous.zip"), catalog, CatalogScope.Complete, token);
+            if (version != original.ETag) throw new IOException("Catalog changed before rewrite.");
+            var report = await CatalogRewrite.VerifyAndReplaceAsync(blob, original, catalog, compact, entitlements, token);
+            reads.Take(workspaceId)?.Delete();
+            return report;
+        }
+        finally { DistributionFiles.TryCleanup(() => Directory.Delete(directory, recursive: true)); }
+    }
+
     internal async Task RunAsync(Guid workspaceId, HttpContext context, Func<Task> endpoint)
     {
-        var blob = blobs.GetBlobContainerClient("workspaces").GetBlobClient($"catalog/{workspaceId:N}.zip");
+        var blob = Catalog(workspaceId);
         var token = context.RequestAborted;
         var policy = context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>();
         var read = policy is not null &&
             string.Equals(context.Request.Method, policy.Method, StringComparison.OrdinalIgnoreCase);
         var scope = read ? policy!.Scope : CatalogScope.Complete;
-        var root = Path.GetFullPath(CloudAuthentication.Required(configuration, "Cloud:WorkspaceRoot"));
-        string NewDirectory() => Path.Combine(root, $"catalog-{Guid.NewGuid():N}");
         var cached = read ? reads.Take(workspaceId) : null;
         var directory = cached?.Directory ?? NewDirectory();
         var retained = false;
@@ -52,15 +77,15 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                 packages = new CatalogPackages(blob, cached.Version, catalog);
                 context.Items[typeof(CatalogPackages)] = packages;
             }
-            if (!read && HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
+            if (!read && HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<TransientCatalog>() is null)
             {
                 context.Response.OnStarting(async () =>
                 {
                     if (context.Response.StatusCode is < 200 or >= 300)
                         return;
                     var updated = Path.Combine(directory, "updated.zip");
-                    ZipFile.CreateFromDirectory(catalog, updated, CompressionLevel.NoCompression, includeBaseDirectory: false);
-                    entitlements.RequireCatalogCapacity(new FileInfo(updated).Length);
+                    var shared = await CatalogContent.WriteAsync(catalog, updated, token);
+                    entitlements.RequireCatalogCapacity(new FileInfo(updated).Length + shared);
                     await using var stream = File.OpenRead(updated);
                     var conditions = expected is { } etag
                         ? new BlobRequestConditions { IfMatch = etag }
@@ -138,8 +163,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         long bytes;
         using (var zip = ZipFile.OpenRead(snapshot))
         {
-            zip.ExtractToDirectory(catalog);
-            bytes = zip.Entries.Sum(entry => entry.Length);
+            bytes = await CatalogArchive.RestoreAsync(zip, catalog, token);
         }
         File.Delete(snapshot);
         return (response.Value.Details.ETag, bytes, CatalogScope.Complete);

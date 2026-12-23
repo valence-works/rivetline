@@ -8,6 +8,12 @@ if (args is ["run-cloud-build", .. var taskArguments])
     return;
 }
 
+if (args is ["rewrite-cloud-catalog", .. var rewriteArguments])
+{
+    Environment.ExitCode = await CatalogRewrite.RunAsync(rewriteArguments);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 var app = StudioHosting.Build(builder);
 app.Run();

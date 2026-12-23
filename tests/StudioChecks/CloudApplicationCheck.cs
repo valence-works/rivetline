@@ -239,7 +239,7 @@ internal static class CloudApplicationCheck
         var preview = await reopened.ReviewUpgradeAsync(saved.Id, target, default);
         Check(preview.After.Hosts.Length == preview.Before.Hosts.Length && destination.Editions().Count == 0);
         var archive = Path.Combine(root, "publisher.zip");
-        ZipFile.CreateFromDirectory(Path.Combine(root, workspace.ToString("N"), "catalog"), archive, CompressionLevel.NoCompression, false);
+        await CatalogContent.WriteAsync(Path.Combine(root, workspace.ToString("N"), "catalog"), archive, default);
         var copy = await reopened.SaveUpgradeAsync(saved.Id, target, new(saved.Name, preview.Review), default);
         Check(copy.Id != saved.Id && copy.Composition is { Approval: null });
         Check(Document(Open(original.Review).GetEdition(saved.Id)).GetRawText() == snapshot);
