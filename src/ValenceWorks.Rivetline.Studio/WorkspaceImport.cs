@@ -27,6 +27,12 @@ internal sealed partial class Workspace
         var recipeCount = 0;
         var copies = 0;
 
+        if (backup.Recipes.SelectMany(Images).Any(image => image.BaseId == Guid.Empty))
+        {
+            if ((File.Exists(StockPinPath) || HasStockRecipes) && backup.StockImage != StockReference)
+                throw new ArgumentException("The workspace stock image changed during import.");
+            if (!File.Exists(StockPinPath)) PlanJson(StockPinPath, backup.StockImage);
+        }
         if (backup.StockBaseArchived is { } stockArchived && !File.Exists(StockBaseVisibility))
             PlanJson(StockBaseVisibility, stockArchived);
         if (backup.SampleSourceArchived is { } sampleArchived && !File.Exists(SampleSourceVisibility))

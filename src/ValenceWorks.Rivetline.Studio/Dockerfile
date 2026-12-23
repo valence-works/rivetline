@@ -17,13 +17,6 @@ RUN dotnet restore examples/StudioHello --locked-mode \
     && mv /sample/Nuplane.ImageBuilder.Examples.Hello.0.1.0-preview.2.nupkg /sample/nuplane.imagebuilder.examples.hello.0.1.0-preview.2.nupkg \
     && cp examples/StudioHello/Dockerfile /sample/Dockerfile
 
-FROM sdk AS startup-host
-WORKDIR /src
-COPY Directory.Build.props ./
-COPY examples/StudioStartupHost/ examples/StudioStartupHost/
-RUN dotnet restore examples/StudioStartupHost --locked-mode \
-    && dotnet build examples/StudioStartupHost -c Release --no-restore -o /startup-host
-
 FROM docker.io/library/docker:29-cli@sha256:7033d6e9290fd5ef08d3844decb87257ec87670a62865d5be57f8fa10bbb3a08 AS docker
 FROM ghcr.io/regclient/regctl:v0.12.0@sha256:bca3e56b307cc7eaae19b9d804a32254f00a042aaa9eabca9b786ac137494100 AS registry
 
@@ -35,7 +28,6 @@ COPY --from=registry /regctl /usr/local/bin/regctl
 COPY src/ValenceWorks.Rivetline.Studio/licenses/regctl.txt /usr/share/licenses/regctl/LICENSE
 COPY --from=build /studio/ .
 COPY --from=sample /sample/ /sample/
-COPY --from=startup-host /startup-host/CShells.Host.dll /sample/CShells.Host.dll
 COPY examples/elsa-core/host-contracts/ /host-contracts/
 COPY src/ValenceWorks.Rivetline.Studio/worker.sh /worker.sh
 ENV ASPNETCORE_HTTP_PORTS=8080 RIVETLINE_STUDIO_WORKER=true DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=true

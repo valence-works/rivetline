@@ -327,11 +327,35 @@ async Task CheckManualImagesAsync()
     var workspace = worker.Services.GetRequiredService<Workspace>();
     var input = new EditionInput("My service", "linux/amd64", true);
     var single = workspace.Create(input);
+    Check(workspace.GetBase(Guid.Empty).Reference == Workspace.BaseImage, "New workspace uses the current host");
+    await using var oldWorker = Local("previous-stock");
+    var previous = oldWorker.Services.GetRequiredService<Workspace>();
+    previous.Create(input);
+    File.Delete(Path.Combine(root.FullName, "previous-stock", "stock-image.json"));
+    Check(previous.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Keep historical stock digest");
+    await using var previousBackup = previous.ExportWorkspace(default);
+    await using var importedWorker = Local("previous-restored");
+    var imported = importedWorker.Services.GetRequiredService<Workspace>();
+    await imported.ImportWorkspaceAsync(previousBackup, default);
+    Check(imported.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Backup preserves stock digest");
+    previousBackup.Position = 0;
+    try
+    {
+        await workspace.ImportWorkspaceAsync(previousBackup, default);
+        throw new InvalidOperationException("Import changed an existing stock pin");
+    }
+    catch (ArgumentException) { }
     await using var legacy = workspace.ExportWorkspace(default);
     var otherBase = workspace.RegisterBase(new("Second host", Workspace.BaseImage, ["linux/arm64"]));
     var feedId = Guid.NewGuid();
     var startup = new StartupInput(true, [new(feedId, null, "Deploy", "https://example.test/nuget/index.json")],
         [new(feedId, "Deploy.Package", "1.0.0")]);
+    try
+    {
+        imported.Create(input with { Name = "New startup", Startup = startup });
+        throw new InvalidOperationException("Accepted startup additions on the previous host");
+    }
+    catch (ArgumentException error) when (error.Message.Contains("0.0.36", StringComparison.Ordinal)) { }
     var second = new ManualImageInput("portal", "linux/arm64", false, otherBase.Id, Guid.Empty, null, "{}", null, startup);
     var pair = input with { ImageName = "api", AdditionalImages = [second] };
     var saved = workspace.Save(single.Id, pair);

@@ -32,7 +32,7 @@ def verify(origin, cli, proof, fixture, ca):
                "packages": [{"sourceId": source, "id": PACKAGE, "version": "1.0.0"}]}
     edition = {"name": f"Startup packages E2E {os.getpid()}", "platform": settings["defaultPlatform"], "helloEnabled": True, "startup": startup,
                "shellsJson": json.dumps({"CShells": {"Shells": {"default": {
-                   "Configuration": {"WebRouting": {"Path": "demo"}},
+                   "Values": {"Route": "demo"}, "Configuration": {"WebRouting": {"Path": "$value:Route"}},
                    "Features": {"Hello": True, "StartupFixture": True}}}}})}
     reject(origin, "/editions", edition | {"startup": startup | {"feeds": [definition | {"credentialVariable": "literal-secret"}]}},
            "Enter a deployment variable name")
@@ -61,7 +61,9 @@ def verify(origin, cli, proof, fixture, ca):
             assert config["packages"] == startup["packages"]
             assert DEPLOYMENT_SECRET.encode() not in startup_bytes and b"fixture-read-token" not in startup_bytes
             assert b"deploy-read-token" not in archive.read("distribution.lock.json")
-            assert "context/CShells.Host.dll" in archive.namelist()
+            assert "context/CShells.Host.dll" not in archive.namelist()
+            assert b"CShells.Host.dll" not in archive.read("context/Dockerfile")
+            assert json.loads(archive.read("recipe.json"))["targets"][0]["baseImage"] == settings["baseImage"]
             assert len([name for name in archive.namelist() if name.endswith(".nupkg")]) == 1
             archive.extractall(recipe)
         replay = proof / "replay"
@@ -108,9 +110,15 @@ def verify(origin, cli, proof, fixture, ca):
             logs = wait_for_message(container, "Application started.")
             assert DEPLOYMENT_SECRET not in logs
             assert "deploy-read-token" not in logs and "fixture-read-token" not in logs
-            ready = subprocess.run(["docker", "exec", container, "dotnet", "CShells.Host.dll", "--health-probe"],
-                                   capture_output=True, timeout=12)
-            assert ready.returncode == 0, docker("logs", container, capture_output=True).stdout
+            # ApplicationStarted triggers asynchronous shell discovery and activation.
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline:
+                state = docker("inspect", "-f", "{{if .State.Running}}{{.State.Health.Status}}{{else}}exited{{end}}",
+                               container, capture_output=True).stdout.strip()
+                if state != "starting":
+                    break
+                time.sleep(1)
+            assert state == "healthy", docker("logs", container, capture_output=True).stdout
             for route, expected in (("/demo/hello", "Hello from a NuGet feature."),
                                     ("/demo/startup-fixture", "Loaded from a deployment feed.")):
                 response = docker("exec", container, "bash", "-ec",

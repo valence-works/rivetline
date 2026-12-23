@@ -11,7 +11,6 @@ on:
       - examples/recipe-templates.json
       - examples/elsa-core/host-contracts/**
       - examples/StudioHello/**
-      - examples/StudioStartupHost/**
       - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
       - src/**
@@ -36,7 +35,6 @@ on:
       - examples/recipe-templates.json
       - examples/elsa-core/host-contracts/**
       - examples/StudioHello/**
-      - examples/StudioStartupHost/**
       - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
       - src/**

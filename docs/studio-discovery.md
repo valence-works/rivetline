@@ -116,7 +116,7 @@ When designing a new application, Studio can flag a root file such as `elsa-pack
 
 When you discover a pinned host, Studio reads its single shell and feature map with CShells. Discovery checks the map and reports missing named values in shell configuration. It keeps the original profile intact. Feature availability and settings that depend on the final catalog still need verification on the target host.
 
-Studio uses CShells 0.0.36 for inspection. The pinned stock image supplies its own CShells 0.0.31 assemblies, including when Studio adds the startup host. Keep the sample feature packages compatible with that image. To use `$value:` references at runtime, select a host that supports named values and verify the resulting image.
+New workspaces use CShells 0.0.36 for both inspection and the stock host. A shell can declare `"Values": {"Route": "demo"}` and use `"$value:Route"` for its routing path. Studio keeps the reference in the exported settings. The stock host resolves it during startup.
 
 Studio follows each selected feature’s required features on the same host. It includes their pinned provider packages and follows the reviewed NuGet dependency graph. A feature supplied by the base image needs no additional package. Optional requirements remain optional. Studio does not activate the rest of a capability just because it shares a package.
 
