@@ -78,6 +78,8 @@ internal static class CloudCatalogCheck
         Check(!Directory.Exists(other));
         Check(!Directory.EnumerateDirectories(folder).Any());
 
+        await CheckContentAsync(root);
+
         var clock = new Clock();
         using var cache = new CatalogReadCache(clock, capacity: 10);
         CatalogSnapshot Make(long size) => new(Directory.CreateDirectory(Path.Combine(folder, Guid.NewGuid().ToString())).FullName,
@@ -99,6 +101,88 @@ internal static class CloudCatalogCheck
         clock.Now += TimeSpan.FromMinutes(4);
         Check(cache.Take(second) is null && !Directory.Exists(leased.Directory));
         Console.WriteLine("Passed catalog isolation, six reads with one download, version changes, write isolation, eviction and storage failures.");
+    }
+
+    private static async Task CheckContentAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "content-check")).FullName;
+        var config = new ConfigurationManager { ["Cloud:WorkspaceRoot"] = folder };
+        var workspace = Guid.NewGuid();
+        using var store = new Storage(workspace);
+        var blobs = new BlobServiceClient(new Uri("https://storage.example.test"),
+            new BlobClientOptions { Transport = new HttpClientTransport(store) });
+        using var files = new CloudWorkspaceFiles(blobs, config, new PreviewEntitlements());
+        var catalog = Directory.CreateDirectory(Path.Combine(folder, "input")).FullName;
+        string Add(byte last)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(catalog, "applications", Guid.NewGuid().ToString("N"),
+                "application", "profile", "archives", "feed")).FullName;
+            var path = Path.Combine(dir, "part.1.0.0.nupkg");
+            var bytes = new byte[16384];
+            bytes[^1] = last;
+            File.WriteAllBytes(path, bytes);
+            return Path.GetRelativePath(catalog, path).Replace('\\', '/');
+        }
+        var a = Add(1);
+        var b = Add(1);
+        var c = Add(2);
+        using var original = new MemoryStream();
+        ZipFile.CreateFromDirectory(catalog, original, CompressionLevel.NoCompression, false);
+        store.Written = original.ToArray();
+        await files.RewriteAsync(workspace, true, default);
+        Check(store.Version == 2 && store.Written.Length < original.Length);
+        var compact = store.Written;
+        await files.RewriteAsync(workspace, true, default);
+        Check(store.Version == 2);
+        await files.RewriteAsync(workspace, false, default);
+        using (var restored = new ZipArchive(new MemoryStream(store.Written)))
+        {
+            Check(restored.Entries.Count == 3 && store.Version == 3);
+            foreach (var name in new[] { a, b, c })
+            {
+                using var input = restored.GetEntry(name)!.Open();
+                var bytes = new byte[16384];
+                input.ReadExactly(bytes);
+                Check(bytes.SequenceEqual(File.ReadAllBytes(Path.Combine(catalog, name))));
+            }
+        }
+
+        // Rewriting the whole ZIP drops the last reference without affecting another
+        // package having the same ID and version but different bytes.
+        File.Delete(Path.Combine(catalog, a));
+        File.Delete(Path.Combine(catalog, b));
+        var next = Path.Combine(folder, "next.zip");
+        await CatalogContent.WriteAsync(catalog, next, default);
+        using (var zip = ZipFile.OpenRead(next))
+            Check((await CatalogContent.ReadAsync(zip, default)).Single(e => e.Hash != null).Paths.SequenceEqual([c]));
+
+        async Task RejectAsync(string? replacement)
+        {
+            using var broken = new MemoryStream();
+            broken.Write(compact);
+            using (var edit = new ZipArchive(broken, ZipArchiveMode.Update, true))
+            {
+                var old = replacement is null ? edit.Entries.First(e => e.FullName.StartsWith(".rivetline/sha512/"))
+                    : edit.GetEntry(".rivetline/packages-v1.json")!;
+                var name = old.FullName;
+                old.Delete();
+                using var writer = new StreamWriter(edit.CreateEntry(name).Open());
+                writer.Write(replacement ?? "changed");
+            }
+            store.Written = broken.ToArray();
+            try { await files.RewriteAsync(workspace, false, default); throw new Exception("Invalid content accepted"); }
+            catch (InvalidDataException) { }
+            Check(store.Version == 3 && !Directory.EnumerateDirectories(folder, "catalog-*").Any());
+        }
+        await RejectAsync(null);
+        await RejectAsync("{");
+        using var source = new ZipArchive(new MemoryStream(compact));
+        using var reader = new StreamReader(source.GetEntry(".rivetline/packages-v1.json")!.Open());
+        var index = await reader.ReadToEndAsync();
+        await RejectAsync(index.Replace(b, a));
+        await RejectAsync(index.Replace(a, a.Replace("/feed/", "/../")));
+        await RejectAsync(index.Replace("part.1.0.0.nupkg", "marker"));
+        Console.WriteLine("Passed content sharing, different bytes at the same identity, verified compact/expand and malformed catalog rejection.");
     }
 
     internal static async Task VerifyHostAsync(WebApplicationBuilder builder, CloudApplicationCheck.Publisher? publisher)
@@ -187,7 +271,7 @@ internal static class CloudCatalogCheck
             Check(store.Version == 2);
             var saved = await http.GetFromJsonAsync<SourceRule[]>("dependency-source-rules");
             Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 5);
-            await CheckLargeCatalogAsync(http, store, rules, current, next);
+            await CheckLargeCatalogAsync(http, store, rules, current, next, builder.Configuration["Cloud:WorkspaceRoot"]!);
             if (publisher is not null)
                 await VerifyPublisherAsync(http, store, publisher, builder.Configuration["Cloud:WorkspaceRoot"]!);
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
@@ -222,7 +306,7 @@ internal static class CloudCatalogCheck
         Console.WriteLine("Passed selective publisher composition and upgrade, cached tamper rejection and recovery.");
     }
 
-    private static async Task CheckLargeCatalogAsync(HttpClient http, Storage store, SourceRule[] rules, Guid current, Guid next)
+    private static async Task CheckLargeCatalogAsync(HttpClient http, Storage store, SourceRule[] rules, Guid current, Guid next, string root)
     {
         var prefix = $"applications/{current:N}/application/";
         const string relative = "profile/archives/backend/packages/test.1.0.0.nupkg";
@@ -282,19 +366,27 @@ internal static class CloudCatalogCheck
         // A write after a partial read must still carry both payloads through the real upload.
         (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
         using var saved = new ZipArchive(new MemoryStream(store.Written));
+        Check(saved.Entries.Count(e => e.FullName.StartsWith(".rivetline/sha512/")) == 1);
+        Check(saved.GetEntry(package) is null && saved.GetEntry(bundle)!.Length == data.Length);
+        var restored = Directory.CreateDirectory(Path.Combine(root, "verify-restore")).FullName;
+        await CatalogArchive.RestoreAsync(saved, restored, default);
+        Check(Directory.Exists(Path.Combine(restored, "empty")));
         foreach (var name in new[] { package, bundle, unused, other })
-        {
-            using var contents = saved.GetEntry(name)!.Open();
-            using var copy = new MemoryStream();
-            await contents.CopyToAsync(copy);
-            Check(copy.ToArray().SequenceEqual(data));
-        }
+            Check(File.ReadAllBytes(Path.Combine(restored, name)).SequenceEqual(data));
         store.RejectRange = true;
         Check(!(await http.GetAsync("workspace-summary")).IsSuccessStatusCode);
         store.RejectRange = false;
         (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
+        var selected = (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
+        var listed = (await selected.Content.ReadFromJsonAsync<string[]>())!;
+        Check(listed.Contains(package) && !listed.Contains(other) && !listed.Contains(unused));
+        var prior = store.RangeBytes;
+        var shared = (await http.GetFromJsonAsync<string[]>("test-upgrade"))!;
+        Check(shared.Contains(package) && shared.Contains(other) && !shared.Contains(unused));
+        Check(store.RangeBytes - prior < data.Length / 4);
         Check((await http.GetFromJsonAsync<string[]>("test-discovery"))!
-            .SequenceEqual(saved.Entries.Where(e => e.FullName != bundle && e.Name != "").Select(e => e.FullName).Order()));
+            .SequenceEqual(Directory.EnumerateFiles(restored, "*", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(restored, file).Replace('\\', '/')).Where(name => name != bundle).Order()));
 
         // Four independent readers must agree on the version and extract disjoint
         // parts of a large plan. A failure in a later range discards all parts.

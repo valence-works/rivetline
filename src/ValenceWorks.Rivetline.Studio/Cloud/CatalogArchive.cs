@@ -17,13 +17,14 @@ internal static class CatalogArchive
         const int bulk = 4 * 1024 * 1024;
         var bufferSize = scope == CatalogScope.Metadata ? 256 * 1024 : requested is { Count: < 16 } ? 1024 * 1024 : bulk;
         await using var archive = await OpenAsync(blob, version, bufferSize, token);
+        var all = await CatalogContent.ReadAsync(archive, token);
         if (requested is null)
-            return await ExtractEntriesAsync(archive.Entries, catalog, scope, token);
+            return await ExtractEntriesAsync(archive, all, catalog, scope, token);
 
-        var entries = archive.Entries.Where(e => requested.Contains(e.FullName)).ToArray();
+        var entries = all.Where(e => e.Paths.Any(requested.Contains)).ToArray();
         var bytes = entries.Sum(e => e.Length);
         if (entries.Length < 64 || bytes < 16 * 1024 * 1024)
-            return await ExtractEntriesAsync(entries, catalog, scope, token);
+            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested);
 
         // Keep adjacent entries together for read-ahead. Split by bytes, since a
         // handful of large packages can dominate the transfer. Each of at most
@@ -38,9 +39,9 @@ internal static class CatalogArchive
         });
         var sizes = await Task.WhenAll(batches.Select(async batch =>
         {
-            if (batch.Key == 0) return await ExtractEntriesAsync(batch, catalog, scope, token);
+            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested);
             await using var reader = await OpenAsync(blob, version, bulk, token);
-            return await ExtractEntriesAsync(batch.Select(e => reader.GetEntry(e.FullName)!), catalog, scope, token);
+            return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested);
         }));
         return sizes.Sum();
     }
@@ -67,26 +68,52 @@ internal static class CatalogArchive
         }
     }
 
-    private static async Task<long> ExtractEntriesAsync(IEnumerable<ZipArchiveEntry> entries, string catalog, CatalogScope scope, CancellationToken token)
+    internal static async Task<long> RestoreAsync(ZipArchive archive, string catalog, CancellationToken token) =>
+        await ExtractEntriesAsync(archive, await CatalogContent.ReadAsync(archive, token), catalog, CatalogScope.Complete, token);
+
+    private static async Task<long> ExtractEntriesAsync(ZipArchive archive, IEnumerable<CatalogContent.Entry> entries,
+        string catalog, CatalogScope scope, CancellationToken token, IReadOnlySet<string>? requested = null)
     {
         var root = Path.GetFullPath(catalog) + Path.DirectorySeparatorChar;
+        string Destination(string name)
+        {
+            var path = Path.GetFullPath(name, root);
+            return path.StartsWith(root, StringComparison.Ordinal) ? path : throw new InvalidDataException("Invalid workspace archive path.");
+        }
+
         long bytes = 0;
-        foreach (var entry in entries)
+        foreach (var item in entries)
         {
             token.ThrowIfCancellationRequested();
-            var path = Path.GetFullPath(entry.FullName, root);
-            if (!path.StartsWith(root, StringComparison.Ordinal))
-                throw new InvalidDataException("Invalid workspace archive path.");
-            if (Path.EndsInDirectorySeparator(path))
+            if (scope == CatalogScope.Metadata && item.Hash is not null) continue;
+            // Another version in this exact snapshot may already have the object.
+            // Recheck the bytes before using it. Give each path an independent file.
+            var existing = requested is not null && item.Hash is not null && item.Paths.Length > 1
+                ? item.Paths.Select(Destination).FirstOrDefault(File.Exists) : null;
+            if (existing is not null && await CatalogContent.HashAsync(existing, token) != item.Hash)
+                throw new InvalidDataException("Cached package content changed.");
+            foreach (var name in item.Paths)
             {
-                if (entry.Length != 0) throw new InvalidDataException("Invalid workspace directory.");
-                Directory.CreateDirectory(path);
-                continue;
+                if (requested is not null && !requested.Contains(name)) continue;
+                var path = Destination(name);
+                if (Path.EndsInDirectorySeparator(path))
+                {
+                    if (item.Length != 0) throw new InvalidDataException("Invalid workspace directory.");
+                    Directory.CreateDirectory(path);
+                    continue;
+                }
+                if (scope != CatalogScope.Complete && Skip(name, scope)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                if (existing is null)
+                {
+                    await archive.GetEntry(item.Name)!.ExtractToFileAsync(path, overwrite: false, token);
+                    if (item.Hash is not null && await CatalogContent.HashAsync(path, token) != item.Hash)
+                        throw new InvalidDataException("Catalog package content changed.");
+                    existing = path;
+                }
+                else File.Copy(existing, path);
+                bytes += item.Length;
             }
-            if (Skip(entry.FullName, scope)) continue;
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await entry.ExtractToFileAsync(path, overwrite: false, token);
-            bytes += entry.Length;
         }
         return bytes;
     }

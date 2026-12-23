@@ -23,7 +23,7 @@ internal sealed class PreviewEntitlements : IStudioEntitlements
     private const int WorkspaceLimit = 5;
     private const int ConcurrentBuildLimit = 1;
     private const int BuildLimit = 3;
-    private const long CatalogLimit = 2L * 1024 * 1024 * 1024;
+    internal const long CatalogLimit = 2L * 1024 * 1024 * 1024;
 
     public TimeSpan BuildWindow => TimeSpan.FromHours(24);
 
