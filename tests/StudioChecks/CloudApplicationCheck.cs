@@ -10,7 +10,9 @@ using ValenceWorks.Rivetline.Studio.Hosting;
 
 internal static class CloudApplicationCheck
 {
-    internal static async Task RunAsync(WebApplicationBuilder builder)
+    internal sealed record Publisher(string Archive, Guid Application, Guid Target, Guid Recipe, Composition Intent, string Digest, string Review);
+
+    internal static string? ConfigureProfile(WebApplicationBuilder builder)
     {
         var config = builder.Configuration;
         config["Cloud:ApplicationLibrary"] = "true";
@@ -23,6 +25,13 @@ internal static class CloudApplicationCheck
             foreach (var target in recipe.RootElement.GetProperty("targets").EnumerateArray())
                 config["Cloud:ApprovedBaseImages:" + index++] = target.GetProperty("baseImage").GetString();
         }
+        return profile;
+    }
+
+    internal static async Task<Publisher?> RunAsync(WebApplicationBuilder builder)
+    {
+        var config = builder.Configuration;
+        var profile = ConfigureProfile(builder);
         await using var app = StudioHosting.Build(builder);
         var access = app.Services.GetRequiredService<CloudWorkspaceAccess>();
         var workspace = Guid.NewGuid();
@@ -40,12 +49,13 @@ internal static class CloudApplicationCheck
         Check(Open().SavedHosts().Length == 1 && access.Open(Guid.NewGuid(), null).SavedHosts().Length == 0);
         Console.WriteLine("Passed Cloud host policy, owner and workspace boundaries.");
         CheckUpgradeReferences();
-        if (string.IsNullOrEmpty(profile)) return;
+        if (string.IsNullOrEmpty(profile)) return null;
         Check(Document(access.Open(workspace, null, application: "foundation").Settings).GetProperty("application").ValueKind == JsonValueKind.Object);
 
+        Publisher? fixture = null;
         if (Environment.GetEnvironmentVariable("RIVETLINE_CHECK_CATALOG") is { Length: > 0 } initial &&
             Environment.GetEnvironmentVariable("RIVETLINE_CHECK_UPGRADE") is { Length: > 0 } next)
-            await CheckUpgradeAsync(access, initial, next);
+            fixture = await CheckUpgradeAsync(access, initial, next, config["Cloud:WorkspaceRoot"]!);
 
         var root = Directory.CreateTempSubdirectory("cloud-library-");
         try
@@ -171,6 +181,7 @@ internal static class CloudApplicationCheck
             }
         }
         finally { root.Delete(true); }
+        return fixture;
     }
 
     private static void CheckUpgradeReferences()
@@ -193,7 +204,7 @@ internal static class CloudApplicationCheck
     }
 
     // Two publisher ZIPs, using the same operator planner and approved bases as the test profile.
-    private static async Task CheckUpgradeAsync(CloudWorkspaceAccess access, string initial, string next)
+    private static async Task<Publisher> CheckUpgradeAsync(CloudWorkspaceAccess access, string initial, string next, string root)
     {
         var workspace = Guid.NewGuid();
         Workspace Open(Guid? key = null) => access.Open(workspace, null, true, key?.ToString() ?? "generic");
@@ -227,6 +238,8 @@ internal static class CloudApplicationCheck
         Check(reopened.UpgradeDestinations().Single().Key == target && destination.UpgradeDestinations().Length == 0);
         var preview = await reopened.ReviewUpgradeAsync(saved.Id, target, default);
         Check(preview.After.Hosts.Length == preview.Before.Hosts.Length && destination.Editions().Count == 0);
+        var archive = Path.Combine(root, "publisher.zip");
+        ZipFile.CreateFromDirectory(Path.Combine(root, workspace.ToString("N"), "catalog"), archive, CompressionLevel.NoCompression, false);
         var copy = await reopened.SaveUpgradeAsync(saved.Id, target, new(saved.Name, preview.Review), default);
         Check(copy.Id != saved.Id && copy.Composition is { Approval: null });
         Check(Document(Open(original.Review).GetEdition(saved.Id)).GetRawText() == snapshot);
@@ -255,6 +268,7 @@ internal static class CloudApplicationCheck
         Open().ArchiveApplication(target, true);
         Check(reopened.UpgradeDestinations().Length == 0);
         Console.WriteLine("Passed guided upgrade with distinct recipe, preserved selections, fresh approval, stale edits and archived destinations.");
+        return new(archive, original.Review, target, saved.Id, intent, approval, preview.Review);
     }
 
     private static JsonElement Document(object value) => JsonSerializer.SerializeToElement(value, JsonSerializerOptions.Web);

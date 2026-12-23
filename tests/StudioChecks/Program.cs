@@ -69,7 +69,7 @@ try
     await CheckApplicationBundlesAsync();
     Console.WriteLine("Passed application bundle validation, isolation and interrupted review cleanup.");
 
-    await CloudApplicationCheck.RunAsync(Builder(cloud: true));
+    var publisher = await CloudApplicationCheck.RunAsync(Builder(cloud: true));
     await HostedFoundationCheck.RunAsync(Builder(cloud: true));
     await CloudPublicationCheck.RunAsync();
     await BatchLauncherCheck.RunAsync();
@@ -202,7 +202,7 @@ try
     }
     var target = new NpgsqlConnectionStringBuilder(database);
     Check(target.Host == "127.0.0.1" && target.Database == "rivetline_checks", "Expected local rivetline_checks database");
-    await CloudCatalogCheck.VerifyHostAsync(Builder(cloud: true));
+    await CloudCatalogCheck.VerifyHostAsync(Builder(cloud: true), publisher);
     await hosted.StartAsync();
     try
     {

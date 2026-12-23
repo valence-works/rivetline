@@ -12,8 +12,11 @@ internal static class CatalogArchive
     internal static async Task<long> ExtractAsync(BlobClient blob, ETag version, string catalog, CatalogScope scope, CancellationToken token,
         IReadOnlySet<string>? requested = null)
     {
-        var small = scope == CatalogScope.Metadata || requested is { Count: < 16 };
-        await using var archive = await OpenAsync(blob, version, small, token);
+        // Avoid megabytes of read-ahead for metadata, but allow a single
+        // large package to stream without a round trip every 256 KiB.
+        const int bulk = 4 * 1024 * 1024;
+        var bufferSize = scope == CatalogScope.Metadata ? 256 * 1024 : requested is { Count: < 16 } ? 1024 * 1024 : bulk;
+        await using var archive = await OpenAsync(blob, version, bufferSize, token);
         if (requested is null)
             return await ExtractEntriesAsync(archive.Entries, catalog, scope, token);
 
@@ -36,18 +39,18 @@ internal static class CatalogArchive
         var sizes = await Task.WhenAll(batches.Select(async batch =>
         {
             if (batch.Key == 0) return await ExtractEntriesAsync(batch, catalog, scope, token);
-            await using var reader = await OpenAsync(blob, version, false, token);
+            await using var reader = await OpenAsync(blob, version, bulk, token);
             return await ExtractEntriesAsync(batch.Select(e => reader.GetEntry(e.FullName)!), catalog, scope, token);
         }));
         return sizes.Sum();
     }
 
-    private static async Task<ZipArchive> OpenAsync(BlobClient blob, ETag version, bool small, CancellationToken token)
+    private static async Task<ZipArchive> OpenAsync(BlobClient blob, ETag version, int bufferSize, CancellationToken token)
     {
         var options = new BlobOpenReadOptions(allowModifications: false)
         {
             Conditions = new BlobRequestConditions { IfMatch = version },
-            BufferSize = small ? 256 * 1024 : 4 * 1024 * 1024
+            BufferSize = bufferSize
         };
         var stream = await blob.OpenReadAsync(options, token);
         try

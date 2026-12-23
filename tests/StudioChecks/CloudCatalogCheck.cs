@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
@@ -100,11 +101,11 @@ internal static class CloudCatalogCheck
         Console.WriteLine("Passed catalog isolation, six reads with one download, version changes, write isolation, eviction and storage failures.");
     }
 
-    internal static async Task VerifyHostAsync(WebApplicationBuilder builder)
+    internal static async Task VerifyHostAsync(WebApplicationBuilder builder, CloudApplicationCheck.Publisher? publisher)
     {
         var identity = new CloudConnectionCheck();
         using var store = new Storage(Guid.Empty);
-        builder.Configuration["Cloud:ApplicationLibrary"] = "true";
+        CloudApplicationCheck.ConfigureProfile(builder);
         builder.Services.AddSingleton<IStartupFilter>(identity);
         builder.Services.AddSingleton(new BlobServiceClient(new Uri("https://storage.example.test"),
             new BlobClientOptions { Transport = new HttpClientTransport(store) }));
@@ -187,9 +188,38 @@ internal static class CloudCatalogCheck
             var saved = await http.GetFromJsonAsync<SourceRule[]>("dependency-source-rules");
             Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 5);
             await CheckLargeCatalogAsync(http, store, rules, current, next);
+            if (publisher is not null)
+                await VerifyPublisherAsync(http, store, publisher, builder.Configuration["Cloud:WorkspaceRoot"]!);
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
+    }
+
+    // Exercise the real scoped Workspace and both HTTP routes against the same
+    // two-version catalog that produced the full-restore approval and review.
+    private static async Task VerifyPublisherAsync(HttpClient http, Storage store, CloudApplicationCheck.Publisher publisher, string root)
+    {
+        store.Archive = publisher.Archive;
+        store.Version++;
+        var route = $"composition-reviews?application={publisher.Application}";
+        using var response = await http.PostAsJsonAsync(route, publisher.Intent);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Check(result.GetProperty("digest").GetString() == publisher.Digest);
+        var upgrade = await http.GetFromJsonAsync<JsonElement>(
+            $"editions/{publisher.Recipe}/upgrades/{publisher.Target}?application={publisher.Application}");
+        Check(upgrade.GetProperty("review").GetString() == publisher.Review);
+        var transferred = store.RangeBytes;
+        var cached = Directory.EnumerateDirectories(root, "catalog-*")
+            .Select(d => Path.Combine(d, "catalog", "applications", publisher.Application.ToString("N")))
+            .Single(Directory.Exists);
+        var file = Directory.EnumerateFiles(cached, "*.nupkg", SearchOption.AllDirectories).First();
+        File.WriteAllText(file, "changed");
+        var rejected = await http.PostAsJsonAsync(route, publisher.Intent);
+        Check(rejected.StatusCode == HttpStatusCode.BadRequest && store.RangeBytes == transferred && !Directory.Exists(cached));
+        (await http.PostAsJsonAsync(route, publisher.Intent)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes > transferred);
+        Console.WriteLine("Passed selective publisher composition and upgrade, cached tamper rejection and recovery.");
     }
 
     private static async Task CheckLargeCatalogAsync(HttpClient http, Storage store, SourceRule[] rules, Guid current, Guid next)
@@ -224,10 +254,13 @@ internal static class CloudCatalogCheck
         foreach (var path in new[] { "application-bundles", "applications", "recipe-templates", "host-definitions" })
             (await http.GetAsync(path)).EnsureSuccessStatusCode();
         Check(store.RangeBytes == summaryBytes && store.Downloads == downloads);
+        var requests = store.Ranges;
         var plan = (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
         Check((await plan.Content.ReadFromJsonAsync<string[]>())!.SequenceEqual([package, "marker"]));
         var planBytes = store.RangeBytes - summaryBytes;
         Check(planBytes >= data.Length && planBytes < data.Length * 1.5);
+        var planRequests = store.Ranges - requests;
+        Check(planRequests is > 0 and <= 12);
         (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
         (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
         Check(store.RangeBytes == summaryBytes + planBytes && store.Downloads == downloads);
@@ -298,7 +331,7 @@ internal static class CloudCatalogCheck
         store.Written = malformed.ToArray();
         store.Version++;
         Check(!(await http.GetAsync("workspace-summary")).IsSuccessStatusCode);
-        Console.WriteLine($"Passed cold catalog summary ({summaryBytes} bytes), plan ({planBytes} bytes), complete save and range failure recovery.");
+        Console.WriteLine($"Passed cold catalog summary ({summaryBytes} bytes), plan ({planBytes} bytes in {planRequests} ranges), complete save and range failure recovery.");
     }
 
     private static void Check(bool condition, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
@@ -320,9 +353,11 @@ internal static class CloudCatalogCheck
 
     private sealed class Storage(Guid first) : HttpMessageHandler
     {
-        internal int Version = 1, Checks, Downloads;
+        internal int Version = 1, Checks, Downloads, Ranges;
         internal bool Unavailable, Missing;
         internal byte[]? Written;
+        internal string? Archive;
+        private long Size => Archive is null ? Written?.Length ?? 0 : new FileInfo(Archive).Length;
         internal long RangeBytes;
         internal bool RejectRange, RejectInterior;
 
@@ -347,7 +382,7 @@ internal static class CloudCatalogCheck
                 else if (request.Method == HttpMethod.Head)
                 {
                     Checks++;
-                    response.Content.Headers.ContentLength = Written?.Length ?? 0;
+                    response.Content.Headers.ContentLength = Size;
                 }
                 else if (request.Headers.TryGetValues("x-ms-range", out var ranges))
                 {
@@ -360,11 +395,20 @@ internal static class CloudCatalogCheck
                         response.Headers.Add("x-ms-error-code", "ConditionNotMet");
                         return response;
                     }
-                    var size = Written!.Length;
+                    var size = Size;
                     var end = (int)Math.Min(range.To ?? size - 1, size - 1);
+                    Interlocked.Increment(ref Ranges);
                     Interlocked.Add(ref RangeBytes, end - start + 1);
                     response.StatusCode = HttpStatusCode.PartialContent;
-                    response.Content = new ByteArrayContent(Written, start, end - start + 1);
+                    if (Archive is null) response.Content = new ByteArrayContent(Written!, start, end - start + 1);
+                    else
+                    {
+                        using var stream = File.OpenRead(Archive);
+                        stream.Position = start;
+                        var bytes = new byte[end - start + 1];
+                        await stream.ReadExactlyAsync(bytes, token);
+                        response.Content = new ByteArrayContent(bytes);
+                    }
                     response.Content.Headers.ContentRange = new(start, end, size);
                 }
                 else
