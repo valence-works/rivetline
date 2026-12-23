@@ -1,3 +1,4 @@
+import { replaceHostPackages } from './custom-hosts.js';
 // The feed check is advisory. Only the worker's verified bundle comparison describes an install.
 const path = '/application-bundles/';
 const byId = items => new Map((items ?? []).map(item => [item.id, item]));
@@ -12,13 +13,31 @@ export function catalogComparison(ui, { before, after }) {
     node('summary', {}, name + ' · ' + rows.length), node('div', { class: 'catalog-rows', tabindex: 0 }, rows)) : null;
   const row = (name, text) => node('div', { class: 'catalog-row' }, node('span', {}, name), p(text, 'hint'));
   function changes(left, right, fields) {
-    const a = byId(left), b = byId(right);
+    // Designer revisions change every versioned key. Only pair unique logical IDs.
+    const ambiguous = new Set();
+    function index(items = []) {
+      const seen = new Set();
+      for (const item of items) {
+        const id = item.logicalId ?? item.id;
+        if (seen.has(id)) ambiguous.add(id);
+        seen.add(id);
+      }
+    }
+    index(left);
+    index(right);
+    const keyed = (items = []) => new Map(items.map(item =>
+      [item.logicalId && !ambiguous.has(item.logicalId) ? item.logicalId : item.id, item]));
+    const a = keyed(left), b = keyed(right);
     return union(a.keys(), b.keys()).flatMap(id => {
       const was = a.get(id), now = b.get(id);
       const title = now?.title || was?.title;
       const name = title && title !== id ? title + ' · ' + id : id;
-      if (!was || !now) return [row(name, (now ? 'Added' : 'Removed') + ' · ' + display((fields.group && (now || was).group) || (now || was).version ||
-        (now || was).package || (now || was).contributions || (now || was).capabilities || (now || was).features || 'Built in'))];
+      if (!was || !now) {
+        const item = now || was;
+        const values = Object.entries(fields).filter(([field]) => item[field] != null && display(item[field]) !== 'None')
+          .map(([field, label]) => label + ' ' + display(item[field]));
+        return [row(name, [now ? 'Added' : 'Removed', ...values].join(' · '))];
+      }
       const lines = Object.entries(fields).filter(([field]) => !equal(was[field], now[field]))
         .map(([field, label]) => label + ' ' + display(was[field]) + ' → ' + display(now[field]));
       if (was.sha512 !== now.sha512 && was.version === now.version) lines.unshift('Package bytes changed at the same version');
@@ -31,14 +50,20 @@ export function catalogComparison(ui, { before, after }) {
     const packages = changes(a?.packages, b?.packages, { version: 'Version', dependencies: 'Dependencies', baseline: 'Baseline' });
     const features = changes(a?.features, b?.features, { package: 'Provider', requires: 'Requires', settings: 'Settings' });
     const groups = changes(a?.features.filter(f => f.group), b?.features.filter(f => f.group), { group: 'Group' });
-    const mappings = changes(a?.mappings, b?.mappings, { features: 'Features', settings: 'Settings', assets: 'Assets' });
-    const base = a && b ? changes([a], [b], { label: 'Host', image: 'Image', platform: 'Platform', enabled: 'Enabled', disabled: 'Disabled' })
+    const mappings = [
+      ...changes(a?.mappings, b?.mappings, { packages: 'Packages', features: 'Features', settings: 'Settings', assets: 'Assets' }),
+      ...changes(a?.bindings, b?.bindings, { version: 'Version', title: 'Name', requires: 'Requires', packages: 'Packages',
+        features: 'Features', settings: 'Settings', assemblyPackages: 'Assembly packages' }),
+      ...changes(a?.rules, b?.rules, { version: 'Version', title: 'Name', rules: 'Rules' })
+    ];
+    const base = a && b ? changes([a], [b], { fixedTarget: 'Fixed target', label: 'Host', image: 'Image', platform: 'Platform', enabled: 'Enabled', disabled: 'Disabled' })
       : [row((a || b).platform, (a || b).image)];
     const pins = byId(a?.packages);
     const repacked = b?.packages.filter(pkg => pins.get(pkg.id)?.version === pkg.version && pins.get(pkg.id).sha512 !== pkg.sha512);
     return node('section', { class: 'catalog-host' },
       node('h3', {}, (b || a).label + (!a ? ' · Added' : !b ? ' · Removed' : '')),
       p(packages.length + ' package changes · ' + features.length + ' feature changes · ' + mappings.length + ' mapping changes', 'hint'),
+      (a?.fixedTarget || b?.fixedTarget) ? p('Fixed host. Package hashes are checked. Manifest grouping hints are unavailable for fixed versions.', 'hint') : null,
       repacked?.length ? p('Check with the publisher. Package bytes changed without a version change for ' +
         repacked.map(x => x.id).join(', ') + '.', 'form-error') : null,
       details('Base and startup', base), details('Packages', packages), details('Features', features),
@@ -54,9 +79,9 @@ export function catalogComparison(ui, { before, after }) {
   return panel('v' + before.summary.version + ' → v' + after.summary.version,
     p('Existing recipes, approvals and locks stay with v' + before.summary.version + '.'),
     details('Library names', library),
-    details('Capability definitions', changes(before.capabilities, after.capabilities, { title: 'Name', contributions: 'Contributions' })),
+    details('Capability definitions', changes(before.capabilities, after.capabilities, { version: 'Version', title: 'Name', contributions: 'Contributions' })),
     details('Preset selections', changes(before.presets, after.presets, {
-      title: 'Name', parent: 'Parent', includeReference: 'Reference', features: 'Features', hostPair: 'Host pair',
+      version: 'Version', title: 'Name', parent: 'Parent', includeReference: 'Reference', features: 'Features', hostPair: 'Host pair',
       package: 'Package', settingOverride: 'Setting', capabilities: 'Capabilities', mapping: 'Mapping', resetHostMapping: 'Reset mapping'
     })), ...hosts,
     p('Review the package sources and ZIP digest before trusting a new version. Plan checks do not run the images.', 'hint'));
@@ -83,14 +108,15 @@ export async function catalogUpgrades(ui, current, page, info, edit, review, des
       const design = await api('/applications/' + from + '/design');
       const changes = [];
       for (const h of design.selection.custom.hosts) {
-        for (const pin of h.packages) {
-          const selected = picks.get(h.id)?.get(pin.id);
-          if (selected) {
-            changes.push(h.label + ' · ' + pin.id + ' ' + pin.version + ' → ' + selected);
-            pin.version = selected;
-          }
-        }
-        h.reviewId = null;
+        const updates = picks.get(h.id);
+        if (!updates?.size) continue;
+        const pins = new Map(h.packages.map(pin => {
+          const id = pin.id.toLowerCase();
+          const version = updates.get(id) ?? pin.version;
+          if (version !== pin.version) changes.push(h.label + ' · ' + pin.id + ' ' + pin.version + ' → ' + version);
+          return [id, { id: pin.id, version }];
+        }));
+        replaceHostPackages(h, pins);
       }
       if (current()) await edit(design, changes);
     } catch (e) { error.textContent = e.message; next.disabled = false; }
@@ -133,7 +159,7 @@ export async function catalogUpgrades(ui, current, page, info, edit, review, des
             const text = node('span', {}, r.id, p(r.current + ' → ' + r.latest, 'hint'));
             if (!editable) return node('div', { class: 'catalog-row' }, text);
             const toggle = node('input', { type: 'checkbox', onchange: () => {
-              if (toggle.checked) selected.set(r.id, r.latest); else selected.delete(r.id);
+              if (toggle.checked) selected.set(r.id.toLowerCase(), r.latest); else selected.delete(r.id.toLowerCase());
               chosen();
             } });
             toggles.push(toggle);
@@ -202,10 +228,10 @@ export async function catalogUpgrades(ui, current, page, info, edit, review, des
   }
   page.replaceChildren(heading('Catalog upgrades', summary.name + ' · v' + summary.version,
     [link(cloud ? 'Back to applications' : 'Back to application', '#/applications', 'button')]),
-    editable ? null : compare(),
+    ...(editable ? [] : [compare()]),
     node('section', { class: 'stack' }, node('h2', {}, 'Check package versions'),
       p(editable ? 'Choose direct package updates to try in a new version. Existing recipes and locks stay unchanged.'
         : 'Imported catalogs keep their exact pins. Check feature packages here, then get a newer bundle from the publisher.'),
       p('Checking sends the listed package IDs to the selected source.' + (editable ? ' Changing a filter clears that host’s selection.' : ''), 'hint'),
-      ...hosts.map(hostCheck), editable ? selections : null), editable ? compare() : null);
+      ...hosts.map(hostCheck), editable ? selections : null), ...(editable ? [compare()] : []));
 }

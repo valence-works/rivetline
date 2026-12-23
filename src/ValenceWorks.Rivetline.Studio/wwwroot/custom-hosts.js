@@ -1,4 +1,16 @@
 import { catalogCheck, requiredPins } from './feature-dependencies.js';
+// Only unchanged package versions can retain manually declared feature names.
+export function replaceHostPackages(h, picks) {
+  h.reviewId = null;
+  h.baseDependencies = [];
+  // A different version may declare different features.
+  h.packageFeatures = (h.packageFeatures || []).filter(f => {
+    const id = f.packageId.toLowerCase();
+    return picks.has(id) && picks.get(id).version === h.packages.find(pkg => pkg.id.toLowerCase() === id)?.version;
+  });
+  h.packages = [...picks.values()].map(({ id, version }) => ({ id, version }));
+}
+
 // The form collects names and choices. Studio resolves image and package identities on the worker.
 export function customHosts(ui, controls, done, editor) {
   const { state, node, panel, api, p, button, label, browsePackages } = ui;
@@ -45,7 +57,7 @@ export function customHosts(ui, controls, done, editor) {
   }
   function identity() {
     show(0, ui.upgradeFrom ? 'Review package updates' : 'Design your application',
-      ui.upgradeFrom ? 'Choose a new version of ' + design.id + '. Review each host and resolve dependencies before installing.'
+      ui.upgradeFrom ? 'Choose a new version of ' + design.id + '. Recheck base dependencies on changed hosts and enter any manual feature names for updated packages again.'
         : 'Give this application a name and a version. Each host you add will produce a separate image.',
       panel('Application', stack(ui.upgradeFrom
         ? field(design, 'name', 'Application name') : names(design, 'name', 'Application name', 'Order management'),
@@ -250,13 +262,7 @@ export function customHosts(ui, controls, done, editor) {
         }
         drawNames();
         browser.replaceChildren(browsePackages(source, picks, () => {
-          h.baseDependencies = [];
-          // A different version may declare different features.
-          h.packageFeatures = (h.packageFeatures || []).filter(f => {
-            const id = f.packageId.toLowerCase();
-            return picks.has(id) && picks.get(id).version === h.packages.find(pkg => pkg.id.toLowerCase() === id)?.version;
-          });
-          h.packages = [...picks.values()].map(({ id, version }) => ({ id, version }));
+          replaceHostPackages(h, picks);
           drawNames();
         }), aliases);
       };

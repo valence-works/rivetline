@@ -14,13 +14,13 @@ async function verify(page, origin) {
   const confirmation = { review, sha256: 'new', previous: key };
   const pending = { confirmation, summary: candidate };
   const profile = { id: 'reports', label: 'Reports', packages: [{ ...host.packages[0], sha512: 'abc' }],
-    features: [{ id: 'Export', requires: [] }], mappings: [] };
-  const capability = { id: 'export', title: 'Export', contributions: ['writer'] };
-  const preset = { id: 'basic', title: 'Basic', capabilities: [] };
+    features: [{ id: 'Export', requires: [] }], mappings: [{ id: 'print', packages: ['Old'] }] };
+  const capability = { id: 'export@1.0.0', logicalId: 'export', version: '1.0.0', title: 'Export', contributions: ['writer'] };
+  const preset = { id: 'basic@1.0.0', logicalId: 'basic', version: '1.0.0', title: 'Basic', capabilities: [] };
   const fixture = { before: { summary, hosts: [profile], capabilities: [capability], presets: [preset] },
-    after: { summary: candidate, capabilities: [{ ...capability, contributions: ['reader', 'writer'] }],
-      presets: [{ ...preset, capabilities: ['export'] }], hosts: [{
-    ...profile, packages: [{ ...profile.packages[0], sha512: 'xyz' }], features: [{ id: 'Export', requires: ['Writer'], group: 'acme.export' }]
+    after: { summary: candidate, capabilities: [{ ...capability, id: 'export@1.1.0', version: '1.1.0', contributions: ['reader', 'writer'] }],
+      presets: [{ ...preset, id: 'basic@1.1.0', version: '1.1.0', capabilities: ['export'] }], hosts: [{
+    ...profile, mappings: [{ id: 'print', packages: ['New'] }], packages: [{ ...profile.packages[0], sha512: 'xyz' }], features: [{ id: 'Export', requires: ['Writer'], group: 'acme.export' }]
   }] } };
   let editable = false, comparisons = 0, checks = 0, installs = 0, staged;
   const errors = [];
@@ -73,6 +73,18 @@ async function verify(page, origin) {
   const url = origin + '/?workspace=existing#/applications';
   await page.goto(url);
   await upgrade.click();
+  assert.equal(await page.locator('#view').getByText('null', { exact: true }).count(), 0);
+  const updated = await page.evaluate(async () => {
+    const { replaceHostPackages } = await import('/custom-hosts.js');
+    const host = { reviewId: 'old', packages: [{ id: 'Reports', version: '1' }, { id: 'Core', version: '2' }],
+      packageFeatures: [{ packageId: 'reports', features: ['Old'] }, { packageId: 'Core', features: ['Retained'] }],
+      baseDependencies: ['Runtime'] };
+    replaceHostPackages(host, new Map([['reports', { id: 'Reports', version: '2' }], ['core', host.packages[1]]]));
+    return host;
+  });
+  assert.equal(updated.reviewId, null);
+  assert.deepEqual(updated.baseDependencies, []);
+  assert.deepEqual(updated.packageFeatures, [{ packageId: 'Core', features: ['Retained'] }]);
   await page.getByLabel('New catalog bundle').setInputFiles({ name: 'new.zip', mimeType: 'application/zip', buffer: Buffer.from('mock') });
   await button('Compare bundle').click();
   await button('Retry comparison').waitFor();
@@ -84,9 +96,11 @@ async function verify(page, origin) {
   await page.getByText('Review catalog upgrade').waitFor();
   await page.getByText('v1.0.0 → v1.1.0').waitFor();
   await page.getByText('Capability definitions · 1', { exact: true }).click();
-  await page.getByText('Contributions writer → reader, writer').waitFor();
+  await page.getByText('Version 1.0.0 → 1.1.0 · Contributions writer → reader, writer').waitFor();
   await page.getByText('Preset selections · 1', { exact: true }).click();
-  await page.getByText('Capabilities None → export').waitFor();
+  await page.getByText('Version 1.0.0 → 1.1.0 · Capabilities None → export').waitFor();
+  await page.getByText('Contribution mappings · 1', { exact: true }).click();
+  await page.getByText('Packages Old → New').waitFor();
   await page.getByText('Features · 1', { exact: true }).click();
   await page.getByText(/Requires None → Writer/).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });

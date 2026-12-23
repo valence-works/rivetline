@@ -91,7 +91,8 @@ internal sealed partial class Workspace
     {
         if (!cloudLibrary) return null;
         if (from is null)
-            return Applications().Where(a => !a.Archived && a.Summary.Id == manifest.Id)
+            return Applications().Where(a => !a.Archived && a.Summary.Id == manifest.Id &&
+                    Version.Parse(a.Summary.Version) < Version.Parse(manifest.Version))
                 .OrderByDescending(a => Version.Parse(a.Summary.Version)).FirstOrDefault()?.Key;
         var previous = CatalogSource(from).Summary;
         if (previous.Id != manifest.Id || Version.Parse(previous.Version) >= Version.Parse(manifest.Version))
@@ -101,20 +102,47 @@ internal sealed partial class Workspace
 
     // Reopen both verified profiles. Group hints come from hash-checked archives,
     // not untrusted fields supplied in inventory.json.
-    private sealed record CatalogCapability(string Id, string Title, string[] Contributions);
+    private sealed record CatalogCapability(string Id, string Title, string[] Contributions,
+        string? LogicalId = null, string? Version = null);
+
+    // Fixed targets have a shipped inventory, but no authoring or discovery conventions.
+    // Verify their pins and omit all inferred manifest metadata.
+    private FeatureInventory FixedCatalogInventory(JsonNode target)
+    {
+        var id = (string)target["id"]!;
+        var host = PilotDocument("inventory")["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
+        var baseline = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        var available = host["available"]!.Deserialize<PackageArchive[]>(Json)!;
+        var feed = ApplicationProfile.Relative(TargetSpec(id).PackageFeed);
+        var packages = baseline.Concat(available).Select(pkg =>
+        {
+            VerifiedArchivePath(pkg, feed, id);
+            return new DiscoveredPackage(pkg, false, null, [], baseline.Contains(pkg), true);
+        }).ToArray();
+        var features = host["features"]!.AsArray();
+        foreach (var feature in features)
+        {
+            feature!.AsObject().Remove("manifestVerified");
+            feature.AsObject().Remove("capabilityGroupId");
+        }
+        return new((string)host["id"]!, features, null, null, packages, []);
+    }
 
     private object CatalogSnapshot(string directory, ApplicationSummary summary)
     {
         var source = OpenBundleSource(directory);
         var mappings = source.PilotDocument("mappings")["rules"]!.AsArray();
+        var bindings = source.Contributions();
+        var rules = source.LocalMappings();
         var hosts = source.PilotDocument("preset")["targets"]!.AsArray().Select(t =>
         {
             var id = (string)t!["id"]!;
-            var inventory = source.Discovery(null, id);
+            var fixedTarget = id != source.App.Primary && source.App.AdditionalTargets?.ContainsKey(id) != true;
+            var inventory = fixedTarget ? source.FixedCatalogInventory(t) : source.Discovery(null, id);
             var edges = source.App.PackageDependencies?.GetValueOrDefault(inventory.Host);
             return new
             {
-                id, label = source.App.Targets[id], image = (string?)t["baseImage"], platform = (string?)t["platform"],
+                id, fixedTarget, label = source.App.Targets[id], image = (string?)t["baseImage"], platform = (string?)t["platform"],
                 enabled = t["enabled"], disabled = t["disabled"],
                 packages = inventory.Packages.Select(p => new { p.Package.Id, p.Package.Version, p.Package.Sha512,
                     baseline = p.Included, dependencies = edges?.GetValueOrDefault(p.Package.Id) }),
@@ -122,7 +150,17 @@ internal sealed partial class Workspace
                     requires = f["requires"], group = (string?)f["capabilityGroupId"], settings = f["publicBooleanSettings"] }),
                 mappings = mappings.Where(r => (string?)r!["target"] == id).Select(r => new
                 {
-                    id = (string?)r!["contribution"], features = r["features"], settings = r["settings"], assets = r["assets"]
+                    id = (string?)r!["contribution"], features = r["features"], settings = r["settings"], assets = r["assets"],
+                    packages = r["packages"]?.AsArray().Select(p => (string)p!["id"]!).Order(StringComparer.Ordinal).ToArray() ?? []
+                }),
+                bindings = bindings.Where(c => c.Mapping?.Host == inventory.Host).Select(c => new
+                {
+                    id = c.Key, logicalId = c.Id, c.Version, c.Title, c.Requires, c.Mapping!.Features,
+                    c.Mapping.Packages, c.Mapping.Settings, c.Mapping.AssemblyPackages
+                }),
+                rules = rules.Where(m => m.Host == inventory.Host).Select(m => new
+                {
+                    id = m.Key, logicalId = m.Id, m.Version, title = m.Name, m.Rules
                 })
             };
         }).ToArray();
@@ -131,10 +169,10 @@ internal sealed partial class Workspace
             .Select(c => new CatalogCapability((string)c!["id"]!, (string?)c["title"] ?? (string)c["id"]!,
                 c["contributions"]!.AsArray().Select(value => (string)value!).Order(StringComparer.Ordinal).ToArray()))
             .Concat(source.LocalCapabilities().Select(c => new CatalogCapability(c.Key, c.Title,
-                c.Contributions.Order(StringComparer.Ordinal).ToArray()))).ToArray();
+                c.Contributions.Order(StringComparer.Ordinal).ToArray(), c.Id, c.Version))).ToArray();
         var presets = Read<InstalledBundle>(Path.Combine(directory, "installed.json")).Presets.Select(p => new
         {
-            id = p.Key, title = p.Name, p.Parent, p.IncludeReference, p.Features, p.HostPair, p.Package, p.SettingOverride,
+            id = p.Key, logicalId = p.Id, p.Version, title = p.Name, p.Parent, p.IncludeReference, p.Features, p.HostPair, p.Package, p.SettingOverride,
             capabilities = p.Capabilities?.Select(c => c.Key).Order(StringComparer.Ordinal).ToArray() ?? [],
             mapping = p.HostMapping?.Key, p.ResetHostMapping
         }).ToArray();
