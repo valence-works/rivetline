@@ -31,6 +31,7 @@ The root object requires `schemaVersion: 1` and a non-empty `targets` array. The
 | `packages` | Optional direct NuGet package IDs and version selections. |
 | `nuGetConfig` | Explicit NuGet configuration for package resolution. Use this or `packageFeed`. |
 | `packageFeed` | Local directory containing NuGet archives. Also supplies the files for `packageInventory`. |
+| `useHostPackages` | Optional. Inspect the selected registry platform for [shared .NET packages](#host-packages) before resolving NuGet roots. Defaults to false. |
 | `packageInventory` | Optional path to an already selected Nuplane 2.0 inventory. Use with `packageFeed` and omit `packages`. |
 | `allowPrerelease` | Enable prerelease package versions. Defaults to false. |
 | `targetFramework` | Framework for NuGet resolution. Defaults to `net10.0`. |
@@ -162,3 +163,11 @@ The generated `nuplane.lock.json` and `profile-desired.json` files in the packag
 The lock binds the recipe hash, target identity, platform, base reference, context hash, and exact package inventory. NuGet resolution also captures its restore lock. On replay, a missing archive, changed hash, or changed recipe or context stops the build. A newer or older package remains ineligible as a fallback.
 
 To change inputs, write a new lock through a fresh build. Review the diff and retain the prior lock and receipt with their original artifacts.
+
+## Host packages
+
+Set `"useHostPackages": true` on a registry target with `packages` and either `nuGetConfig` or `packageFeed`. The SDK and CLI inspect a pinned platform manifest using Docker. They copy the dependency file from a stopped container without running the image. This requires registry access even during prepare and locked replay. Local base layouts and preselected inventories use the ordinary path.
+
+Use labels under `io.valenceworks.image-profile.`. Set `contract` to `2`, `tfm` to the target framework and `deps` to the published file under `/app`, for example `/app/CShells.Host.deps.json`. Set `provided` to a comma-separated list of package IDs the host shares with extensions. Only the dependency file supplies versions. Contract 1 infers all package libraries from that file.
+
+Rivetline checks the declared versions against the graph, including transitive version ranges. Explicit roots remain in the image. Shared transitive packages stay in the NuGet lock and are omitted from the baked archives. The distribution lock records the supplied versions in `providedPackages`. Replay rejects changes to the host declaration or package graph.

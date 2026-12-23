@@ -11,7 +11,7 @@ internal static partial class PackageInputs
 {
     internal static async Task<(IReadOnlyList<PackageArchive> Packages, JsonElement? NuGetLock)> PrepareAsync(
         TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, string destination,
-        CancellationToken token)
+        CancellationToken token, IReadOnlyDictionary<string, string>? provided = null)
     {
         Directory.CreateDirectory(destination);
         var roots = target.Packages ?? new Dictionary<string, string?>();
@@ -48,14 +48,15 @@ internal static partial class PackageInputs
             return ([], null);
         }
 
-        var (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token);
+        var (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token, provided);
         await CopyLockedAsync(resolved, Directory.EnumerateFiles(archivesDirectory, "*.nupkg", SearchOption.AllDirectories),
             destination, target, token);
         return (resolved, nuGetLock);
     }
 
     internal static async Task<(IReadOnlyList<PackageArchive> Packages, JsonElement NuGetLock, string ArchiveDirectory)> RestoreAsync(
-        TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, CancellationToken token)
+        TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, CancellationToken token,
+        IReadOnlyDictionary<string, string>? provided = null)
     {
         var roots = target.Packages!;
         if (!Framework().IsMatch(target.TargetFramework ?? ""))
@@ -95,19 +96,44 @@ internal static partial class PackageInputs
             throw new BuildInputException(DistributionFailureCategory.InvalidInput, $"Target '{target.Name}' must explicitly configure its NuGet sources.");
         }
 
-        new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
-            new XElement("PropertyGroup", new XElement("TargetFramework", target.TargetFramework),
-                new XElement("RestorePackagesWithLockFile", "true"), new XElement("TreatWarningsAsErrors", "true")),
-            new XElement("ItemGroup", pins.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase).Select(pair =>
-                new XElement("PackageReference", new XAttribute("Include", pair.Key), new XAttribute("Version", pair.Value)))))
-            .Save(project);
+        var properties = new XElement("PropertyGroup", new XElement("TargetFramework", target.TargetFramework),
+            new XElement("RestorePackagesWithLockFile", "true"), new XElement("TreatWarningsAsErrors", "true"));
+        var restore = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"), properties);
+        if (provided is not null)
+        {
+            // Pin only packages encountered in the graph. Do not turn host libraries into roots.
+            var central = new XElement("Project", new XElement("PropertyGroup",
+                new XElement("ManagePackageVersionsCentrally", true),
+                new XElement("CentralPackageFloatingVersionsEnabled", true),
+                new XElement("CentralPackageTransitivePinningEnabled", true)));
+            var versions = new Dictionary<string, string>(provided, StringComparer.OrdinalIgnoreCase);
+            foreach (var (id, version) in pins)
+            {
+                if (provided.TryGetValue(id, out var supplied))
+                {
+                    if (roots[id] is { } exact && !VersionComparer.VersionRelease.Equals(
+                        NuGetVersion.Parse(exact), NuGetVersion.Parse(supplied)))
+                        throw InvalidHost($"The requested version of '{id}' conflicts with the base image.");
+                    versions[id] = $"[{supplied}]";
+                }
+                else versions[id] = version;
+            }
+            central.Add(new XElement("ItemGroup", versions.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(p => new XElement("PackageVersion", new XAttribute("Include", p.Key), new XAttribute("Version", p.Value)))));
+            central.Save(Path.Combine(workspace, "Directory.Packages.props"));
+        }
+        restore.Add(new XElement("ItemGroup", pins.OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase).Select(pair =>
+            new XElement("PackageReference", new XAttribute("Include", pair.Key),
+                provided is null ? new XAttribute("Version", pair.Value) : null))));
+        restore.Save(project);
 
         var arguments = new List<string>
         {
             "restore", project, "--configfile", config, "--packages", packages, "--lock-file-path", lockPath,
             "--no-http-cache", "-p:RestoreFallbackFolders=", "-p:DisableImplicitNuGetFallbackFolder=true",
             "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false",
-            "-p:ImportDirectoryPackagesProps=false", "-p:ImportDirectorySolutionProps=false"
+            provided is null ? "-p:ImportDirectoryPackagesProps=false" : "-p:ImportDirectoryPackagesProps=true",
+            "-p:ImportDirectorySolutionProps=false"
         };
         if (locked?.NuGetLock is { } restoreLock)
         {
@@ -117,6 +143,20 @@ internal static partial class PackageInputs
         await Command.RunAsync("dotnet", arguments, workspace, token);
 
         using var assets = JsonDocument.Parse(await File.ReadAllBytesAsync(Path.Combine(workspace, "obj", "project.assets.json"), token));
+        // Central transitive pinning can silently override a dependency's upper bound.
+        // Validate the selected framework's actual dependency edges as well as root pins.
+        if (provided is not null)
+        {
+            foreach (var framework in assets.RootElement.GetProperty("targets").EnumerateObject())
+            foreach (var library in framework.Value.EnumerateObject())
+            {
+                if (!library.Value.TryGetProperty("dependencies", out var dependencies)) continue;
+                foreach (var dependency in dependencies.EnumerateObject())
+                    if (provided.TryGetValue(dependency.Name, out var supplied) &&
+                        !VersionRange.Parse(dependency.Value.GetString()!).Satisfies(NuGetVersion.Parse(supplied)))
+                        throw InvalidHost($"The base version of '{dependency.Name}' conflicts with '{library.Name}'.");
+            }
+        }
         var found = new List<PackageArchive>();
         foreach (var library in assets.RootElement.GetProperty("libraries").EnumerateObject())
         {
@@ -127,6 +167,12 @@ internal static partial class PackageInputs
             var version = identity[1];
             ValidateId(id, target);
             ExactVersion(version, target);
+            if (provided is not null && provided.TryGetValue(id, out var supplied))
+            {
+                if (!VersionComparer.VersionRelease.Equals(NuGetVersion.Parse(version), NuGetVersion.Parse(supplied)))
+                    throw InvalidHost($"The resolved version of '{id}' conflicts with the base image.");
+                if (!pins.ContainsKey(id)) continue;
+            }
             var name = ArchiveName(id, version);
             var path = Path.Combine(packages, id.ToLowerInvariant(), version.ToLowerInvariant(), name);
             found.Add(new PackageArchive(id, version, await FileHashAsync(path, token)));

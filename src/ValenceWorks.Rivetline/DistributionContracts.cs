@@ -76,7 +76,8 @@ internal sealed record TargetRecipe(
     string? PackageInventory = null,
     string TargetFramework = "net10.0",
     IReadOnlyList<ArchiveSource>? PackageSources = null,
-    AssemblyPlan? Assembly = null);
+    AssemblyPlan? Assembly = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool UseHostPackages = false);
 
 internal sealed record ArchiveSource(string? Directory = null, string? Inventory = null, string? Image = null,
     string[]? Include = null, string? NuGetCache = null);
@@ -93,4 +94,5 @@ internal sealed record TargetLock(
     string BaseImage,
     string ContextSha256,
     IReadOnlyList<PackageArchive> Packages,
-    JsonElement? NuGetLock);
+    JsonElement? NuGetLock,
+    SortedDictionary<string, string>? ProvidedPackages = null);
