@@ -26,11 +26,13 @@ if 'TEST_RUNTIME' in os.environ:
     with open(os.environ['TEST_COMMANDS'], 'a') as calls:
         calls.write(json.dumps(sys.argv[1:]) + '\n')
     if sys.argv[1] == 'image':
-        print('sha256:' + '2'*64 + (' linux/amd64' if scenario == 'platform' else ' linux/arm64'))
+        arch = 'arm/v7' if '.Variant' in sys.argv[4] else 'arm64'
+        print('sha256:' + '2'*64 + (' linux/amd64' if scenario == 'platform' else ' linux/' + arch))
     elif sys.argv[1] == 'save':
-        with tarfile.open('import.tar','w') as archive:
+        mismatch = scenario == 'digest' or (scenario == 'identity' and sys.argv[-1].startswith('sha256:'))
+        with tarfile.open(sys.argv[3],'w') as archive:
             for name, data in [('manifest.json', b'[{"Config":"config","RepoTags":["test:tag"]}]'),
-                               ('config', b'other' if scenario == 'digest' else b'quartz')]:
+                               ('config', b'other' if mismatch else b'quartz')]:
                 info = tarfile.TarInfo(name)
                 info.size = len(data)
                 archive.addfile(info, io.BytesIO(data))
@@ -46,7 +48,7 @@ if sys.argv[1] in ('pull', 'create', 'rm'):
 if sys.argv[1:3] == ['image', 'inspect']:
     labels = {'tfm':'net10.0', 'deps':'/app/Host.deps.json', 'contract':os.getenv('TEST_CONTRACT','2'),
               'provided':os.getenv('TEST_PROVIDED','Shared')}
-    print('linux/arm64 ' + json.dumps({'io.valenceworks.image-profile.'+k:v for k,v in labels.items()}))
+    print(('linux/arm/v7 ' if '.Variant' in sys.argv[4] else 'linux/arm64 ') + json.dumps({'io.valenceworks.image-profile.'+k:v for k,v in labels.items()}))
     sys.exit(0)
 if sys.argv[1] == 'cp':
     pathlib.Path(sys.argv[-1]).write_text(json.dumps({'libraries':{
@@ -172,6 +174,17 @@ class TestDistribution(unittest.TestCase):
         path.write_text(json.dumps(lock))
         self.assertNotEqual(self.build("drift", "--locked").returncode, 0)
 
+    def test_host_packages_allow_floating_roots_and_platform_variants(self):
+        self.host_recipe(Module=None)
+        recipe = self.root / "recipe.json"
+        recipe.write_text(recipe.read_text().replace("linux/arm64", "linux/arm/v7"))
+        self.package("Module", "1.1.0", {"Shared": "[1.0.0,3.0.0)"})
+        run = self.build("floating", command="prepare")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        target = json.loads((self.root / "lock.json").read_bytes())["targets"][0]
+        self.assertEqual(target["platform"], "linux/arm/v7")
+        self.assertEqual([(p["id"], p["version"]) for p in target["packages"]], [("Module", "1.1.0")])
+
     def test_host_packages_keep_explicit_roots_and_v1_behavior(self):
         self.host_recipe(Shared="2.0.0")
         self.env["TEST_CONTRACT"] = "1"
@@ -183,9 +196,9 @@ class TestDistribution(unittest.TestCase):
 
     def test_host_packages_fail_on_invalid_declarations_or_conflicts(self):
         self.host_recipe()
-        for value in ("Missing", "Shared,shared", "Host"):
+        for index, value in enumerate(("Missing", "Shared,shared", "Host")):
             self.env["TEST_PROVIDED"] = value
-            self.assertNotEqual(self.build("invalid", command="prepare").returncode, 0)
+            self.assertNotEqual(self.build(f"invalid-{index}", command="prepare").returncode, 0)
         del self.env["TEST_PROVIDED"]
         self.host_recipe(Shared="1.0.0")
         self.assertNotEqual(self.build("conflict", command="prepare").returncode, 0)
@@ -631,7 +644,7 @@ class TestDistribution(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_sdk_verifies_offline_and_cleans_up(self):
-        for scenario in ("healthy", "missing", "stopped", "timeout", "cancel", "platform", "digest"):
+        for scenario in ("healthy", "missing", "stopped", "timeout", "cancel", "platform", "digest", "identity"):
             with self.subTest(scenario=scenario):
                 commands = self.root / scenario
                 env = {**self.env, "TEST_RUNTIME": scenario, "TEST_COMMANDS": str(commands),
@@ -642,11 +655,12 @@ class TestDistribution(unittest.TestCase):
                 calls = [json.loads(line) for line in commands.read_text().splitlines()]
                 self.assertEqual(calls[-1][:2], ["rm", "-fv"])
                 runs = [args for args in calls if args[0] == "run"]
-                if scenario in ("platform", "digest"):
+                if scenario in ("platform", "digest", "identity"):
                     self.assertFalse(runs)
                 else:
                     self.assertEqual(runs, [["run", "--detach", "--name", calls[-1][-1], "--platform",
-                                            "linux/arm64", "--network", "none", "--pull", "never", "sha256:" + "2"*64]])
+                                            "linux/arm/v7" if scenario == "healthy" else "linux/arm64",
+                                            "--network", "none", "--pull", "never", "sha256:" + "2"*64]])
 
     def test_sdk_cancellation_during_resolution_and_assembly(self):
         dotnet = shutil.which("dotnet")

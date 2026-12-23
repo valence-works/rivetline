@@ -104,6 +104,7 @@ internal static partial class PackageInputs
             // Pin only packages encountered in the graph. Do not turn host libraries into roots.
             var central = new XElement("Project", new XElement("PropertyGroup",
                 new XElement("ManagePackageVersionsCentrally", true),
+                new XElement("CentralPackageFloatingVersionsEnabled", true),
                 new XElement("CentralPackageTransitivePinningEnabled", true)));
             var versions = new Dictionary<string, string>(provided, StringComparer.OrdinalIgnoreCase);
             foreach (var (id, version) in pins)

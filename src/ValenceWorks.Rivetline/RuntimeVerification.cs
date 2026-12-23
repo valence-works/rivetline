@@ -26,7 +26,7 @@ public sealed partial class DistributionBuilder
         var directory = Directory.CreateTempSubdirectory("rivetline-verify-");
         var name = "rivetline-check-" + Guid.NewGuid().ToString("N");
         Task<string> InspectAsync() => Command.RunAsync("docker",
-            ["image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", tag], directory.FullName, token, true);
+            ["image", "inspect", "--format", "{{.Id}} " + DockerLoader.PlatformFormat(target.Platform), tag], directory.FullName, token, true);
         try
         {
             if (tag.StartsWith('-')) throw new ArgumentException("Expected a local Docker tag.", nameof(tag));
@@ -35,6 +35,7 @@ public sealed partial class DistributionBuilder
             if (parts.Length != 2 || !OciImages.IsDigest(parts[0]) || parts[1] != target.Platform)
                 throw new InvalidDataException("The loaded image platform differs from the receipt.");
             await DockerLoader.CheckTagAsync(directory.FullName, target, tag, token);
+            await DockerLoader.CheckIdAsync(directory.FullName, target, parts[0], token);
             if (identity != await InspectAsync())
                 throw new InvalidDataException("The loaded image changed during verification.");
             await Command.RunAsync("docker", ["run", "--detach", "--name", name, "--platform", target.Platform,

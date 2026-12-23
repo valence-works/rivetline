@@ -14,7 +14,7 @@ internal static partial class PackageInputs
     {
         await Command.RunAsync("docker", ["pull", "--platform", target.Platform, reference], workspace, token);
         var metadata = await Command.RunAsync("docker", ["image", "inspect", "--format",
-            "{{.Os}}/{{.Architecture}} {{json .Config.Labels}}", reference], workspace, token, true);
+            DockerLoader.PlatformFormat(target.Platform) + " {{json .Config.Labels}}", reference], workspace, token, true);
         if (!metadata.StartsWith(target.Platform + " ", StringComparison.Ordinal))
             throw InvalidHost("The base does not match the requested platform.");
         using var labels = JsonDocument.Parse(metadata[(target.Platform.Length + 1)..]);

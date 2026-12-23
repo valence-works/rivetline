@@ -37,13 +37,30 @@ internal static partial class DockerLoader
         await CheckTagAsync(directory, target, tag, token);
     }
 
+    internal static string PlatformFormat(string platform) =>
+        platform.Split('/').Length == 3 ? "{{.Os}}/{{.Architecture}}/{{.Variant}}" : "{{.Os}}/{{.Architecture}}";
+
     internal static async Task CheckTagAsync(string directory, TargetBuildReceipt target, string tag, CancellationToken token)
     {
         if (!ImageTag().IsMatch(tag)) throw InvalidTags();
         // Docker's containerd store may report an index ID instead of the config digest.
         // Verify the configuration, including rootfs diff IDs, by reading back the local tag.
         await Command.RunAsync("docker", ["save", "-o", "import.tar", tag], directory, token);
-        await using var stream = File.OpenRead(Path.Combine(directory, "import.tar"));
+        await CheckArchiveAsync(Path.Combine(directory, "import.tar"), target, tag, token);
+    }
+
+    internal static async Task CheckIdAsync(string directory, TargetBuildReceipt target, string id, CancellationToken token)
+    {
+        if (id == target.ConfigDigest) return;
+        // A containerd image ID can be an index digest. Check its configuration
+        // independently of the mutable tag before running or retaining anything.
+        await Command.RunAsync("docker", ["save", "-o", "identity.tar", id], directory, token);
+        await CheckArchiveAsync(Path.Combine(directory, "identity.tar"), target, null, token);
+    }
+
+    private static async Task CheckArchiveAsync(string path, TargetBuildReceipt target, string? tag, CancellationToken token)
+    {
+        await using var stream = File.OpenRead(path);
         string config;
         using (var tar = new TarReader(stream, leaveOpen: true))
         {
@@ -51,7 +68,7 @@ internal static partial class DockerLoader
             using var json = await JsonDocument.ParseAsync(manifest, cancellationToken: token);
             var entry = json.RootElement.EnumerateArray().Single();
             config = entry.GetProperty("Config").GetString() ?? throw Mismatch();
-            if (!entry.GetProperty("RepoTags").EnumerateArray().Any(v => v.GetString() == tag))
+            if (tag is not null && !entry.GetProperty("RepoTags").EnumerateArray().Any(v => v.GetString() == tag))
                 throw Mismatch();
         }
         stream.Position = 0;
