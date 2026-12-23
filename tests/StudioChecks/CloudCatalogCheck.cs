@@ -1,10 +1,12 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using ValenceWorks.Rivetline;
 using ValenceWorks.Rivetline.Studio;
 using ValenceWorks.Rivetline.Studio.Hosting;
 using Azure;
@@ -99,11 +101,11 @@ internal static class CloudCatalogCheck
         Console.WriteLine("Passed catalog isolation, six reads with one download, version changes, write isolation, eviction and storage failures.");
     }
 
-    internal static async Task VerifyHostAsync(WebApplicationBuilder builder)
+    internal static async Task VerifyHostAsync(WebApplicationBuilder builder, CloudApplicationCheck.Publisher? publisher)
     {
         var identity = new CloudConnectionCheck();
         using var store = new Storage(Guid.Empty);
-        builder.Configuration["Cloud:ApplicationLibrary"] = "true";
+        CloudApplicationCheck.ConfigureProfile(builder);
         builder.Services.AddSingleton<IStartupFilter>(identity);
         builder.Services.AddSingleton(new BlobServiceClient(new Uri("https://storage.example.test"),
             new BlobClientOptions { Transport = new HttpClientTransport(store) }));
@@ -135,8 +137,29 @@ internal static class CloudCatalogCheck
         app.MapGet("/api/w/{workspaceId:guid}/test-summary", Inspect)
             .WithMetadata(routes.Single(route => route.RoutePattern.RawText!.EndsWith("/workspace-summary"))
                 .Metadata.GetMetadata<CatalogRead>()!);
-        app.MapPost("/api/w/{workspaceId:guid}/test-plan", Inspect)
+        var upgrade = routes.Single(route => route.RoutePattern.RawText!.Contains("/upgrades/"));
+        var current = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        static async Task<IResult> Select(HttpContext context, Guid application)
+        {
+            if (context.Items[typeof(CatalogPackages)] is CatalogPackages packages)
+            {
+                var directory = (string)context.Items[CloudWorkspaceAccess.CatalogKey]!;
+                var profile = Path.Combine(directory, "applications", application.ToString("N"), "application", "profile");
+                string[] ids = context.Request.Query.ContainsKey("dense")
+                    ? Enumerable.Range(0, 64).Select(i => $"part{i}").ToArray() : ["test"];
+                await packages.EnsureAsync(profile, ids.Select(id => ("archives/backend/packages", new PackageArchive(id, "1.0.0", "pin"))),
+                    context.RequestAborted);
+            }
+            return Inspect(context);
+        }
+        app.MapPost("/api/w/{workspaceId:guid}/test-plan", (HttpContext context, Guid workspaceId) => Select(context, current))
             .WithMetadata(review.Metadata.GetMetadata<CatalogRead>()!);
+        app.MapGet("/api/w/{workspaceId:guid}/test-upgrade", (HttpContext context, Guid workspaceId) => Select(context, next))
+            .WithMetadata(upgrade.Metadata.GetMetadata<CatalogRead>()!);
+        app.MapGet("/api/w/{workspaceId:guid}/test-discovery", Inspect)
+            .WithMetadata(routes.Single(route => route.RoutePattern.RawText!.EndsWith("/discovery"))
+                .Metadata.GetMetadata<CatalogRead>()!);
         await app.StartAsync();
         try
         {
@@ -164,23 +187,55 @@ internal static class CloudCatalogCheck
             Check(store.Version == 2);
             var saved = await http.GetFromJsonAsync<SourceRule[]>("dependency-source-rules");
             Check(saved!.SequenceEqual(rules) && store.Downloads == 3 && store.Checks == 5);
-            await CheckLargeCatalogAsync(http, store, rules);
+            await CheckLargeCatalogAsync(http, store, rules, current, next);
+            if (publisher is not null)
+                await VerifyPublisherAsync(http, store, publisher, builder.Configuration["Cloud:WorkspaceRoot"]!);
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
     }
 
-    private static async Task CheckLargeCatalogAsync(HttpClient http, Storage store, SourceRule[] rules)
+    // Exercise the real scoped Workspace and both HTTP routes against the same
+    // two-version catalog that produced the full-restore approval and review.
+    private static async Task VerifyPublisherAsync(HttpClient http, Storage store, CloudApplicationCheck.Publisher publisher, string root)
     {
-        var prefix = $"applications/{Guid.NewGuid():N}/application/";
-        var package = prefix + "profile/archives/backend/packages/test.nupkg";
+        store.Archive = publisher.Archive;
+        store.Version++;
+        var route = $"composition-reviews?application={publisher.Application}";
+        using var response = await http.PostAsJsonAsync(route, publisher.Intent);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Check(result.GetProperty("digest").GetString() == publisher.Digest);
+        var upgrade = await http.GetFromJsonAsync<JsonElement>(
+            $"editions/{publisher.Recipe}/upgrades/{publisher.Target}?application={publisher.Application}");
+        Check(upgrade.GetProperty("review").GetString() == publisher.Review);
+        var transferred = store.RangeBytes;
+        var cached = Directory.EnumerateDirectories(root, "catalog-*")
+            .Select(d => Path.Combine(d, "catalog", "applications", publisher.Application.ToString("N")))
+            .Single(Directory.Exists);
+        var file = Directory.EnumerateFiles(cached, "*.nupkg", SearchOption.AllDirectories).First();
+        File.WriteAllText(file, "changed");
+        var rejected = await http.PostAsJsonAsync(route, publisher.Intent);
+        Check(rejected.StatusCode == HttpStatusCode.BadRequest && store.RangeBytes == transferred && !Directory.Exists(cached));
+        (await http.PostAsJsonAsync(route, publisher.Intent)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes > transferred);
+        Console.WriteLine("Passed selective publisher composition and upgrade, cached tamper rejection and recovery.");
+    }
+
+    private static async Task CheckLargeCatalogAsync(HttpClient http, Storage store, SourceRule[] rules, Guid current, Guid next)
+    {
+        var prefix = $"applications/{current:N}/application/";
+        const string relative = "profile/archives/backend/packages/test.1.0.0.nupkg";
+        var package = prefix + relative;
+        var other = $"applications/{next:N}/application/" + relative;
+        var unused = prefix + "profile/archives/backend/packages/unused.1.0.0.nupkg";
         var bundle = prefix + "bundle.zip";
         var data = new byte[8 * 1024 * 1024];
         data[^1] = 42;
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
         {
-            foreach (var name in new[] { bundle, package })
+            foreach (var name in new[] { bundle, package, unused, other })
             {
                 using var output = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
                 output.Write(data);
@@ -199,17 +254,35 @@ internal static class CloudCatalogCheck
         foreach (var path in new[] { "application-bundles", "applications", "recipe-templates", "host-definitions" })
             (await http.GetAsync(path)).EnsureSuccessStatusCode();
         Check(store.RangeBytes == summaryBytes && store.Downloads == downloads);
+        var requests = store.Ranges;
         var plan = (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
         Check((await plan.Content.ReadFromJsonAsync<string[]>())!.SequenceEqual([package, "marker"]));
         var planBytes = store.RangeBytes - summaryBytes;
-        Check(planBytes >= data.Length && planBytes < store.Written.Length);
+        Check(planBytes >= data.Length && planBytes < data.Length * 1.5);
+        var planRequests = store.Ranges - requests;
+        Check(planRequests is > 0 and <= 12);
         (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
-        Check(store.RangeBytes == summaryBytes + planBytes);
+        (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes == summaryBytes + planBytes && store.Downloads == downloads);
+        var upgraded = await http.GetFromJsonAsync<string[]>("test-upgrade");
+        Check(upgraded!.SequenceEqual(new[] { package, other, "marker" }.Order()));
+        var upgradeBytes = store.RangeBytes - summaryBytes - planBytes;
+        Check(upgradeBytes >= data.Length && upgradeBytes < data.Length * 1.5);
+        Check(store.Downloads == downloads);
+
+        // A changed catalog must not reuse selected files. A conflict during
+        // package retrieval must discard the entire leased directory.
+        store.Version++;
+        Check(await http.GetFromJsonAsync<string[]>("test-summary") is ["marker"]);
+        store.RejectRange = true;
+        Check(!(await http.PostAsync("test-plan", null)).IsSuccessStatusCode);
+        store.RejectRange = false;
+        Check((await http.GetFromJsonAsync<string[]>("test-upgrade"))!.SequenceEqual([other, "marker"]));
 
         // A write after a partial read must still carry both payloads through the real upload.
         (await http.PostAsJsonAsync("dependency-source-rules", rules)).EnsureSuccessStatusCode();
         using var saved = new ZipArchive(new MemoryStream(store.Written));
-        foreach (var name in new[] { package, bundle })
+        foreach (var name in new[] { package, bundle, unused, other })
         {
             using var contents = saved.GetEntry(name)!.Open();
             using var copy = new MemoryStream();
@@ -220,7 +293,33 @@ internal static class CloudCatalogCheck
         Check(!(await http.GetAsync("workspace-summary")).IsSuccessStatusCode);
         store.RejectRange = false;
         (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
-        Check(store.RangeBytes > summaryBytes + planBytes);
+        Check((await http.GetFromJsonAsync<string[]>("test-discovery"))!
+            .SequenceEqual(saved.Entries.Where(e => e.FullName != bundle && e.Name != "").Select(e => e.FullName).Order()));
+
+        // Four independent readers must agree on the version and extract disjoint
+        // parts of a large plan. A failure in a later range discards all parts.
+        var parts = Enumerable.Range(0, 64).Select(i => prefix + $"profile/archives/backend/packages/part{i}.1.0.0.nupkg").ToArray();
+        using var dense = new MemoryStream();
+        using (var zip = new ZipArchive(dense, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var name in parts.Append(unused))
+            {
+                using var output = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+                output.Write(data, 0, 256 * 1024);
+            }
+        }
+        store.Written = dense.ToArray();
+        store.Version++;
+        (await http.GetAsync("workspace-summary")).EnsureSuccessStatusCode();
+        store.RejectInterior = true;
+        Check(!(await http.PostAsync("test-plan?dense", null)).IsSuccessStatusCode);
+        store.RejectInterior = false;
+        Check(await http.GetFromJsonAsync<string[]>("test-summary") is []);
+        var result = (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
+        Check((await result.Content.ReadFromJsonAsync<string[]>())!.SequenceEqual(parts.Order()));
+        var transferred = store.RangeBytes;
+        (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes == transferred);
 
         using var malformed = new MemoryStream();
         using (var zip = new ZipArchive(malformed, ZipArchiveMode.Create, leaveOpen: true))
@@ -232,7 +331,7 @@ internal static class CloudCatalogCheck
         store.Written = malformed.ToArray();
         store.Version++;
         Check(!(await http.GetAsync("workspace-summary")).IsSuccessStatusCode);
-        Console.WriteLine($"Passed cold catalog summary ({summaryBytes} bytes), plan ({planBytes} bytes), complete save and range failure recovery.");
+        Console.WriteLine($"Passed cold catalog summary ({summaryBytes} bytes), plan ({planBytes} bytes in {planRequests} ranges), complete save and range failure recovery.");
     }
 
     private static void Check(bool condition, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
@@ -254,11 +353,13 @@ internal static class CloudCatalogCheck
 
     private sealed class Storage(Guid first) : HttpMessageHandler
     {
-        internal int Version = 1, Checks, Downloads;
+        internal int Version = 1, Checks, Downloads, Ranges;
         internal bool Unavailable, Missing;
         internal byte[]? Written;
+        internal string? Archive;
+        private long Size => Archive is null ? Written?.Length ?? 0 : new FileInfo(Archive).Length;
         internal long RangeBytes;
-        internal bool RejectRange;
+        internal bool RejectRange, RejectInterior;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -281,24 +382,33 @@ internal static class CloudCatalogCheck
                 else if (request.Method == HttpMethod.Head)
                 {
                     Checks++;
-                    response.Content.Headers.ContentLength = Written?.Length ?? 0;
+                    response.Content.Headers.ContentLength = Size;
                 }
                 else if (request.Headers.TryGetValues("x-ms-range", out var ranges))
                 {
                     Check(request.Method == HttpMethod.Get && request.Headers.IfMatch.Single().Tag == response.Headers.ETag.Tag);
-                    if (RejectRange)
+                    var range = System.Net.Http.Headers.RangeHeaderValue.Parse(ranges.Single()).Ranges.Single();
+                    var start = (int)range.From!.Value;
+                    if (RejectRange || RejectInterior && start is > 8 * 1024 * 1024 and < 12 * 1024 * 1024)
                     {
                         response.StatusCode = HttpStatusCode.PreconditionFailed;
                         response.Headers.Add("x-ms-error-code", "ConditionNotMet");
                         return response;
                     }
-                    var range = System.Net.Http.Headers.RangeHeaderValue.Parse(ranges.Single()).Ranges.Single();
-                    var start = (int)range.From!.Value;
-                    var size = Written!.Length;
+                    var size = Size;
                     var end = (int)Math.Min(range.To ?? size - 1, size - 1);
-                    RangeBytes += end - start + 1;
+                    Interlocked.Increment(ref Ranges);
+                    Interlocked.Add(ref RangeBytes, end - start + 1);
                     response.StatusCode = HttpStatusCode.PartialContent;
-                    response.Content = new ByteArrayContent(Written, start, end - start + 1);
+                    if (Archive is null) response.Content = new ByteArrayContent(Written!, start, end - start + 1);
+                    else
+                    {
+                        using var stream = File.OpenRead(Archive);
+                        stream.Position = start;
+                        var bytes = new byte[end - start + 1];
+                        await stream.ReadExactlyAsync(bytes, token);
+                        response.Content = new ByteArrayContent(bytes);
+                    }
                     response.Content.Headers.ContentRange = new(start, end, size);
                 }
                 else

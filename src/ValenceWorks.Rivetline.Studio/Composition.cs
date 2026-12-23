@@ -234,7 +234,7 @@ internal sealed partial class Workspace
             throw new ArgumentException("One of the selected features is unavailable on this target.");
 
         if (intent.Capabilities is { Length: > 0 } || intent.HostMapping is not null)
-            BindDeclarations(intent, inventory, baseline, docs, request);
+            await BindDeclarationsAsync(intent, inventory, baseline, docs, request, token);
 
         // Keelchart pilot-1 accepts exact packages on presets. Preserve the stock pin and
         // materialize a derived preset for an independently retained Advanced package.
@@ -272,6 +272,14 @@ internal sealed partial class Workspace
         var targets = plan["targets"]!.AsArray();
         if (targets.Count != original.Count)
             throw new ArgumentException("The planned targets differ from the preset.");
+        // The planner determines the exact package list. Keep archive identity,
+        // manifest, context and hash validation on the same path as full restores.
+        if (reviewPackages is not null && IsCloudApplication)
+            await reviewPackages.EnsureAsync(pilot, targets.SelectMany(target =>
+            {
+                var feed = ApplicationProfile.Relative(TargetSpec((string)target!["id"]!).PackageFeed);
+                return target["packages"]!.Deserialize<PackageArchive[]>(Json)!.Select(package => (feed, package));
+            }), token);
         foreach (var (target, before) in targets.Zip(original))
         {
             var id = (string)target!["id"]!;

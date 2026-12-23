@@ -44,6 +44,14 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                     cached = new CatalogSnapshot(directory, version.Value, bytes, restored);
             }
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
+            // The workspace lock gives this request exclusive use of the snapshot.
+            // A selectively populated directory remains metadata-only for other routes.
+            CatalogPackages? packages = null;
+            if (read && policy!.PlanPackages && cached is { Scope: CatalogScope.Metadata })
+            {
+                packages = new CatalogPackages(blob, cached.Version, catalog);
+                context.Items[typeof(CatalogPackages)] = packages;
+            }
             if (!read && HttpMethods.IsPost(context.Request.Method) && !context.Request.Path.Value!.EndsWith("/worker", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.OnStarting(async () =>
@@ -67,7 +75,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                 await context.Response.StartAsync(token);
             if (cached is not null && context.Response.StatusCode is >= 200 and < 300 && !token.IsCancellationRequested)
             {
-                reads.Return(workspaceId, cached);
+                reads.Return(workspaceId, cached with { Bytes = cached.Bytes + (packages?.AddedBytes ?? 0) });
                 retained = true;
             }
         }

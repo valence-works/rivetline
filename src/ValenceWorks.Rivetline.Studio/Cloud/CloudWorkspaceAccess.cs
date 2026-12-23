@@ -11,7 +11,8 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
     internal static readonly object CatalogKey = new();
     private readonly string root = Path.GetFullPath(CloudAuthentication.Required(config, "Cloud:WorkspaceRoot"));
 
-    internal Workspace Open(Guid workspaceId, string? catalog, bool owner = false, string? application = null)
+    internal Workspace Open(Guid workspaceId, string? catalog, bool owner = false, string? application = null,
+        CatalogPackages? reviewPackages = null)
     {
         var scope = Path.Combine(root, workspaceId.ToString("N"));
         var workspaceSettings = new ConfigurationManager();
@@ -33,7 +34,7 @@ internal sealed class CloudWorkspaceAccess(IConfiguration config, IDataProtectio
         var connections = owner && CloudConnections.Enabled(config, workspaceId);
         var bases = connections && config.GetValue<bool>("Cloud:RegistryBases")
             ? new CloudConnections(workspaceId, services.GetRequiredService<Npgsql.NpgsqlDataSource>(), services) : null;
-        return new Workspace(workspaceSettings, credentials, remote, registryBases: bases,
+        return new Workspace(workspaceSettings, credentials, remote, registryBases: bases, reviewPackages: reviewPackages,
             recipeTemplates: services.GetRequiredService<RecipeTemplatePolicy>(), canManageTemplates: owner, connectionOwner: connections);
     }
 }

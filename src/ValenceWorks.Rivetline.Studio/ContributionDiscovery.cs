@@ -160,19 +160,25 @@ internal sealed partial class Workspace
         return path;
     }
 
+    private (JsonNode Host, PackageArchive[] Baseline, string Feed, PackageArchive[] Staged) DiscoveryInputs(string targetId)
+    {
+        var inventory = PilotDocument("inventory");
+        var target = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == targetId)!;
+        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
+        var baseline = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
+        var feed = ApplicationProfile.Relative(TargetSpec(targetId).PackageFeed);
+        var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
+        return (host, baseline, feed, staged);
+    }
+
     internal FeatureInventory Discovery(Guid? reviewId, string? targetId = null)
     {
         targetId ??= App.Primary;
         var options = TargetOptions(targetId);
         if (options is not null && reviewId.HasValue)
             throw new ArgumentException("Additional hosts use only the packages pinned in the application.");
-        var inventory = PilotDocument("inventory");
-        var target = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == targetId)!;
-        var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
+        var (host, baseline, feed, staged) = DiscoveryInputs(targetId);
         var packages = new List<PackageMetadata>();
-        var baseline = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
-        var feed = ApplicationProfile.Relative(TargetSpec(targetId).PackageFeed);
-        var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
         foreach (var pkg in staged)
         {
             var path = VerifiedArchivePath(pkg, feed, targetId);
