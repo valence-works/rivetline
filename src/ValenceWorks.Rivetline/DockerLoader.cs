@@ -34,6 +34,12 @@ internal static partial class DockerLoader
         await Command.RunAsync("docker", ["load", "-i", "import.tar"], directory, token);
         File.Delete(Path.Combine(directory, "import.tar"));
 
+        await CheckTagAsync(directory, target, tag, token);
+    }
+
+    internal static async Task CheckTagAsync(string directory, TargetBuildReceipt target, string tag, CancellationToken token)
+    {
+        if (!ImageTag().IsMatch(tag)) throw InvalidTags();
         // Docker's containerd store may report an index ID instead of the config digest.
         // Verify the configuration, including rootfs diff IDs, by reading back the local tag.
         await Command.RunAsync("docker", ["save", "-o", "import.tar", tag], directory, token);

@@ -21,6 +21,37 @@ SOURCE = {"repository": "https://example.invalid/application", "revision": "2" *
 DOCKER = r"""
 import hashlib, io, json, os, pathlib, sys, tarfile, time
 p = pathlib.Path.cwd()
+if 'TEST_RUNTIME' in os.environ:
+    scenario = os.environ['TEST_RUNTIME']
+    with open(os.environ['TEST_COMMANDS'], 'a') as calls:
+        calls.write(json.dumps(sys.argv[1:]) + '\n')
+    if sys.argv[1] == 'image':
+        print('sha256:' + '2'*64 + (' linux/amd64' if scenario == 'platform' else ' linux/arm64'))
+    elif sys.argv[1] == 'save':
+        with tarfile.open('import.tar','w') as archive:
+            for name, data in [('manifest.json', b'[{"Config":"config","RepoTags":["test:tag"]}]'),
+                               ('config', b'other' if scenario == 'digest' else b'quartz')]:
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+    elif sys.argv[1] == 'inspect':
+        print({'healthy':'true healthy','missing':'true missing','stopped':'false unhealthy'}.get(scenario,'true starting'))
+    elif sys.argv[1] == 'run':
+        pathlib.Path(os.environ['RIVETLINE_TEST_STARTED']).touch()
+    else:
+        assert sys.argv[1] == 'rm'
+    sys.exit(0)
+if sys.argv[1] in ('pull', 'create', 'rm'):
+    sys.exit(0)
+if sys.argv[1:3] == ['image', 'inspect']:
+    labels = {'tfm':'net10.0', 'deps':'/app/Host.deps.json', 'contract':os.getenv('TEST_CONTRACT','2'),
+              'provided':os.getenv('TEST_PROVIDED','Shared')}
+    print('linux/arm64 ' + json.dumps({'io.valenceworks.image-profile.'+k:v for k,v in labels.items()}))
+    sys.exit(0)
+if sys.argv[1] == 'cp':
+    pathlib.Path(sys.argv[-1]).write_text(json.dumps({'libraries':{
+        'Shared/2.0.0':{'type':'package'},'Private/1.0.0':{'type':'package'},'Host/1.0.0':{'type':'project'}}}))
+    sys.exit(0)
 command = sys.argv[2]
 if command == 'imagetools':
     print(json.dumps({'digest': sys.argv[4].split('@')[1]}))
@@ -115,6 +146,52 @@ class TestDistribution(unittest.TestCase):
              *(["--lock", lock] if lock is not None else []), *flags],
             cwd=self.root, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
             timeout=90)
+
+    def host_recipe(self, **roots):
+        self.package("Shared", "1.0.0")
+        self.package("Shared", "2.0.0")
+        self.package("Private", "1.0.0")
+        self.package("Module", "1.0.0", {"Shared": "[1.0.0,3.0.0)", "Private": "[1.0.0]"})
+        self.write_recipe(self.target("server", useHostPackages=True, packageFeed="feed",
+                                      packages={"Module": "1.0.0", **roots},
+                                      assembly={"packagesTo": "/app/profile/packages", "nuplaneTo": "/app/profile"}))
+
+    def test_host_packages_pin_transitives_and_check_replay(self):
+        self.host_recipe()
+        run = self.build("first", command="prepare")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        path = self.root / "lock.json"
+        lock = json.loads(path.read_bytes())
+        target = lock["targets"][0]
+        self.assertEqual(target["providedPackages"], {"Shared": "2.0.0"})
+        self.assertEqual([p["id"] for p in target["packages"]], ["Module", "Private"])
+        self.assertEqual(target["nuGetLock"]["dependencies"]["net10.0"]["Shared"]["resolved"], "2.0.0")
+        replay = self.build("replay", "--locked")
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        target["providedPackages"]["Shared"] = "1.0.0"
+        path.write_text(json.dumps(lock))
+        self.assertNotEqual(self.build("drift", "--locked").returncode, 0)
+
+    def test_host_packages_keep_explicit_roots_and_v1_behavior(self):
+        self.host_recipe(Shared="2.0.0")
+        self.env["TEST_CONTRACT"] = "1"
+        run = self.build("first", command="prepare")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        target = json.loads((self.root / "lock.json").read_bytes())["targets"][0]
+        self.assertEqual(target["providedPackages"], {"Shared": "2.0.0", "Private": "1.0.0"})
+        self.assertEqual([p["id"] for p in target["packages"]], ["Module", "Shared"])
+
+    def test_host_packages_fail_on_invalid_declarations_or_conflicts(self):
+        self.host_recipe()
+        for value in ("Missing", "Shared,shared", "Host"):
+            self.env["TEST_PROVIDED"] = value
+            self.assertNotEqual(self.build("invalid", command="prepare").returncode, 0)
+        del self.env["TEST_PROVIDED"]
+        self.host_recipe(Shared="1.0.0")
+        self.assertNotEqual(self.build("conflict", command="prepare").returncode, 0)
+        self.host_recipe()
+        self.package("Module", "1.0.0", {"Shared": "[1.0.0]"})
+        self.assertNotEqual(self.build("incompatible", command="prepare").returncode, 0)
 
     def test_prepare_and_build_share_one_lock_and_declared_files(self):
         module = self.package("Example.Module", "1.0.0")
@@ -552,6 +629,24 @@ class TestDistribution(unittest.TestCase):
                 result = subprocess.run(["dotnet", str(SDK_CHECKS), scenario], cwd=case, env=self.env,
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_sdk_verifies_offline_and_cleans_up(self):
+        for scenario in ("healthy", "missing", "stopped", "timeout", "cancel", "platform", "digest"):
+            with self.subTest(scenario=scenario):
+                commands = self.root / scenario
+                env = {**self.env, "TEST_RUNTIME": scenario, "TEST_COMMANDS": str(commands),
+                       "RIVETLINE_TEST_STARTED": str(self.root / (scenario + ".started"))}
+                result = subprocess.run(["dotnet", str(SDK_CHECKS), "verify"], cwd=self.root, env=env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = [json.loads(line) for line in commands.read_text().splitlines()]
+                self.assertEqual(calls[-1][:2], ["rm", "-fv"])
+                runs = [args for args in calls if args[0] == "run"]
+                if scenario in ("platform", "digest"):
+                    self.assertFalse(runs)
+                else:
+                    self.assertEqual(runs, [["run", "--detach", "--name", calls[-1][-1], "--platform",
+                                            "linux/arm64", "--network", "none", "--pull", "never", "sha256:" + "2"*64]])
 
     def test_sdk_cancellation_during_resolution_and_assembly(self):
         dotnet = shutil.which("dotnet")

@@ -1,9 +1,9 @@
 # Use the C# SDK
 
-Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.3.0) in your .NET 10 project.
+Use `ValenceWorks.Rivetline` when a .NET app owns the build job. The SDK uses the same builder as the CLI. Install the [stable SDK from NuGet.org](https://www.nuget.org/packages/ValenceWorks.Rivetline/1.4.0) in your .NET 10 project.
 
 ```sh
-dotnet add package ValenceWorks.Rivetline --version 1.3.0
+dotnet add package ValenceWorks.Rivetline --version 1.4.0
 ```
 
 To test from source, use the [quickstart checkout](quickstart.md#pack-and-install-the-tool).
@@ -13,7 +13,7 @@ dotnet pack src/ValenceWorks.Rivetline \
   -c Release -p:RestoreLockedMode=true -o /path/to/local-feed
 ```
 
-Reference version `1.3.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
+Reference version `1.4.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
 
 ## Build a distribution
 
@@ -87,3 +87,21 @@ Set the optional `Progress` property to an `IProgress<DistributionBuildProgress>
 - Only a successful receipt authorizes downstream handling of the full output. A failed or cancelled run can leave a lock or other files in the output directory.
 
 Embedded consumers still select their packages and base, determine host compatibility, run installed acceptance tests, and decide when to publish or deploy.
+
+## Verify a loaded image offline
+
+Use Docker and Skopeo on a trusted runner. Load a target under a distinct local tag, then ask the SDK to verify it against the receipt.
+
+```csharp
+var builder = new DistributionBuilder();
+var tags = new Dictionary<string, string> { ["server"] = "example/server:review" };
+var result = await builder.BuildAsync(new DistributionBuildRequest(
+    recipePath, outputDirectory, LockPath: lockPath, RequireLock: true)
+    { Load = true, Tags = tags }, cancellationToken);
+var server = result.Receipt.Targets.Single(t => t.Name == "server");
+var imageId = await builder.VerifyAsync(server, tags["server"], TimeSpan.FromMinutes(2), cancellationToken);
+```
+
+The check compares the loaded configuration digest and platform, then starts the immutable Docker image ID with networking disabled and pulls disabled. The image must declare a Docker health check that can succeed offline. A stopped container or missing check fails verification. Timeout and caller cancellation are distinct outcomes. Rivetline attempts to remove the container and its anonymous volumes on every exit. Use the returned image ID for subsequent export. The caller decides whether to publish.
+
+For hosts that supply part of the NuGet dependency graph, see [host packages](recipe-and-lock.md#host-packages).

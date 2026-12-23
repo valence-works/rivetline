@@ -248,9 +248,27 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
                 throw new InvalidOperationException($"Target '{target.Name}' differs from its distribution lock.");
             var directory = Directory.CreateDirectory(Path.Combine(workspace, target.Name)).FullName;
             var context = Path.Combine(directory, "context");
+            var reference = prior?.BaseImage ?? target.BaseImage;
+            var platformDigest = "";
+            SortedDictionary<string, string>? provided = null;
+            if (target.UseHostPackages)
+            {
+                if (target.Packages is not { Count: > 0 } || target.BaseLayout is not null ||
+                    target.PackageInventory is not null || target.PackageSources is not null)
+                    throw new BuildInputException(DistributionFailureCategory.InvalidInput,
+                        "Host package resolution requires a registry base and NuGet package roots.");
+                state.Enter(DistributionBuildPhase.BaseResolution, DistributionFailureCategory.Resolution, target.Name);
+                (reference, platformDigest) = await ResolveBaseAsync(target, prior?.BaseImage, null, directory, token);
+                provided = await PackageInputs.ReadHostAsync(target, Repository(reference) + "@" + platformDigest, directory, token);
+                if (prior is not null && (prior.ProvidedPackages is null || prior.ProvidedPackages.Count != provided.Count ||
+                    prior.ProvidedPackages.Any(p => !provided.TryGetValue(p.Key, out var version) || p.Value != version)))
+                    throw new BuildInputException(DistributionFailureCategory.Integrity, "The host packages differ from the lock.");
+            }
+            else if (prior?.ProvidedPackages is not null)
+                throw new BuildInputException(DistributionFailureCategory.Integrity, "Unexpected host packages in the lock.");
             state.Enter(DistributionBuildPhase.PackageResolution, DistributionFailureCategory.Resolution, target.Name);
             var packageDirectory = Path.Combine(directory, "packages");
-            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token);
+            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token, provided);
             state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput, target.Name);
             var declared = target.Assembly is null ? null :
                 await AssemblyContext.PrepareAsync(target, recipeDirectory, directory, packages, token);
@@ -265,16 +283,18 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
                 throw new InvalidOperationException($"Target '{target.Name}' must use one FROM rivetline-base and Docker's bundled frontend.");
             var baseLayout = target.BaseLayout is null ? null : Path.GetFullPath(target.BaseLayout, recipeDirectory);
             staged.Add(new PreparedTarget(target, new TargetLock(target.Name, target.Platform,
-                prior?.BaseImage ?? target.BaseImage, contextHash, packages, nugetLock), directory, baseLayout, "", declared));
+                reference, contextHash, packages, nugetLock, provided), directory, baseLayout, platformDigest, declared));
         }
 
-        // Every target's package bytes and context are validated before invoking Docker.
+        // Ordinary targets need no base inspection until their inputs have been validated.
         for (var index = 0; index < staged.Count; index++)
         {
             var target = staged[index];
+            if (target.Recipe.UseHostPackages) continue;
             state.Enter(DistributionBuildPhase.BaseResolution, target.BaseLayout is null
                 ? DistributionFailureCategory.Resolution : DistributionFailureCategory.Integrity, target.Recipe.Name);
-            var (reference, platformDigest) = await ResolveBaseAsync(target, locked is not null, token);
+            var (reference, platformDigest) = await ResolveBaseAsync(target.Recipe, locked is null ? null : target.Lock.BaseImage,
+                target.BaseLayout, target.Workspace, token);
             staged[index] = target with { Lock = target.Lock with { BaseImage = reference }, BasePlatformDigest = platformDigest };
         }
         return staged;
@@ -300,13 +320,13 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
     }
 
     private static async Task<(string Reference, string PlatformDigest)> ResolveBaseAsync(
-        PreparedTarget target, bool hasLock, CancellationToken token)
+        TargetRecipe recipe, string? lockedBase, string? layout, string workspace, CancellationToken token)
     {
-        var requested = target.Recipe.BaseImage;
+        var requested = recipe.BaseImage;
         var requestedDigest = requested.Contains('@') ? requested.Split('@')[1] : null;
         var repository = Repository(requested);
-        var reference = !hasLock && requestedDigest is not null ? repository + "@" + requestedDigest : target.Lock.BaseImage;
-        if (!reference.Contains('@') && (hasLock || target.BaseLayout is not null))
+        var reference = lockedBase ?? (requestedDigest is not null ? repository + "@" + requestedDigest : requested);
+        if (!reference.Contains('@') && (lockedBase is not null || layout is not null))
             throw new BuildInputException(DistributionFailureCategory.Integrity, "The base image requires a lock-pinned SHA-256 digest.");
         if (reference.Contains('@'))
         {
@@ -314,13 +334,13 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
             if (pinned.Length != 2 || pinned[0] != repository || !OciImages.IsDigest(pinned[1]) ||
                 (requestedDigest is not null && pinned[1] != requestedDigest))
                 throw new BuildInputException(DistributionFailureCategory.Integrity, "The base digest differs from its recipe or lock.");
-            if (target.BaseLayout is not null)
-                return (reference, await OciImages.VerifyBaseAsync(target.BaseLayout, pinned[1], target.Recipe.Platform, token));
+            if (layout is not null)
+                return (reference, await OciImages.VerifyBaseAsync(layout, pinned[1], recipe.Platform, token));
         }
 
         var metadata = await Command.RunAsync("docker",
             ["buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}"],
-            target.Workspace, token, captureOutput: true);
+            workspace, token, captureOutput: true);
         using var description = System.Text.Json.JsonDocument.Parse(metadata);
         var root = description.RootElement;
         var digest = ReadBaseDigest(root);
@@ -328,7 +348,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
             throw new BuildInputException(DistributionFailureCategory.Integrity, "The registry returned a different base digest.");
         var selected = root.TryGetProperty("manifests", out var children)
             ? ReadBaseDigest(children.EnumerateArray().Single(item => item.TryGetProperty("platform", out var platform) &&
-                OciImages.MatchesPlatform(platform, target.Recipe.Platform)))
+                OciImages.MatchesPlatform(platform, recipe.Platform)))
             : digest;
         return (repository + "@" + digest, selected);
     }

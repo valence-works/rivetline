@@ -19,6 +19,28 @@ var receiptPath = Path.Combine(output, "build-receipt.json");
 
 switch (scenario)
 {
+    case "verify":
+        var kind = Environment.GetEnvironmentVariable("TEST_RUNTIME");
+        var digest = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("quartz"u8));
+        var target = new TargetBuildReceipt("test", "linux/arm64", "", "", "", digest, "", "", []);
+        var verifyTimeout = TimeSpan.FromSeconds(kind == "timeout" ? 2 : 15);
+        var verification = new DistributionBuilder().VerifyAsync(target, "test:tag", verifyTimeout, cancellation.Token);
+        if (kind == "cancel")
+        {
+            while (!File.Exists(started) && !verification.IsCompleted) await Task.Delay(20);
+            cancellation.Cancel();
+        }
+        try
+        {
+            var id = await verification;
+            Check(kind == "healthy" && id == "sha256:" + new string('2', 64), "Expected healthy image");
+        }
+        catch (InvalidDataException) when (kind is "platform" or "digest") { }
+        catch (InvalidOperationException) when (kind is "missing" or "stopped" && verification.IsFaulted) { }
+        catch (OperationCanceledException) when (kind == "cancel") { }
+        catch (TimeoutException) when (kind == "timeout") { }
+        break;
+
     case "prepare":
         IDistributionPreparer preparer = new DistributionBuilder();
         var prepared = await preparer.PrepareAsync(request);

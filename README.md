@@ -12,11 +12,11 @@ In local Studio, you can [create, export and import application bundles](docs/st
 
 [Rivetline 1.1](docs/recipe-and-lock.md#declarative-targets-in-11) supports declarative assembly without a Dockerfile, curated local packages, Git provenance and verified local Docker import.
 
-Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.3.0) in your repository. Skip the first command if you already have a tool manifest.
+Install the [CLI](https://www.nuget.org/packages/ValenceWorks.Rivetline.Cli/1.4.0) in your repository. Skip the first command if you already have a tool manifest.
 
 ```sh
 dotnet new tool-manifest
-dotnet tool install ValenceWorks.Rivetline.Cli --version 1.3.0
+dotnet tool install ValenceWorks.Rivetline.Cli --version 1.4.0
 dotnet tool run rivetline -- build \
   --recipe elsa-core.recipe.json \
   --lock elsa-core.lock.json \
