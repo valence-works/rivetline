@@ -12,7 +12,7 @@ internal sealed partial class Workspace
     private sealed record RegistryPin(Guid BaseId, string Reference, Guid RegistryId);
 
     private bool RequiresRegistryPull(string reference) =>
-        hostedWorkspace && reference != BaseImage && !approvedImages.Contains(reference);
+        hostedWorkspace && reference is not (BaseImage or PreviousBaseImage) && !approvedImages.Contains(reference);
 
     private string PinPath(string reference) =>
         Path.Combine(root, "registry-bases", Fingerprint(Encoding.UTF8.GetBytes(reference)) + ".json");

@@ -73,9 +73,11 @@ internal sealed partial class Workspace
         return new StartupFeed(source.Id, source.Name, source.Location, variable, Connected: true);
     }
 
-    private static void ValidateStartup(BaseImageEntry image, StartupProfile startup, IEnumerable<string> baked)
+    private static void ValidateStartup(BaseImageEntry image, StartupProfile startup, IEnumerable<string> baked, bool restoring = false)
     {
-        if (image.Reference != BaseImage)
+        if (!restoring && image.Reference == PreviousBaseImage)
+            throw new ArgumentException(UpgradeStartupHost);
+        if (image.Reference is not (BaseImage or PreviousBaseImage))
             throw new ArgumentException("Startup packages require the stock CShells Host supported by Studio.");
         var bakedIds = baked.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var duplicate = startup.Packages.FirstOrDefault(package => bakedIds.Contains(package.Id));
@@ -83,11 +85,22 @@ internal sealed partial class Workspace
             throw new ArgumentException($"'{duplicate.Id}' is already baked. Remove it from startup packages to keep the image pin.");
     }
 
-    private void StageStartup(string context, StartupProfile startup)
+    private const string UpgradeStartupHost = "Select the CShells 0.0.36 host for startup packages or replay the original exported bundle.";
+
+    private void CheckStartupHosts(Edition recipe)
     {
+        foreach (var image in Images(recipe))
+            if (image.Startup is not null && GetBase(image.BaseId).Reference != BaseImage)
+                throw new ArgumentException(UpgradeStartupHost);
+    }
+
+    private static void StageStartup(string context, BaseImageEntry image, StartupProfile startup)
+    {
+        // A queue snapshot may have been accepted by an earlier worker.
+        if (image.Reference != BaseImage)
+            throw new DistributionBuildException(new DistributionBuildFailure(DistributionBuildPhase.BaseResolution,
+                null, DistributionFailureCategory.Integrity, UpgradeStartupHost));
         Write(Path.Combine(context, "startup.json"), startup);
-        File.Copy(Path.Combine(sample, "CShells.Host.dll"), Path.Combine(context, "CShells.Host.dll"));
-        File.AppendAllText(Path.Combine(context, "Dockerfile"),
-            "\nCOPY CShells.Host.dll /app/CShells.Host.dll\nCOPY startup.json /app/profile/startup.json\n");
+        File.AppendAllText(Path.Combine(context, "Dockerfile"), "\nCOPY startup.json /app/profile/startup.json\n");
     }
 }

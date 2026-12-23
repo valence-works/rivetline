@@ -327,11 +327,63 @@ async Task CheckManualImagesAsync()
     var workspace = worker.Services.GetRequiredService<Workspace>();
     var input = new EditionInput("My service", "linux/amd64", true);
     var single = workspace.Create(input);
+    Check(workspace.GetBase(Guid.Empty).Reference == Workspace.BaseImage, "New workspace uses the current host");
+    await using var oldWorker = Local("previous-stock");
+    var previous = oldWorker.Services.GetRequiredService<Workspace>();
+    var oldRecipe = previous.Create(input);
+    File.Delete(Path.Combine(root.FullName, "previous-stock", "stock-image.json"));
+    Check(previous.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Keep historical stock digest");
+    await using var previousBackup = previous.ExportWorkspace(default);
+    await using var importedWorker = Local("previous-restored");
+    var imported = importedWorker.Services.GetRequiredService<Workspace>();
+    await imported.ImportWorkspaceAsync(previousBackup, default);
+    Check(imported.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Backup preserves stock digest");
+    previousBackup.Position = 0;
+    try
+    {
+        await workspace.ImportWorkspaceAsync(previousBackup, default);
+        throw new InvalidOperationException("Import changed an existing stock pin");
+    }
+    catch (ArgumentException) { }
     await using var legacy = workspace.ExportWorkspace(default);
     var otherBase = workspace.RegisterBase(new("Second host", Workspace.BaseImage, ["linux/arm64"]));
     var feedId = Guid.NewGuid();
     var startup = new StartupInput(true, [new(feedId, null, "Deploy", "https://example.test/nuget/index.json")],
         [new(feedId, "Deploy.Package", "1.0.0")]);
+    try
+    {
+        imported.Create(input with { Name = "New startup", Startup = startup });
+        throw new InvalidOperationException("Accepted startup additions on the previous host");
+    }
+    catch (ArgumentException error) when (error.Message.Contains("0.0.36", StringComparison.Ordinal)) { }
+    var queued = await previous.QueueBuildAsync(oldRecipe.Id, null, default);
+    var upgraded = previous.RegisterBase(new("Current host", Workspace.BaseImage, [input.Platform]));
+    previous.Save(oldRecipe.Id, input with { BaseId = upgraded.Id });
+    Check(previous.GetBase(queued.Edition.BaseId).Reference == Workspace.PreviousBaseImage,
+        "Editing the last stock recipe must not retarget a queued build");
+    await using var emptyStock = previous.ExportWorkspace(default);
+    await using var emptyWorker = Local("stock-after-edit");
+    var afterEdit = emptyWorker.Services.GetRequiredService<Workspace>();
+    await afterEdit.ImportWorkspaceAsync(emptyStock, default);
+    Check(afterEdit.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Retain the pin without stock recipes");
+
+    await using var oldStartupWorker = Local("old-startup");
+    var oldStartup = oldStartupWorker.Services.GetRequiredService<Workspace>();
+    var oldStartupRecipe = oldStartup.Create(input with { Startup = startup });
+    File.Delete(Path.Combine(root.FullName, "old-startup", "stock-image.json"));
+    try
+    {
+        await oldStartup.QueueBuildAsync(oldStartupRecipe.Id, null, default);
+        throw new InvalidOperationException("Queued an incompatible startup host");
+    }
+    catch (ArgumentException error) when (error.Message.Contains("0.0.36", StringComparison.Ordinal)) { }
+    Check(oldStartup.Builds().Count == 0, "Incompatible startup rejected before queueing");
+    var replacement = oldStartup.RegisterBase(new("Current host", Workspace.BaseImage, [input.Platform]));
+    var edited = oldStartup.Save(oldStartupRecipe.Id, input with { BaseId = replacement.Id });
+    Check(edited.Startup?.Packages.Single().Id == "Deploy.Package" &&
+        oldStartup.GetBase(Guid.Empty).Reference == Workspace.PreviousBaseImage, "Keep startup settings and old pin on upgrade");
+    await oldStartup.QueueBuildAsync(edited.Id, null, default);
+
     var second = new ManualImageInput("portal", "linux/arm64", false, otherBase.Id, Guid.Empty, null, "{}", null, startup);
     var pair = input with { ImageName = "api", AdditionalImages = [second] };
     var saved = workspace.Save(single.Id, pair);

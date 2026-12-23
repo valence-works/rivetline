@@ -30,7 +30,27 @@ internal sealed record PackageSelection(string Id, string Version)
 
 internal sealed partial class Workspace
 {
-    private static readonly BaseImageEntry StockBase = new(Guid.Empty, "Stock CShells Host", BaseImage, Platforms, BuiltIn: true);
+    // Historical recipes store the built-in ID, not its digest. Resolve it once
+    // per workspace so a Studio upgrade cannot retarget an existing recipe.
+    private string StockPinPath => Path.Combine(applicationRoot, "stock-image.json");
+    private bool HasStockRecipes => Editions().SelectMany(Images).Any(image => image.BaseId == Guid.Empty);
+    private string StockReference => File.Exists(StockPinPath)
+        ? Read<string>(StockPinPath) switch
+        {
+            BaseImage => BaseImage,
+            PreviousBaseImage => PreviousBaseImage,
+            _ => throw new InvalidDataException("This workspace uses an unknown stock image.")
+        }
+        : HasStockRecipes ? PreviousBaseImage : BaseImage;
+    // Called under the workspace edit lock, before an old recipe can disappear.
+    private void PinStockHost(bool savingStock = false)
+    {
+        if (File.Exists(StockPinPath)) return;
+        if (HasStockRecipes) Write(StockPinPath, PreviousBaseImage);
+        else if (savingStock) Write(StockPinPath, BaseImage);
+    }
+
+    private BaseImageEntry StockBase => new(Guid.Empty, "Stock CShells Host", StockReference, Platforms, BuiltIn: true);
     private static readonly PackageSourceEntry SampleSource = new(Guid.Empty, "Bundled Hello sample", BuiltIn: true);
     private static readonly PackageSelection SamplePackage = new(PackageId, PackageVersion);
     private static readonly Regex RepositoryDigest = new(

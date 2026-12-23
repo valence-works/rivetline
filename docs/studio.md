@@ -19,7 +19,9 @@ export DOCKER_SOCKET="$(docker context inspect --format '{{.Endpoints.docker.Hos
 docker compose up --build -d
 ```
 
-Studio listens on loopback. The Compose worker has access to the selected Docker engine. Use this milestone on a trusted local workstation. Both services run from images built from the checkout. The sample uses the pinned [stock CShells Host release](https://github.com/valence-works/nuplane-image-builder/releases/tag/v0.1.0-preview.3), which is available for Linux AMD64 and ARM64.
+Studio listens on loopback. The Compose worker has access to the selected Docker engine. Use this milestone on a trusted local workstation. Both services run from images built from the checkout. The sample uses the pinned [stock CShells Host release](https://github.com/valence-works/cshells/tree/main/host), which is available for Linux AMD64 and ARM64.
+
+New workspaces pin CShells Host 0.0.36. Existing recipes retain their workspace's original digest. Restore a backup into an empty workspace to keep its stock host. Studio refuses to mix built-in digests. To upgrade explicitly, register `ghcr.io/valence-works/cshells-host@sha256:a04eab6fbe45d1c0b8c68b24513324d20648b5abe5f389b9ecb90b1538eec059` and select it for the recipe. Studio keeps the startup settings while you switch hosts. Choose **Baked packages only** to remove them explicitly. For older startup-enabled images, replay the original exported bundle or select the new host. Studio now writes only the startup policy and uses the executable in the base image.
 
 Editions and build results persist in `.artifacts/studio-workspace` by default. Set `RIVETLINE_WORKSPACE` to choose another folder or `RIVETLINE_STUDIO_PORT` to choose another port. `docker compose down` stops Studio and its worker.
 

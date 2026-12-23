@@ -62,7 +62,7 @@ internal sealed partial class Workspace
 
                 // Older readers would silently discard extra images (v1) or build unresolved drafts (v1/v2).
                 var version = recipes.Any(recipe => recipe.IsDraft) ? 3 : recipes.Any(recipe => recipe.ImageName is not null) ? 2 : 1;
-                var manifest = new WorkspaceBackup(version, BaseImage, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
+                var manifest = new WorkspaceBackup(version, StockReference, SamplePackage, bases, sources, recipes, SourceRules().ToArray(), reviews,
                     archives.ToArray(), GetBase(Guid.Empty).Archived, GetSource(Guid.Empty).Archived, Definitions(), LocalCapabilities(), LocalMappings(), Contributions(), ReadDirectory<RegisterHostPair>(RegisteredPairs).ToArray(),
                     CanManageTemplates ? Preferences() : null, SavedHosts());
                 var document = JsonSerializer.SerializeToUtf8Bytes(manifest, Json);
@@ -220,10 +220,12 @@ internal sealed partial class Workspace
         foreach (var source in sources.Values)
             ValidateBackupSource(source);
 
-        if ((backup.StockImage != BaseImage && backup.Recipes.SelectMany(Images).Any(recipe => recipe.BaseId == Guid.Empty)) ||
+        var usesStock = backup.Recipes.SelectMany(Images).Any(image => image.BaseId == Guid.Empty);
+        if ((usesStock && (backup.StockImage is not (BaseImage or PreviousBaseImage) ||
+            (File.Exists(StockPinPath) || HasStockRecipes) && backup.StockImage != StockReference)) ||
             (!SamePackage(backup.Sample, SamplePackage) && backup.Recipes.SelectMany(Images).Any(recipe => recipe.SourceId == Guid.Empty)))
             throw new ArgumentException("The backup uses a different built-in base or sample package. Import it with the matching Studio version.");
-        bases.Add(Guid.Empty, StockBase);
+        bases.Add(Guid.Empty, StockBase with { Reference = backup.StockImage });
         sources.Add(Guid.Empty, SampleSource);
 
         if (backup.SourceRules.Length > 100 || backup.SourceRules.Any(rule => rule is null || rule.Pattern is null || !ValidPattern(rule.Pattern)
@@ -300,7 +302,7 @@ internal sealed partial class Workspace
                 if (target.Startup is { } startup)
                 {
                     ValidateBackupStartup(startup, sources);
-                    ValidateStartup(image, startup, baked);
+                    ValidateStartup(image, startup, baked, restoring: true);
                 }
             }
         }

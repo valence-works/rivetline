@@ -791,7 +791,7 @@ function startupPackages(recipe) {
   const mode = node('select', {}, new Option('Baked packages only', 'baked'),
     new Option('Allow additional packages at startup', 'additional'));
   mode.value = recipe?.startup ? 'additional' : 'baked';
-  const baseHint = p('Startup downloads are available with the stock CShells Host.', 'hint');
+  const baseHint = p('Select the CShells 0.0.36 host for startup downloads or choose baked packages only.', 'hint');
   const sourceChoice = node('select', { 'aria-label': 'Runtime feed' });
   const list = node('div', { class: 'stack' });
   const add = button('Allow feed', () => {
@@ -880,10 +880,10 @@ function startupPackages(recipe) {
   return {
     panel: panel('Startup packages', label('Nuplane startup mode', mode), baseHint, controls),
     setBase(image) {
-      const supported = image.reference === state.settings.baseImage;
+      const supported = image.reference === state.settings.startupBaseImage;
+      // Preserve a saved policy while the operator selects its replacement host.
       mode.options[1].disabled = !supported;
       baseHint.hidden = supported;
-      if (!supported) mode.value = 'baked';
       showMode();
     },
     input() {

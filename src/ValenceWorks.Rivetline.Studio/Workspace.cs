@@ -35,7 +35,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
     WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, bool connectionOwner = false,
     Cloud.CloudConnections? registryBases = null, Cloud.CatalogPackages? reviewPackages = null)
 {
-    internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
+    internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:a04eab6fbe45d1c0b8c68b24513324d20648b5abe5f389b9ecb90b1538eec059";
+    internal const string PreviousBaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";
     internal const string PackageId = "Nuplane.ImageBuilder.Examples.Hello";
     internal const string PackageVersion = "0.1.0-preview.2";
     private static string[] Platforms => ["linux/amd64", "linux/arm64"];
@@ -71,8 +72,9 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         gitRecipes = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:GitSync") : features?.GitSync == true,
         registryPublishing = hostedWorkspace ? connectionOwner && config.GetValue<bool>("Cloud:RegistryPublishing") : features?.RegistryPublishing == true,
         runtimeValidation = features?.RuntimeValidation == true,
-        baseImage = BaseImage,
-        baseVersion = "0.1.0-preview.3",
+        baseImage = StockReference,
+        startupBaseImage = BaseImage,
+        baseVersion = StockReference == BaseImage ? "0.0.36" : "0.1.0-preview.3",
         platforms = hostedWorkspace ? ["linux/amd64"] : Platforms,
         defaultPlatform = !hostedWorkspace && RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? Platforms[1] : Platforms[0],
         permanentTrash = config.GetValue("RIVETLINE_STUDIO_WORKER", false),
@@ -133,6 +135,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         if (recipe.Archived)
             throw new ArgumentException("Restore this recipe before starting a build.");
         RequireBuildable(recipe);
+        CheckStartupHosts(recipe);
         var build = new StudioBuild(Guid.NewGuid(), recipe, DateTimeOffset.UtcNow, BuildStatus.Queued);
         IEnumerable<string> targets = Images(recipe).Select(image => image.Name);
         try
@@ -150,6 +153,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 if (JsonSerializer.Serialize(recipe, Json) != JsonSerializer.Serialize(GetEdition(edition), Json))
                     throw new ArgumentException("The recipe changed. Reopen it before starting a build.");
                 if (push is not null) build = build with { Push = PreparePush(push, targets, PushStatus.Waiting) };
+                PinStockHost();
                 Save(build);
                 return build;
             }
@@ -361,7 +365,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         });
         File.WriteAllText(Path.Combine(context, "shells.json"), target.ShellsJson ?? HelloShells(target.HelloEnabled));
         if (target.Startup is { } startup)
-            StageStartup(context, startup);
+            StageStartup(context, image, startup);
         if ((target.DependencyReviewId is not null || target.Startup is not null) && !RequiresRegistryPull(image.Reference))
         {
             baseLayout = multiple ? $"bases/{target.Name}" : "base";
@@ -449,6 +453,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
                 return composed;
             }
             var saved = SaveManualImages(id, name, input, current);
+            PinStockHost(Images(saved).Any(target => target.BaseId == Guid.Empty));
             Write(EditionPath(id), saved);
             return saved;
         }
