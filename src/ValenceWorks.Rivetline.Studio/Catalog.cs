@@ -279,8 +279,9 @@ internal sealed partial class Workspace
         return name;
     }
 
-    private static string HashPackage(string path)
+    private static string HashPackage(string path, Cloud.ReviewTimings? review = null)
     {
+        using var measure = review?.PinHash.Start();
         using var stream = File.OpenRead(path);
         return "sha512:" + Convert.ToBase64String(SHA512.HashData(stream));
     }

@@ -21,6 +21,7 @@ internal static class CloudCatalogCheck
 {
     internal static async Task RunAsync(string root)
     {
+        ReviewTimingCheck.VerifyScope();
         var folder = Path.Combine(root, "catalog-test");
         var config = new ConfigurationManager { ["Cloud:WorkspaceRoot"] = folder };
         var first = Guid.NewGuid();
@@ -207,6 +208,8 @@ internal static class CloudCatalogCheck
     internal static async Task VerifyHostAsync(WebApplicationBuilder builder, CloudApplicationCheck.Publisher? publisher)
     {
         var identity = new CloudConnectionCheck();
+        var log = new ReviewTimingCheck();
+        builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<ReviewTimings>>(log);
         using var store = new Storage(Guid.Empty);
         CloudApplicationCheck.ConfigureProfile(builder);
         builder.Services.AddSingleton<IStartupFilter>(identity);
@@ -297,6 +300,7 @@ internal static class CloudCatalogCheck
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
+        log.VerifyRequests(publisher is not null);
     }
 
     // Exercise the real scoped Workspace and both HTTP routes against the same

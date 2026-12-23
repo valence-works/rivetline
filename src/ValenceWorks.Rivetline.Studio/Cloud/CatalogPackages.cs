@@ -5,7 +5,7 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 
 // Per request, shared by the two installed versions in an upgrade. Only the files
 // survive in the ETag-checked cache. Never retain a plan or its approval.
-internal sealed class CatalogPackages(BlobClient blob, ETag version, string catalog)
+internal sealed class CatalogPackages(BlobClient blob, ETag version, string catalog, ReviewTimings? timings = null)
 {
     internal long AddedBytes { get; private set; }
 
@@ -23,7 +23,8 @@ internal sealed class CatalogPackages(BlobClient blob, ETag version, string cata
         }
         // Packages from separate dependency reviews live outside the installed
         // profile. The existing resolver still checks those if no staged file exists.
-        if (requested.Count != 0)
-            AddedBytes += await CatalogArchive.ExtractAsync(blob, version, catalog, CatalogScope.Packages, token, requested);
+        if (requested.Count == 0) return;
+        using var measure = timings?.Fetch.Start();
+        AddedBytes += await CatalogArchive.ExtractAsync(blob, version, catalog, CatalogScope.Packages, token, requested, timings);
     }
 }

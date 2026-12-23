@@ -10,21 +10,23 @@ internal static class CatalogArchive
     // Studio writes a seekable ZIP with uncompressed entries. Read its directory at
     // the end, then fetch only the ranges needed for this read-only operation.
     internal static async Task<long> ExtractAsync(BlobClient blob, ETag version, string catalog, CatalogScope scope, CancellationToken token,
-        IReadOnlySet<string>? requested = null)
+        IReadOnlySet<string>? requested = null, ReviewTimings? timings = null)
     {
         // Avoid megabytes of read-ahead for metadata, but allow a single
         // large package to stream without a round trip every 256 KiB.
         const int bulk = 4 * 1024 * 1024;
         var bufferSize = scope == CatalogScope.Metadata ? 256 * 1024 : requested is { Count: < 16 } ? 1024 * 1024 : bulk;
-        await using var archive = await OpenAsync(blob, version, bufferSize, token);
-        var all = await CatalogContent.ReadAsync(archive, token);
+        await using var archive = await OpenAsync(blob, version, bufferSize, token, timings);
+        CatalogContent.Entry[] all;
+        using (timings?.Open.Start())
+            all = await CatalogContent.ReadAsync(archive, token);
         if (requested is null)
             return await ExtractEntriesAsync(archive, all, catalog, scope, token);
 
         var entries = all.Where(e => e.Paths.Any(requested.Contains)).ToArray();
         var bytes = entries.Sum(e => e.Length);
         if (entries.Length < 64 || bytes < 16 * 1024 * 1024)
-            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested);
+            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested, timings);
 
         // Keep adjacent entries together for read-ahead. Split by bytes, since a
         // handful of large packages can dominate the transfer. Each of at most
@@ -39,15 +41,16 @@ internal static class CatalogArchive
         });
         var sizes = await Task.WhenAll(batches.Select(async batch =>
         {
-            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested);
-            await using var reader = await OpenAsync(blob, version, bulk, token);
-            return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested);
+            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested, timings);
+            await using var reader = await OpenAsync(blob, version, bulk, token, timings);
+            return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested, timings);
         }));
         return sizes.Sum();
     }
 
-    private static async Task<ZipArchive> OpenAsync(BlobClient blob, ETag version, int bufferSize, CancellationToken token)
+    private static async Task<ZipArchive> OpenAsync(BlobClient blob, ETag version, int bufferSize, CancellationToken token, ReviewTimings? timings)
     {
+        using var measure = timings?.Open.Start();
         var options = new BlobOpenReadOptions(allowModifications: false)
         {
             Conditions = new BlobRequestConditions { IfMatch = version },
@@ -72,13 +75,20 @@ internal static class CatalogArchive
         await ExtractEntriesAsync(archive, await CatalogContent.ReadAsync(archive, token), catalog, CatalogScope.Complete, token);
 
     private static async Task<long> ExtractEntriesAsync(ZipArchive archive, IEnumerable<CatalogContent.Entry> entries,
-        string catalog, CatalogScope scope, CancellationToken token, IReadOnlySet<string>? requested = null)
+        string catalog, CatalogScope scope, CancellationToken token, IReadOnlySet<string>? requested = null, ReviewTimings? timings = null)
     {
         var root = Path.GetFullPath(catalog) + Path.DirectorySeparatorChar;
         string Destination(string name)
         {
             var path = Path.GetFullPath(name, root);
             return path.StartsWith(root, StringComparison.Ordinal) ? path : throw new InvalidDataException("Invalid workspace archive path.");
+        }
+
+        async Task VerifyAsync(string file, string expected, string message)
+        {
+            using var measure = timings?.ContentHash.Start();
+            if (await CatalogContent.HashAsync(file, token) != expected)
+                throw new InvalidDataException(message);
         }
 
         long bytes = 0;
@@ -90,8 +100,8 @@ internal static class CatalogArchive
             // Recheck the bytes before using it. Give each path an independent file.
             var existing = requested is not null && item.Hash is not null && item.Paths.Length > 1
                 ? item.Paths.Select(Destination).FirstOrDefault(File.Exists) : null;
-            if (existing is not null && await CatalogContent.HashAsync(existing, token) != item.Hash)
-                throw new InvalidDataException("Cached package content changed.");
+            if (existing is not null)
+                await VerifyAsync(existing, item.Hash!, "Cached package content changed.");
             for (var i = 0; i < item.Paths.Length; i++)
             {
                 var name = item.Paths[i];
@@ -107,12 +117,17 @@ internal static class CatalogArchive
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 if (existing is null)
                 {
-                    await archive.GetEntry(item.Name)!.ExtractToFileAsync(path, overwrite: false, token);
-                    if (item.Hash is not null && await CatalogContent.HashAsync(path, token) != item.Hash)
-                        throw new InvalidDataException("Catalog package content changed.");
+                    using (timings?.Extract.Start())
+                        await archive.GetEntry(item.Name)!.ExtractToFileAsync(path, overwrite: false, token);
+                    if (item.Hash is not null)
+                        await VerifyAsync(path, item.Hash, "Catalog package content changed.");
                     existing = path;
                 }
-                else File.Copy(existing, path);
+                else
+                {
+                    using var measure = timings?.Copy.Start();
+                    File.Copy(existing, path);
+                }
                 if (item.Modes is { } modes && !OperatingSystem.IsWindows())
                     File.SetUnixFileMode(path, (UnixFileMode)modes[i]);
                 bytes += item.Length;

@@ -46,6 +46,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         var policy = context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>();
         var read = policy is not null &&
             string.Equals(context.Request.Method, policy.Method, StringComparison.OrdinalIgnoreCase);
+        var timings = context.Features.Get<ReviewTimings>();
         var scope = read ? policy!.Scope : CatalogScope.Complete;
         var cached = read ? reads.Take(workspaceId) : null;
         var directory = cached?.Directory ?? NewDirectory();
@@ -68,13 +69,14 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                 if (read && version.HasValue)
                     cached = new CatalogSnapshot(directory, version.Value, bytes, restored);
             }
+            timings?.SnapshotReady();
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
             // The workspace lock gives this request exclusive use of the snapshot.
             // A selectively populated directory remains metadata-only for other routes.
             CatalogPackages? packages = null;
             if (read && policy!.PlanPackages && cached is { Scope: CatalogScope.Metadata })
             {
-                packages = new CatalogPackages(blob, cached.Version, catalog);
+                packages = new CatalogPackages(blob, cached.Version, catalog, timings);
                 context.Items[typeof(CatalogPackages)] = packages;
             }
             if (!read && HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<TransientCatalog>() is null)

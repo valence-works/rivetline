@@ -157,6 +157,18 @@ The cache uses temporary disk space. Each replica retains up to eight idle catal
 
 The app prepares an immutable build input archive. It identifies the build in a PostgreSQL record and publishes that identifier to Service Bus. The dispatcher submits the job to Azure Batch. Batch creates a temporary pool with one VM for that job. Every job receives short-lived URLs scoped to its exact blobs. The Ubuntu HPC VM runs a host task that uses the preinstalled worker or loads the private worker archive into Docker and starts the bundled Rivetline SDK without the Studio app’s identity. Leave Batch container mode off for this pool. Enabling it requires a container image in the task definition and prevents the host launcher from running. The build downloads become available after the worker produces and verifies the distribution receipt.
 
+### Measuring composition and upgrade reviews
+
+Each authorized composition or upgrade review emits one structured `ReviewTiming` event at Information level under `ValenceWorks.Rivetline.Studio.Cloud.ReviewTimings`. Set that logging category to Warning to disable collection. The event contains the operation kind, outcome, durations and counts. It omits workspace, application, package and user identifiers, request data, file paths and error text. Timings stay out of responses, approvals and locks.
+
+- `elapsedMs` runs from the membership check's completion through the workspace transaction. It excludes browser work, authentication and the membership lookup. A review of an upgrade includes both versions.
+- `lockMs` covers acquiring a database connection, opening the transaction and waiting for the workspace lock. `snapshotMs` covers opening or revalidating the workspace after taking the lock. A missing value means the step did not finish or did not run.
+- `plannerMs` covers Keelchart invocations including process startup. `pinHashMs` measures file reads and SHA-512 checks against package pins. `manifestMs` covers inspecting package metadata. `contextMs` covers snapshotting and projecting image contexts. `cleanupMs` covers removing temporary plan directories. Counts such as `pins` count operations, so the same package can appear more than once.
+- `fetchMs` covers selective package retrieval, including verifying content addresses and making independent files. With packages already present, `fetches` is zero. For small workspaces a full restore may already have loaded all packages during `snapshotMs`.
+- Inside `fetchMs`, `openWorkMs` measures opening readers and reading the index, `extractWorkMs` includes range reads and disk writes, `contentHashWorkMs` measures SHA-512 checks of retrieved or reused objects, and `copyWorkMs` measures file copies. These are cumulative reader times. Up to four readers overlap, so their sum can exceed elapsed time. The event does not measure network latency in isolation.
+
+For a comparison, use the same recipe, destination and replica. After more than three minutes of workspace inactivity, open the upgrade directly. In a separate cold run open the recipe first, then its upgrade. Repeat immediately to measure reuse. Check `outcome=ok` and compare the same operation counts before interpreting the timings.
+
 ### Upgrading and rolling back catalog storage
 
 The new web app reads both formats. On the next successful catalog write, it rebuilds the index from the complete workspace and drops unreferenced objects. Reads and hosted build submissions do not convert storage. Near the workspace limit or when the index would exceed 16 MiB, Studio falls back to the original format so that a previously valid catalog still fits and rollback stays possible. Keep old writers offline once conversion begins.
