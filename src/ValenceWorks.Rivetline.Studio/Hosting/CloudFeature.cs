@@ -54,7 +54,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 throw new InvalidOperationException("A verified workspace membership is required.");
             return provider.GetRequiredService<CloudWorkspaceAccess>().Open(workspaceId,
                 context.Items[CloudWorkspaceAccess.CatalogKey] as string, context.Items[CloudWorkspaceAccess.OwnerKey] is true,
-                context.Request.Query["application"].ToString());
+                context.Request.Query["application"].ToString(), context.Items[typeof(CatalogPackages)] as CatalogPackages);
         });
     }
 
@@ -177,7 +177,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
             // The intent travels in the request body. Planning writes only to a temporary directory.
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
-                workspace.ReviewCompositionAsync(intent, token)).WithMetadata(new CatalogRead(HttpMethods.Post, CatalogScope.Packages));
+                workspace.ReviewCompositionAsync(intent, token)).WithMetadata(CatalogRead.Review(HttpMethods.Post));
         }
         if (app.Environment.IsDevelopment())
         {

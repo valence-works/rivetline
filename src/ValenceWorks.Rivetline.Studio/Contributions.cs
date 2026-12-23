@@ -143,7 +143,7 @@ internal sealed partial class Workspace
     private static IEnumerable<LocalContribution> Entries(Composition intent) =>
         (intent.Capabilities ?? []).SelectMany(c => c.Definitions ?? []);
 
-    private void AddContributions(Composition intent, JsonNode catalog, JsonNode mappings, JsonNode inventory, JsonNode baseline)
+    private async Task AddContributionsAsync(Composition intent, JsonNode catalog, JsonNode mappings, JsonNode inventory, JsonNode baseline, CancellationToken token)
     {
         var checkedTargets = new HashSet<string>();
         foreach (var group in Entries(intent).GroupBy(c => c.Key).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -162,10 +162,16 @@ internal sealed partial class Workspace
             var options = TargetOptions(target);
             if (m.AssemblyPackages.Length > 0 && (options is not null || App.PrimaryTarget is not null))
                 throw new ArgumentException($"Separate assembly assets are unavailable for {target}.");
-            if (options is not null)
+            if (options is not null && checkedTargets.Add(target))
             {
-                // Manually authored and imported mappings must meet the same manifest checks as Explore.
-                if (checkedTargets.Add(target)) Discovery(null, target);
+                // A custom secondary mapping must still pass whole-host discovery,
+                // including checks for duplicate providers outside the final plan.
+                if (reviewPackages is not null && IsCloudApplication)
+                {
+                    var (_, _, feed, staged) = DiscoveryInputs(target);
+                    await reviewPackages.EnsureAsync(pilot, staged.Select(package => (feed, package)), token);
+                }
+                Discovery(null, target);
             }
             catalog["contributions"]!.AsArray().Add(JsonSerializer.SerializeToNode(new { id = item.Key, revision = item.Version, requires = item.Requires }));
             var packages = NativePackages(m, host);

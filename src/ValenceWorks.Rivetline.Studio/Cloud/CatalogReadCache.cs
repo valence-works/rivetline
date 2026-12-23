@@ -9,7 +9,10 @@ namespace ValenceWorks.Rivetline.Studio.Cloud;
 // catalog includes the original downloadable bundles and can be used for writes.
 internal enum CatalogScope { Metadata, Packages, Complete }
 
-internal sealed record CatalogRead(string Method = "GET", CatalogScope Scope = CatalogScope.Complete);
+internal sealed record CatalogRead(string Method = "GET", CatalogScope Scope = CatalogScope.Complete, bool PlanPackages = false)
+{
+    internal static CatalogRead Review(string method = "GET") => new(method, CatalogScope.Metadata, PlanPackages: true);
+}
 
 internal sealed record CatalogSnapshot(string Directory, ETag Version, long Bytes, CatalogScope Scope = CatalogScope.Complete)
 {
