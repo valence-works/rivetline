@@ -174,7 +174,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
         if (app.Configuration["Cloud:ApplicationProfile"] is { Length: > 0 } || app.Configuration.GetValue<bool>("Cloud:ApplicationLibrary"))
         {
             api.MapGet("/composition-inspection", (Workspace workspace, CancellationToken token) =>
-                workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead(Scope: CatalogScope.Packages));
+                workspace.InspectCompositionAsync(null, token)).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
             // The intent travels in the request body. Planning writes only to a temporary directory.
             api.MapPost("/composition-reviews", (Composition intent, Workspace workspace, CancellationToken token) =>
                 workspace.ReviewCompositionAsync(intent, token)).WithMetadata(new CatalogRead(HttpMethods.Post, CatalogScope.Packages));

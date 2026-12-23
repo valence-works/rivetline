@@ -34,7 +34,7 @@ internal static class CloudApplicationRoutes
         var bundles = owners.MapGroup("/application-bundles");
         ApplicationBundlesFeature.MapCatalog(bundles);
         bundles.MapGet("/comparison", (Guid review, Workspace workspace) => workspace.Designer().CompareCatalog(review));
-        bundles.MapGet("", (Workspace workspace) => workspace.Designer().BundleStatus()).WithMetadata(new CatalogRead());
+        bundles.MapGet("", (Workspace workspace) => workspace.Designer().BundleStatus()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         bundles.MapPost("/discover", (HostSelection request, Workspace workspace, CancellationToken token) =>
             request.Custom is null ? throw new ArgumentException("Choose your own host definitions.") :
                 workspace.Designer().DiscoverHostsAsync(request, token));

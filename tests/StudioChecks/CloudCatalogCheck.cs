@@ -111,8 +111,12 @@ internal static class CloudCatalogCheck
         await using var app = StudioHosting.Build(builder);
         var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route => route.Metadata.GetMetadata<CatalogRead>() is not null).ToArray();
-        foreach (var name in new[] { "workspace-summary", "composition-inspection", "discovery", "contributions", "capabilities" })
-            Check(routes.Any(route => route.RoutePattern.RawText == "/api/w/{workspaceId:guid}/" + name));
+        foreach (var name in new[] { "workspace-summary", "composition-inspection", "contributions", "capabilities", "presets",
+            "host-mappings", "recipe-templates", "host-definitions" })
+            Check(routes.Single(route => route.RoutePattern.RawText == "/api/w/{workspaceId:guid}/" + name)
+                .Metadata.GetMetadata<CatalogRead>()!.Scope == CatalogScope.Metadata);
+        Check(routes.Single(route => route.RoutePattern.RawText == "/api/w/{workspaceId:guid}/discovery")
+            .Metadata.GetMetadata<CatalogRead>()!.Scope == CatalogScope.Packages);
         const string reviewPath = "/api/w/{workspaceId:guid}/composition-reviews";
         var review = routes.Single(route => route.RoutePattern.RawText == reviewPath);
         foreach (var route in routes)
@@ -191,8 +195,10 @@ internal static class CloudCatalogCheck
         Check(await http.GetFromJsonAsync<string[]>("test-summary") is ["marker"]);
         var summaryBytes = store.RangeBytes;
         Check(summaryBytes > 0 && summaryBytes < data.Length / 4);
-        (await http.GetAsync("applications")).EnsureSuccessStatusCode();
-        Check(store.RangeBytes == summaryBytes);
+        var downloads = store.Downloads;
+        foreach (var path in new[] { "application-bundles", "applications", "recipe-templates", "host-definitions" })
+            (await http.GetAsync(path)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes == summaryBytes && store.Downloads == downloads);
         var plan = (await http.PostAsync("test-plan", null)).EnsureSuccessStatusCode();
         Check((await plan.Content.ReadFromJsonAsync<string[]>())!.SequenceEqual([package, "marker"]));
         var planBytes = store.RangeBytes - summaryBytes;

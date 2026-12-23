@@ -55,7 +55,7 @@ public sealed class ApplicationBundlesFeature : IWorkerFeature
 
     internal static void MapHosts(RouteGroupBuilder api)
     {
-        api.MapGet("/host-definitions", (Workspace workspace) => workspace.SavedHosts()).WithMetadata(new CatalogRead());
+        api.MapGet("/host-definitions", (Workspace workspace) => workspace.SavedHosts()).WithMetadata(new CatalogRead(Scope: CatalogScope.Metadata));
         api.MapPost("/host-definitions", (SaveHost request, Workspace workspace) => workspace.SaveDefinition(null, request));
         api.MapPost("/host-definitions/{id:guid}", (Guid id, SaveHost request, Workspace workspace) => workspace.SaveDefinition(id, request));
         api.MapPost("/host-definitions/{id:guid}/archive", (Guid id, ArchiveInput input, Workspace workspace) =>
