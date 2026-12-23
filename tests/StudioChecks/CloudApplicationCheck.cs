@@ -64,7 +64,8 @@ internal static class CloudApplicationCheck
                 if (previous is { } original)
                 {
                     var comparison = Document(Designer().CompareCatalog(confirmation.Review));
-                    Check(comparison.GetProperty("before").GetProperty("summary").GetProperty("version").GetString() == "1.0.0");
+                    var previousVersion = Open().Applications().Single(item => item.Key == original).Summary.Version;
+                    Check(comparison.GetProperty("before").GetProperty("summary").GetProperty("version").GetString() == previousVersion);
                     Check(comparison.GetProperty("after").GetProperty("summary").GetProperty("version").GetString() == version);
                     Check(Open().CatalogInputs(original).Single().Id == "api");
                     Reject(() => Designer().CompareCatalog(Guid.NewGuid()));
