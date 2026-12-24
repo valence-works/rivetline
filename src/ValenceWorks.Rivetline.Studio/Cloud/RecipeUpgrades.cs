@@ -31,7 +31,7 @@ internal sealed partial class Workspace
         settings.AddConfiguration(config);
         settings.AddInMemoryCollection(new Dictionary<string, string?> { ["Cloud:ApplicationKey"] = target.ToString("D") });
         return new Workspace(settings, secrets, remote, recipeTemplates: recipeTemplates, canManageTemplates: canManageTemplates,
-            registryBases: registryBases, connectionOwner: connectionOwner, reviewPackages: reviewPackages);
+            registryBases: registryBases, connectionOwner: connectionOwner, reviewPackages: reviewPackages, timings: timings);
     }
 
     // A publisher can reuse the same reference ID for a different first capability.

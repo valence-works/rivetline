@@ -54,7 +54,8 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                 throw new InvalidOperationException("A verified workspace membership is required.");
             return provider.GetRequiredService<CloudWorkspaceAccess>().Open(workspaceId,
                 context.Items[CloudWorkspaceAccess.CatalogKey] as string, context.Items[CloudWorkspaceAccess.OwnerKey] is true,
-                context.Request.Query["application"].ToString(), context.Items[typeof(CatalogPackages)] as CatalogPackages);
+                context.Request.Query["application"].ToString(), context.Items[typeof(CatalogPackages)] as CatalogPackages,
+                context.Features.Get<ReviewTimings>());
         });
     }
 
@@ -62,6 +63,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
     {
         // A cloud process must never start with the local worker's unrestricted behavior.
         _ = app.Services.GetRequiredService<IStudioEntitlements>();
+        var reviewLog = app.Services.GetRequiredService<ILogger<ReviewTimings>>();
         app.UseRouting();
         app.UseAuthentication();
         app.UseRateLimiter();
@@ -114,13 +116,21 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                     await workspaceLock.RunAsync(workspace.Id, () => next(context), context.RequestAborted, connections: true);
                     return;
                 }
-                await workspaceLock.RunAsync(workspace.Id, async () =>
+                var timing = ReviewTimings.Begin(context, reviewLog);
+                var completed = false;
+                try
                 {
-                    if (context.RequestServices.GetService<CloudWorkspaceFiles>() is { } files)
-                        await files.RunAsync(workspace.Id, context, () => next(context));
-                    else
-                        await next(context);
-                }, context.RequestAborted);
+                    await workspaceLock.RunAsync(workspace.Id, async () =>
+                    {
+                        timing?.LockAcquired();
+                        if (context.RequestServices.GetService<CloudWorkspaceFiles>() is { } files)
+                            await files.RunAsync(workspace.Id, context, () => next(context));
+                        else
+                            await next(context);
+                    }, context.RequestAborted);
+                    completed = true;
+                }
+                finally { timing?.Write(reviewLog, context, completed); }
                 return;
             }
             await next(context);

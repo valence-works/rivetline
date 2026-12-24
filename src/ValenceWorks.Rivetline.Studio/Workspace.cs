@@ -33,7 +33,7 @@ internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
     WorkerFeatures? features = null, RecipeTemplatePolicy? recipeTemplates = null, bool canManageTemplates = true, bool connectionOwner = false,
-    Cloud.CloudConnections? registryBases = null, Cloud.CatalogPackages? reviewPackages = null)
+    Cloud.CloudConnections? registryBases = null, Cloud.CatalogPackages? reviewPackages = null, Cloud.ReviewTimings? timings = null)
 {
     internal const string BaseImage = "ghcr.io/valence-works/cshells-host@sha256:a04eab6fbe45d1c0b8c68b24513324d20648b5abe5f389b9ecb90b1538eec059";
     internal const string PreviousBaseImage = "ghcr.io/valence-works/cshells-host@sha256:8cd8e94028f5a67e62213ead22135ed3d2fedb2023b29a4292b588508ca14724";

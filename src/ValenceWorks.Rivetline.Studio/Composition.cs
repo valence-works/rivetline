@@ -64,6 +64,7 @@ internal sealed partial class Workspace
 
     private async Task<JsonNode> InvokePlannerAsync(string folder, string intent, CancellationToken token)
     {
+        using var measure = timings?.Planner.Start();
         // Only the operator-mounted CLI is executable. Browser input is passed as JSON data.
         using var process = Process.Start(new ProcessStartInfo("dotnet")
         {
@@ -154,7 +155,11 @@ internal sealed partial class Workspace
         {
             throw new ArgumentException("Application inputs are unavailable or invalid. Check the worker’s Keelchart mount.", e);
         }
-        finally { DistributionFiles.TryCleanup(() => scratch.Delete(true)); }
+        finally
+        {
+            using var cleanup = timings?.Cleanup.Start();
+            DistributionFiles.TryCleanup(() => scratch.Delete(true));
+        }
     }
 
     private static TargetChanges Changes(JsonNode target, JsonNode before)
@@ -320,7 +325,7 @@ internal sealed partial class Workspace
             var name = new PackageSelection(package.Id, package.Version).FileName;
             if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
             var path = key == App.Primary ? ArchivePath(package, Entries(intent), pair, feed) : Path.Combine(pair, feed, name);
-            if (HashPackage(path) != "sha512:" + package.Sha512)
+            if (HashPackage(path, timings) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
             foreach (var feature in InspectArchive(package, path, options: TargetOptions(key)).Features)
                 if (!manifests.TryAdd(feature.ManifestId, feature))
@@ -341,7 +346,9 @@ internal sealed partial class Workspace
             spec.PackageInventory != $"{key}/{Path.GetDirectoryName((string)target["packageSource"]!)}/nuplane.lock.json")
             throw new ArgumentException("The recipe does not match the reviewed platform and inputs.");
         var context = Path.Combine(input, key);
-        var hash = await DistributionFiles.SnapshotAsync(Path.Combine(pair, key), context, token);
+        string hash;
+        using (timings?.Context.Start())
+            hash = await DistributionFiles.SnapshotAsync(Path.Combine(pair, key), context, token);
         if (hash != "sha256:" + (string?)target["baselineContextSha256"])
             throw new ArgumentException($"The {key} context changed. Restore the pinned application inputs.");
         var packages = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
@@ -358,7 +365,7 @@ internal sealed partial class Workspace
                 await DistributionFiles.CopyAsync(path, dest, token);
                 path = dest;
             }
-            if (HashPackage(path) != "sha512:" + package.Sha512)
+            if (HashPackage(path, timings) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
         }
         var pin = spec.BaseImage.Split("@sha256:");
@@ -378,6 +385,7 @@ internal sealed partial class Workspace
         }
         if (project)
         {
+            using var measure = timings?.Context.Start();
             ProjectProfile(context, pair, feed, stage, target, packages, intent, key == App.Primary ? App.PrimaryTarget : TargetOptions(key));
             hash = await DistributionFiles.SnapshotAsync(context, Path.Combine(scratch, "checked-" + key), token);
         }
