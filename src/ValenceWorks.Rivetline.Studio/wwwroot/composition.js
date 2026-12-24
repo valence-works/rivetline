@@ -39,6 +39,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   const referenceChoice = node('input', { type: 'checkbox', checked: draft.includeReference });
   const summary = node('div', { class: 'stack', 'aria-live': 'polite' });
   const error = node('p', { class: 'form-error', role: 'alert' });
+  const retry = button('Retry validation', refresh);
+  retry.hidden = true;
   const advanced = node('details', { class: 'panel pilot-advanced' },
     node('summary', {}, 'Advanced', node('span', { class: 'hint' }, 'Packages, features and settings')));
   const controls = node('div', { class: 'stack' });
@@ -115,7 +117,8 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   async function loadChoices() {
     save.disabled = true;
     advanced.hidden = true;
-    options.replaceChildren(node('p', { role: 'status' }, 'Loading available capabilities and mappings…'));
+    options.replaceChildren(node('p', { role: 'status' },
+      'Loading capabilities and mappings… You can rename the recipe while you wait.'));
     try {
       const [items, hosts] = await ui.loadChoices();
       if (!current()) return;
@@ -144,7 +147,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       node('div', { class: 'actions overview-actions' }, button('Edit recipe', edit), author,
         ui.state.settings.recipeUpgrades?.length ? link('Upgrade recipe', directions('recipes', recipe.id) + '?upgrade', 'button') : null, next),
       panel('Capabilities', p(selectedCapabilities(draft), 'hint')),
-      node('aside', {}, panel('Images', summary, error), historyPanel(ui, recipe)),
+      node('aside', {}, panel('Images', summary, error, retry), historyPanel(ui, recipe)),
       recipeActions(ui, recipe));
   }
 
@@ -155,10 +158,13 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
         ? 'Choose the capabilities your recipes should start with. Review the plan, then name and save the preset.'
         : 'Change the inherited selections and save a new version. The base stays unchanged.'),
         node('div', { class: 'detail-grid pilot' }, node('div', {}, panel('Base preset', preset), choicesPanel, advanced),
-          node('aside', {}, panel(creating ? 'Preset preview' : 'Derived preset', summary, error,
+          node('aside', {}, panel(creating ? 'Preset preview' : 'Derived preset', summary, error, retry,
             node('div', { class: 'actions action-foot' }, author, link('Cancel', '#/presets', 'button'))))));
       return;
     }
+    // The pending result can still populate this editor, but the overview's
+    // Review build action is no longer reachable.
+    ui.timing?.finish('superseded');
     editing = true;
     if (ui.loadChoices) loadChoices();
     returnButton = recipe ? button('Cancel', () => canLeave() && navigate(directions('recipes', recipe.id)), 'text-action')
@@ -170,7 +176,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       nameField, choicesPanel, advanced,
       node('details', { class: 'plan-summary' }, node('summary', {}, 'Preview images and packages'), preset, summary, author),
       p('Packages are baked into the images. No runtime feed is required.', 'hint'),
-      error, node('div', { class: 'journey-actions' },
+      error, retry, node('div', { class: 'journey-actions' },
         returnButton, recipe ? save : [draftSave, next]));
   }
 
@@ -247,11 +253,11 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     review = null;
     error.textContent = '';
     author.disabled = next.disabled = true;
-    draftSave.hidden = true;
+    retry.hidden = draftSave.hidden = true;
     if (editing) next.textContent = 'Checking recipe…';
     for (const badge of controls.querySelectorAll('[data-feature]')) badge.textContent = '';
     summary.replaceChildren(p(recipe && !editing
-      ? 'Checking packages and dependencies. You can edit while this runs.' : 'Checking the composition…', 'hint'));
+      ? 'Checking packages and dependencies. You can open the editor now.' : 'Checking the composition…', 'hint'));
     const started = performance.now();
     try {
       const data = await api('/composition-reviews', draft);
@@ -279,10 +285,9 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       ui.timing?.finish('failed');
       summary.replaceChildren(p(presetAction ? 'Resolve the conflict before saving this preset.' :
         recipe && !editing ? 'Unable to verify these images. Retry or edit the recipe before building.'
-          : 'Resolve the conflict before building. You can still save this draft.', 'hint'),
-        button('Retry validation', refresh));
+          : 'Resolve the conflict before building. You can still save this draft.', 'hint'));
       error.textContent = failure.message;
-      draftSave.hidden = false;
+      retry.hidden = draftSave.hidden = false;
       if (editing) next.textContent = 'Review recipe';
       if (!ui.hosted && !initialized) {
         advancedFields(null);

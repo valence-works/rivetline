@@ -229,7 +229,7 @@ async function progressiveRecipe(page, origin) {
     const wait = new Promise(resolve => { release = resolve; });
     return { wait, release };
   };
-  const workspace = pause(), validation = pause(), stale = pause();
+  const workspace = pause(), validation = pause(), editing = pause(), stale = pause();
   let reads = 0, checks = 0, catalogs = 0;
   await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
   await page.route(origin + '/cloud/workspaces', r => r.fulfill({ json: [{ id: 'team', role: 'Owner', name: 'Team' }] }));
@@ -246,7 +246,9 @@ async function progressiveRecipe(page, origin) {
         await validation.wait;
         return r.fulfill({ status: 409, json: { error: 'Check the package selection.' } });
       }
-      if (check === 3) {
+      if (check === 3) await editing.wait;
+      if (check === 6) return r.fulfill({ status: 409, json: { error: 'Check the edited selection.' } });
+      if (check === 4) {
         await stale.wait;
         return r.fulfill({ status: 409, json: { error: 'Superseded review' } });
       }
@@ -285,8 +287,17 @@ async function progressiveRecipe(page, origin) {
   await field.fill('Unsaved');
   await button('Retry loading choices').waitFor();
   assert(await button('Save changes').isDisabled());
+  editing.release();
+  await page.getByText('Approved', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await button('Review build').count(), 0);
+  assert(events.some(e => e.superseded >= e.overview));
+  assert(!events.some(e => 'ready' in e));
   await button('Retry loading choices').click();
-  await page.getByRole('checkbox', { name: /Exports/ }).uncheck();
+  const choice = page.getByRole('checkbox', { name: /Exports/ });
+  const changing = page.waitForRequest(r => r.url().includes('composition-reviews'));
+  await choice.uncheck();
+  await changing;
+  await choice.check();
   await page.getByText('Approved', { exact: true }).waitFor({ state: 'attached' });
   const late = page.waitForResponse(r => r.url().includes('composition-reviews') && r.status() === 409);
   stale.release();
@@ -298,8 +309,13 @@ async function progressiveRecipe(page, origin) {
   assert(await button('Save changes').isEnabled());
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.equal(catalogs, 2);
-  assert.equal(checks, 4);
-  assert(events.some(e => e.superseded >= e.overview));
+  assert.equal(checks, 5);
+  await choice.uncheck();
+  await page.getByText('Check the edited selection.').waitFor();
+  await button('Retry validation').click();
+  await page.getByText('Approved', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await field.inputValue(), 'Unsaved');
+  assert.equal(checks, 7);
   assert(!JSON.stringify(events).includes(name));
   assert.deepEqual(errors, []);
 }
