@@ -36,7 +36,7 @@ internal sealed class ReviewTimingCheck : ILogger<ReviewTimings>
         Check(log.events.Single()["Outcome"] is "cancelled");
     }
 
-    internal void VerifyRequests(bool publisher)
+    internal void VerifyRequests(string? publisherProfile)
     {
         foreach (var e in events)
         {
@@ -48,10 +48,14 @@ internal sealed class ReviewTimingCheck : ILogger<ReviewTimings>
         Check(events.Any(e => e["Extracted"] is 64 && e["ContentHashes"] is 64 && e["Fetches"] is 1 &&
             e["Pins"] is 0 && e["ReusedPins"] is 128));
         Check(events.Any(e => e["Outcome"] is "failed"));
-        if (publisher)
+        if (publisherProfile is not null)
         {
             Check(events.Any(e => e["Kind"] is "composition" && e["Plans"] is > 0 && e["ReusedPins"] is > 0 && e["Outcome"] is "ok"));
-            Check(events.Any(e => e["Kind"] is "upgrade" && e["Plans"] is 0 && e["ReusedPlans"] is >= 4 && e["Pins"] is > 0 && e["ReusedPins"] is > 0 && e["Outcome"] is "ok"));
+            var reuse = ReviewPlans.Supports(publisherProfile);
+            Check(events.Any(e => e["Kind"] is "upgrade" && e["Fetches"] is 0 && e["Outcome"] is "ok" &&
+                e["Pins"] is > 0 && e["ReusedPins"] is > 0 && (reuse
+                    ? e["Plans"] is 0 && e["ReusedPlans"] is >= 4
+                    : e["Plans"] is >= 4 && e["ReusedPlans"] is 0)));
             Check(events.Any(e => e["Kind"] is "composition" && e["Fetches"] is 0 && e["Outcome"] is "rejected"));
         }
         Console.WriteLine("Passed review timing scope, numeric fields, failed requests, shared files and parallel extraction counts.");

@@ -13,14 +13,17 @@ internal sealed class ReviewPlans
     private readonly Queue<string> insertionOrder = new();
     private int size;
 
+    // Only the operator's standalone pilot CLI has this five-document contract.
+    private static readonly string[] CliFiles =
+        ["ValenceWorks.Keelchart.dll", "keelchart.deps.json", "keelchart.dll", "keelchart.runtimeconfig.json"];
+
+    internal static bool Supports(string planner) =>
+        Directory.EnumerateFileSystemEntries(Path.Combine(planner, "cli")).Select(Path.GetFileName)
+            .Order(StringComparer.Ordinal).SequenceEqual(CliFiles);
+
     internal static string? Key(string planner, string directory, string intent, CancellationToken token)
     {
-        // Only the operator's standalone pilot CLI has this five-document contract.
-        // Fall back to the process for other layouts, including additional dependencies.
-        string[] files = ["ValenceWorks.Keelchart.dll", "keelchart.deps.json", "keelchart.dll", "keelchart.runtimeconfig.json"];
-        var cli = Path.Combine(planner, "cli");
-        if (!Directory.EnumerateFileSystemEntries(cli).Select(Path.GetFileName)
-                .Order(StringComparer.Ordinal).SequenceEqual(files)) return null;
+        if (!Supports(planner)) return null;
 
         using var key = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Add(string path)
@@ -30,7 +33,7 @@ internal sealed class ReviewPlans
             key.AppendData(SHA256.HashData(stream));
         }
         Add(Path.Combine(planner, "revision"));
-        foreach (var file in files) Add(Path.Combine(cli, file));
+        foreach (var file in CliFiles) Add(Path.Combine(planner, "cli", file));
         foreach (var file in new[] { intent, "catalog.json", "preset.json", "mappings.json", "inventory.json" })
             Add(Path.Combine(directory, file));
         return Convert.ToHexStringLower(key.GetHashAndReset());

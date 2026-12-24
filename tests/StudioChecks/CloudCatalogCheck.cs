@@ -212,7 +212,7 @@ internal static class CloudCatalogCheck
         var log = new ReviewTimingCheck();
         builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<ReviewTimings>>(log);
         using var store = new Storage(Guid.Empty);
-        CloudApplicationCheck.ConfigureProfile(builder);
+        var profile = CloudApplicationCheck.ConfigureProfile(builder);
         builder.Services.AddSingleton<IStartupFilter>(identity);
         builder.Services.AddSingleton(new BlobServiceClient(new Uri("https://storage.example.test"),
             new BlobClientOptions { Transport = new HttpClientTransport(store) }));
@@ -310,7 +310,7 @@ internal static class CloudCatalogCheck
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
-        log.VerifyRequests(publisher is not null);
+        log.VerifyRequests(publisher is null ? null : profile);
     }
 
     private static void CheckPlanReuse(string root)
