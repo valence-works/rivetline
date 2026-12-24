@@ -17,7 +17,13 @@ internal sealed record CatalogRead(string Method = "GET", CatalogScope Scope = C
 internal sealed record CatalogSnapshot(string Directory, ETag Version, long Bytes, CatalogScope Scope = CatalogScope.Complete)
 {
     internal ReviewPlans Plans { get; } = new();
-    internal void Delete() => DistributionFiles.TryCleanup(() => System.IO.Directory.Delete(Directory, recursive: true));
+    internal VerifiedPackages? Verified { get; init; }
+
+    internal void Delete()
+    {
+        Verified?.Clear();
+        DistributionFiles.TryCleanup(() => System.IO.Directory.Delete(Directory, recursive: true));
+    }
 }
 
 internal sealed class CatalogReadCache : IDisposable

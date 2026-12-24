@@ -118,7 +118,7 @@ internal static class CatalogArchive
                 return;
             }
             using var measure = timings?.ContentHash.Start();
-            if (await CatalogContent.HashAsync(file, token) != expected)
+            if (packages?.Capture(file, expected, token) != true && await CatalogContent.HashAsync(file, token) != expected)
                 throw new InvalidDataException(message);
             packages?.Verified(file, expected);
         }
@@ -129,7 +129,7 @@ internal static class CatalogArchive
             token.ThrowIfCancellationRequested();
             if (scope == CatalogScope.Metadata && item.Hash is not null) continue;
             // Another version in this exact snapshot may already have the object.
-            // Verify the source once per request. Each path gets an independent file.
+            // Check the source before copying. Each path gets an independent file.
             var existing = requested is not null && item.Hash is not null && item.Paths.Length > 1
                 ? item.Paths.Select(Destination).FirstOrDefault(File.Exists) : null;
             if (existing is not null)
@@ -159,6 +159,7 @@ internal static class CatalogArchive
                 {
                     using var measure = timings?.Copy.Start();
                     File.Copy(existing, path);
+                    packages?.Copied(existing, path);
                 }
                 if (item.Modes is { } modes && !OperatingSystem.IsWindows())
                     File.SetUnixFileMode(path, (UnixFileMode)modes[i]);
