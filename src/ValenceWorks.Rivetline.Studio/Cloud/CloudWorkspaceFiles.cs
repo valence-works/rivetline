@@ -76,7 +76,7 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
             CatalogPackages? packages = null;
             if (read && policy!.PlanPackages && cached is { Scope: CatalogScope.Metadata })
             {
-                packages = new CatalogPackages(blob, cached.Version, catalog, timings);
+                packages = new CatalogPackages(blob, cached.Version, catalog, cached.Plans, timings);
                 context.Items[typeof(CatalogPackages)] = packages;
             }
             if (!read && HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<TransientCatalog>() is null)

@@ -10,7 +10,7 @@ internal static class CatalogArchive
     // Studio writes a seekable ZIP with uncompressed entries. Read its directory at
     // the end, then fetch only the ranges needed for this read-only operation.
     internal static async Task<long> ExtractAsync(BlobClient blob, ETag version, string catalog, CatalogScope scope, CancellationToken token,
-        IReadOnlySet<string>? requested = null, ReviewTimings? timings = null)
+        IReadOnlySet<string>? requested = null, ReviewTimings? timings = null, CatalogPackages? packages = null)
     {
         // Avoid megabytes of read-ahead for metadata, but allow a single
         // large package to stream without a round trip every 256 KiB.
@@ -26,7 +26,7 @@ internal static class CatalogArchive
         var entries = all.Where(e => e.Paths.Any(requested.Contains)).ToArray();
         var bytes = entries.Sum(e => e.Length);
         if (entries.Length < 64 || bytes < 16 * 1024 * 1024)
-            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested, timings);
+            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested, timings, packages);
 
         // Keep adjacent entries together for read-ahead. Split by bytes, since a
         // handful of large packages can dominate the transfer. Each of at most
@@ -41,9 +41,9 @@ internal static class CatalogArchive
         });
         var sizes = await Task.WhenAll(batches.Select(async batch =>
         {
-            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested, timings);
+            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested, timings, packages);
             await using var reader = await OpenAsync(blob, version, bulk, token, timings);
-            return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested, timings);
+            return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested, timings, packages);
         }));
         return sizes.Sum();
     }
@@ -75,7 +75,7 @@ internal static class CatalogArchive
         await ExtractEntriesAsync(archive, await CatalogContent.ReadAsync(archive, token), catalog, CatalogScope.Complete, token);
 
     private static async Task<long> ExtractEntriesAsync(ZipArchive archive, IEnumerable<CatalogContent.Entry> entries,
-        string catalog, CatalogScope scope, CancellationToken token, IReadOnlySet<string>? requested = null, ReviewTimings? timings = null)
+        string catalog, CatalogScope scope, CancellationToken token, IReadOnlySet<string>? requested = null, ReviewTimings? timings = null, CatalogPackages? packages = null)
     {
         var root = Path.GetFullPath(catalog) + Path.DirectorySeparatorChar;
         string Destination(string name)
@@ -86,9 +86,15 @@ internal static class CatalogArchive
 
         async Task VerifyAsync(string file, string expected, string message)
         {
+            if (packages?.AlreadyVerified(file, expected) == true)
+            {
+                timings?.ReuseContentHash();
+                return;
+            }
             using var measure = timings?.ContentHash.Start();
             if (await CatalogContent.HashAsync(file, token) != expected)
                 throw new InvalidDataException(message);
+            packages?.Verified(file, expected);
         }
 
         long bytes = 0;
@@ -97,7 +103,7 @@ internal static class CatalogArchive
             token.ThrowIfCancellationRequested();
             if (scope == CatalogScope.Metadata && item.Hash is not null) continue;
             // Another version in this exact snapshot may already have the object.
-            // Recheck the bytes before using it. Give each path an independent file.
+            // Verify the source once per request. Each path gets an independent file.
             var existing = requested is not null && item.Hash is not null && item.Paths.Length > 1
                 ? item.Paths.Select(Destination).FirstOrDefault(File.Exists) : null;
             if (existing is not null)

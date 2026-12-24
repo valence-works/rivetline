@@ -22,6 +22,7 @@ internal static class CloudCatalogCheck
     internal static async Task RunAsync(string root)
     {
         ReviewTimingCheck.VerifyScope();
+        CheckPlanReuse(root);
         var folder = Path.Combine(root, "catalog-test");
         var config = new ConfigurationManager { ["Cloud:WorkspaceRoot"] = folder };
         var first = Guid.NewGuid();
@@ -211,7 +212,7 @@ internal static class CloudCatalogCheck
         var log = new ReviewTimingCheck();
         builder.Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<ReviewTimings>>(log);
         using var store = new Storage(Guid.Empty);
-        CloudApplicationCheck.ConfigureProfile(builder);
+        var profile = CloudApplicationCheck.ConfigureProfile(builder);
         builder.Services.AddSingleton<IStartupFilter>(identity);
         builder.Services.AddSingleton(new BlobServiceClient(new Uri("https://storage.example.test"),
             new BlobClientOptions { Transport = new HttpClientTransport(store) }));
@@ -257,6 +258,15 @@ internal static class CloudCatalogCheck
                     ? Enumerable.Range(0, 64).Select(i => $"part{i}").ToArray() : ["test"];
                 await packages.EnsureAsync(profile, ids.Select(id => ("archives/backend/packages", new PackageArchive(id, "1.0.0", "pin"))),
                     context.RequestAborted);
+                foreach (var id in ids)
+                {
+                    var path = Path.Combine(profile, "archives/backend/packages", id + ".1.0.0.nupkg");
+                    if (!File.Exists(path)) continue;
+                    var expected = Workspace.HashPackage(path);
+                    Check(packages.PackageHash(path) == expected && packages.PackageHash(path) == expected);
+                    Check(packages.AlreadyVerified(path, await CatalogContent.HashAsync(path, context.RequestAborted)));
+                    Check(!packages.AlreadyVerified(path, new string('0', 128)));
+                }
             }
             return Inspect(context);
         }
@@ -300,7 +310,39 @@ internal static class CloudCatalogCheck
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
-        log.VerifyRequests(publisher is not null);
+        log.VerifyRequests(publisher is null ? null : builder.Configuration["Cloud:PlannerRoot"] ?? profile);
+    }
+
+    private static void CheckPlanReuse(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "review-inputs")).FullName;
+        Directory.CreateDirectory(Path.Combine(folder, "cli"));
+        string[] files = ["intent.json", "catalog.json", "preset.json", "inventory.json", "mappings.json",
+            "revision", "cli/ValenceWorks.Keelchart.dll", "cli/keelchart.dll", "cli/keelchart.deps.json",
+            "cli/keelchart.runtimeconfig.json"];
+        foreach (var file in files) File.WriteAllText(Path.Combine(folder, file), file);
+        string? Key() => ReviewPlans.Key(folder, folder, "intent.json", default);
+        var key = Key() ?? throw new Exception("Expected a key for the standalone CLI.");
+        var snapshot = new CatalogSnapshot(folder, new ETag("1"), 0);
+        var plans = snapshot.Plans;
+        plans.Remember(key, """{"value":1}""");
+        plans.Read(key)!["value"] = 2;
+        Check((int)plans.Read(key)!["value"]! == 1);
+        Check(new CatalogSnapshot(folder, new ETag("2"), 0).Plans.Read(key) is null);
+        foreach (var file in files)
+        {
+            var path = Path.Combine(folder, file);
+            File.WriteAllText(path, file.ToUpperInvariant());
+            Check(Key() != key);
+            File.WriteAllText(path, file);
+            Check(Key() == key);
+        }
+        File.WriteAllText(Path.Combine(folder, "cli", "other.dll"), "other");
+        Check(Key() is null);
+        for (var i = 0; i < 10; i++) plans.Remember(i.ToString(), "{}");
+        Check(plans.Read(key) is null && plans.Read("1") is null && plans.Read("2") is not null);
+        plans.Remember("oversize", new string('x', 4 * 1024 * 1024 + 1));
+        Check(plans.Read("oversize") is null && plans.Read("2") is not null);
     }
 
     // Exercise the real scoped Workspace and both HTTP routes against the same
@@ -318,6 +360,9 @@ internal static class CloudCatalogCheck
             $"editions/{publisher.Recipe}/upgrades/{publisher.Target}?application={publisher.Application}");
         Check(upgrade.GetProperty("review").GetString() == publisher.Review);
         var transferred = store.RangeBytes;
+        var repeated = await http.GetFromJsonAsync<JsonElement>(
+            $"editions/{publisher.Recipe}/upgrades/{publisher.Target}?application={publisher.Application}");
+        Check(repeated.GetRawText() == upgrade.GetRawText() && store.RangeBytes == transferred);
         var cached = Directory.EnumerateDirectories(root, "catalog-*")
             .Select(d => Path.Combine(d, "catalog", "applications", publisher.Application.ToString("N")))
             .Single(Directory.Exists);

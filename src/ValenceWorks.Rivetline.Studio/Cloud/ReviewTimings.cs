@@ -31,6 +31,10 @@ internal sealed class ReviewTimings
 
     private double? snapshotMs;
     internal void SnapshotReady() => snapshotMs = Math.Round(Elapsed - (lockMs ?? 0), 1);
+    private int reusedPlans, reusedPins, reusedContentHashes;
+    internal void ReuseContentHash() => Interlocked.Increment(ref reusedContentHashes);
+    internal void ReusePlan() => reusedPlans++;
+    internal void ReusePin() => Interlocked.Increment(ref reusedPins);
     internal Phase Planner { get; } = new();
     internal Phase Fetch { get; } = new();
     internal Phase PinHash { get; } = new();
@@ -63,10 +67,11 @@ internal sealed class ReviewTimings
             "snapshotMs={SnapshotMs} plannerMs={PlannerMs} plans={Plans} fetchMs={FetchMs} fetches={Fetches} " +
             "pinHashMs={PinHashMs} pins={Pins} manifestMs={ManifestMs} contextMs={ContextMs} cleanupMs={CleanupMs} " +
             "openWorkMs={OpenWorkMs} extractWorkMs={ExtractWorkMs} extracted={Extracted} contentHashWorkMs={ContentHashWorkMs} contentHashes={ContentHashes} " +
-            "copyWorkMs={CopyWorkMs} copied={Copied}",
+            "copyWorkMs={CopyWorkMs} copied={Copied} reusedPlans={ReusedPlans} reusedPins={ReusedPins} reusedContentHashes={ReusedContentHashes}",
             HttpMethods.IsPost(context.Request.Method) ? "composition" : "upgrade", outcome, Elapsed, lockMs,
             snapshotMs, Planner.Milliseconds, Planner.Count, Fetch.Milliseconds, Fetch.Count,
             PinHash.Milliseconds, PinHash.Count, Manifest.Milliseconds, Context.Milliseconds, Cleanup.Milliseconds,
-            Open.Milliseconds, Extract.Milliseconds, Extract.Count, ContentHash.Milliseconds, ContentHash.Count, Copy.Milliseconds, Copy.Count);
+            Open.Milliseconds, Extract.Milliseconds, Extract.Count, ContentHash.Milliseconds, ContentHash.Count, Copy.Milliseconds, Copy.Count,
+            reusedPlans, reusedPins, reusedContentHashes);
     }
 }

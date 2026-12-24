@@ -139,7 +139,7 @@ internal sealed partial class Workspace
         var identity = ReadPackage(path);
         if (!SamePackage(identity, request.Package)) throw new ArgumentException("Unexpected package identity.");
         // Cross-runtime browsing is read-only. Discovery and dependency reviews still filter for the host.
-        return InspectArchive(new(identity.Id, identity.Version, HashPackage(path, timings)[7..]), path, request.AllRuntimes);
+        return InspectArchive(new(identity.Id, identity.Version, ReviewHash(path)[7..]), path, request.AllRuntimes);
     }
 
     private static IEnumerable<CatalogIssue> ManifestIssues(string label, IEnumerable<PackageMetadata> packages)
@@ -156,7 +156,7 @@ internal sealed partial class Workspace
         var name = new PackageSelection(pkg.Id, pkg.Version).FileName;
         if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
         var path = Path.Combine(pilot, feed, name);
-        if (HashPackage(path, timings) != "sha512:" + pkg.Sha512)
+        if (ReviewHash(path) != "sha512:" + pkg.Sha512)
             throw new ArgumentException($"Restore the pinned {pkg.Id} archive for {targetId}.");
         return path;
     }
@@ -266,7 +266,7 @@ internal sealed partial class Workspace
                 continue;
             }
             var path = Path.Combine(ReviewDirectory(review.Id), "feed", p.FileName);
-            if (HashPackage(path, timings) != "sha512:" + package.Sha512) throw new ArgumentException($"Changed archive for {package.Id}.");
+            if (ReviewHash(path) != "sha512:" + package.Sha512) throw new ArgumentException($"Changed archive for {package.Id}.");
             var metadata = InspectArchive(package, path);
             discovered?.Add(metadata);
             available.Add(JsonSerializer.SerializeToNode(package, Json));

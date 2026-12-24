@@ -58,7 +58,7 @@ internal sealed partial class Workspace
     private JsonNode AssemblyAsset(PackageArchive package, string path)
     {
         var file = new PackageSelection(package.Id, package.Version).FileName;
-        if (Path.GetFileName(file) != file || !File.Exists(path) || HashPackage(path, timings) != "sha512:" + package.Sha512)
+        if (Path.GetFileName(file) != file || !File.Exists(path) || ReviewHash(path) != "sha512:" + package.Sha512)
             throw new ArgumentException("Restore the pinned package before mapping its assembly.");
         using var archive = ZipFile.OpenRead(path);
         var assembly = package.Id + ".dll";
