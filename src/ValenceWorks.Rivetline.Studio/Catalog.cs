@@ -279,7 +279,9 @@ internal sealed partial class Workspace
         return name;
     }
 
-    private static string HashPackage(string path, Cloud.ReviewTimings? review = null)
+    private string ReviewHash(string path) => reviewPackages?.PackageHash(path) ?? HashPackage(path, timings);
+
+    internal static string HashPackage(string path, Cloud.ReviewTimings? review = null)
     {
         using var measure = review?.PinHash.Start();
         using var stream = File.OpenRead(path);

@@ -64,6 +64,13 @@ internal sealed partial class Workspace
 
     private async Task<JsonNode> InvokePlannerAsync(string folder, string intent, CancellationToken token)
     {
+        var cache = IsCloudApplication ? reviewPackages?.Plans : null;
+        var key = cache is null ? null : Cloud.ReviewPlans.Key(planner, folder, intent, token);
+        if (key is not null && cache!.Read(key) is { } hit)
+        {
+            timings?.ReusePlan();
+            return hit;
+        }
         using var measure = timings?.Planner.Start();
         // Only the operator-mounted CLI is executable. Browser input is passed as JSON data.
         using var process = Process.Start(new ProcessStartInfo("dotnet")
@@ -91,7 +98,9 @@ internal sealed partial class Workspace
         }
         if (process.ExitCode != 0)
             throw new ArgumentException("Keelchart could not plan this recipe. Check the worker installation.");
-        return JsonNode.Parse(output)!;
+        var result = JsonNode.Parse(output)!;
+        if (key is not null) cache!.Remember(key, output);
+        return result;
     }
 
     internal async Task<CompositionReview> ReviewCompositionAsync(Composition intent, CancellationToken token,
@@ -325,7 +334,7 @@ internal sealed partial class Workspace
             var name = new PackageSelection(package.Id, package.Version).FileName;
             if (Path.GetFileName(name) != name) throw new ArgumentException("Invalid package identity.");
             var path = key == App.Primary ? ArchivePath(package, Entries(intent), pair, feed) : Path.Combine(pair, feed, name);
-            if (HashPackage(path, timings) != "sha512:" + package.Sha512)
+            if (ReviewHash(path) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
             foreach (var feature in InspectArchive(package, path, options: TargetOptions(key)).Features)
                 if (!manifests.TryAdd(feature.ManifestId, feature))
@@ -365,7 +374,7 @@ internal sealed partial class Workspace
                 await DistributionFiles.CopyAsync(path, dest, token);
                 path = dest;
             }
-            if (HashPackage(path, timings) != "sha512:" + package.Sha512)
+            if (ReviewHash(path) != "sha512:" + package.Sha512)
                 throw new ArgumentException($"The pinned archive for {package.Id} has changed.");
         }
         var pin = spec.BaseImage.Split("@sha256:");
