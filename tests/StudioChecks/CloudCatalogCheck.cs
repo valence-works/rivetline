@@ -23,6 +23,7 @@ internal static class CloudCatalogCheck
     {
         ReviewTimingCheck.VerifyScope();
         CheckPlanReuse(root);
+        await CheckVerifiedPackagesAsync(root);
         CheckReaderBatches(root);
         var folder = Path.Combine(root, "catalog-test");
         var config = new ConfigurationManager { ["Cloud:WorkspaceRoot"] = folder };
@@ -104,6 +105,44 @@ internal static class CloudCatalogCheck
         clock.Now += TimeSpan.FromMinutes(4);
         Check(cache.Take(second) is null && !Directory.Exists(leased.Directory));
         Console.WriteLine("Passed catalog isolation, six reads with one download, version changes, write isolation, eviction and storage failures.");
+    }
+
+    private static async Task CheckVerifiedPackagesAsync(string root)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(root, "verified")).FullName;
+        var path = Path.Combine(folder, "package");
+        var copy = Path.Combine(folder, "copy");
+        var bytes = new byte[128 * 1024 + 1];
+        bytes[^1] = 17;
+        File.WriteAllBytes(path, bytes);
+        var pin = Workspace.HashPackage(path);
+        var address = await CatalogContent.HashAsync(path, default);
+        var budget = new VerificationBudget(bytes.Length);
+        var snapshot = new CatalogSnapshot(folder, new ETag("1"), 0) { Verified = new(budget) };
+        var first = snapshot.Verified;
+        var second = new VerifiedPackages(budget);
+        Check(first.Capture(path, address, default) && first.Match(path, null) == pin);
+        Check(second.Match(path, null) is null && !second.Capture(path, address, default));
+        File.Copy(path, copy);
+        first.Copied(path, copy);
+        Check(first.Match(copy, null) == pin);
+        var timestamp = File.GetLastWriteTimeUtc(copy);
+        bytes[^1]++;
+        File.WriteAllBytes(copy, bytes);
+        File.SetLastWriteTimeUtc(copy, timestamp);
+        Check(first.Match(copy, null) is null && first.Match(path, null) == pin);
+        File.WriteAllBytes(copy, [.. bytes, 42]);
+        Check(first.Match(copy, null) is null);
+        File.WriteAllBytes(copy, [17]);
+        Check(first.Match(copy, null) is null);
+        snapshot.Delete();
+        Check(first.Match(path, null) is null);
+        Directory.CreateDirectory(folder);
+        bytes[^1]--;
+        File.WriteAllBytes(path, bytes);
+        Check(second.Capture(path, address, default));
+        second.Clear();
+        Console.WriteLine("Passed exact package comparisons, independent copies, workspace budget fallback and eviction.");
     }
 
     private static async Task CheckContentAsync(string root)
@@ -406,7 +445,16 @@ internal static class CloudCatalogCheck
             .Select(d => Path.Combine(d, "catalog", "applications", publisher.Application.ToString("N")))
             .Single(Directory.Exists);
         var file = Directory.EnumerateFiles(cached, "*.nupkg", SearchOption.AllDirectories).First();
-        File.WriteAllText(file, "changed");
+        // Change just the last byte, preserving path, size and timestamp.
+        var modified = File.GetLastWriteTimeUtc(file);
+        using (var stream = File.Open(file, FileMode.Open, FileAccess.ReadWrite))
+        {
+            stream.Position = stream.Length - 1;
+            var last = stream.ReadByte();
+            stream.Position--;
+            stream.WriteByte((byte)(last ^ 1));
+        }
+        File.SetLastWriteTimeUtc(file, modified);
         var rejected = await http.PostAsJsonAsync(route, publisher.Intent);
         Check(rejected.StatusCode == HttpStatusCode.BadRequest && store.RangeBytes == transferred && !Directory.Exists(cached));
         (await http.PostAsJsonAsync(route, publisher.Intent)).EnsureSuccessStatusCode();

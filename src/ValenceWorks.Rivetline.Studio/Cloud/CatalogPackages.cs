@@ -4,9 +4,9 @@ using Azure.Storage.Blobs;
 
 namespace ValenceWorks.Rivetline.Studio.Cloud;
 
-// Created per read-only review under the workspace lock. Both versions can use
-// this request's hashes. Never carry them over to another request or a build.
-internal sealed class CatalogPackages(BlobClient blob, ETag version, string catalog, ReviewPlans plans, ReviewTimings? timings = null)
+// Request-local hashes, backed only for indexed packages by an exact byte
+// comparison against this leased snapshot. Builds never use this path.
+internal sealed class CatalogPackages(BlobClient blob, ETag version, string catalog, ReviewPlans plans, VerifiedPackages verified, ReviewTimings? timings = null)
 {
     internal ReviewPlans Plans => plans;
     private readonly ConcurrentDictionary<string, string> hashes = new(StringComparer.Ordinal);
@@ -15,14 +15,24 @@ internal sealed class CatalogPackages(BlobClient blob, ETag version, string cata
     // another path still needs its own check, even for the same content address.
     private static string Pin(string hex) => "sha512:" + Convert.ToBase64String(Convert.FromHexString(hex));
 
-    internal bool AlreadyVerified(string path, string hex) =>
-        hashes.TryGetValue(path, out var actual) && actual == Pin(hex);
+    private string? Lookup(string path)
+    {
+        if (hashes.TryGetValue(path, out var hash)) return hash;
+        var match = verified.Match(path, timings);
+        if (match is not null) hashes[path] = match;
+        return match;
+    }
+
+    internal bool AlreadyVerified(string path, string hex) => Lookup(path) == Pin(hex);
+
+    internal bool Capture(string path, string hex, CancellationToken token) => verified.Capture(path, hex, token);
+    internal void Copied(string source, string destination) => verified.Copied(source, destination);
 
     internal void Verified(string path, string hex) => hashes[path] = Pin(hex);
 
     internal string PackageHash(string path)
     {
-        if (hashes.TryGetValue(path, out var hash))
+        if (Lookup(path) is { } hash)
         {
             timings?.ReusePin();
             return hash;

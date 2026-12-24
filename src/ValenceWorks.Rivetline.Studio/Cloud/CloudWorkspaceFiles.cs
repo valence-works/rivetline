@@ -13,6 +13,7 @@ internal sealed record TransientCatalog;
 internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguration configuration, IStudioEntitlements entitlements) : IDisposable
 {
     private readonly CatalogReadCache reads = new(TimeProvider.System);
+    private readonly VerificationBudget verification = new();
 
     public void Dispose() => reads.Dispose();
 
@@ -67,16 +68,19 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
                 var (version, bytes, restored) = await RestoreAsync(blob, Path.Combine(directory, "previous.zip"), catalog, scope, token);
                 expected = version;
                 if (read && version.HasValue)
-                    cached = new CatalogSnapshot(directory, version.Value, bytes, restored);
+                    cached = new CatalogSnapshot(directory, version.Value, bytes, restored)
+                    {
+                        Verified = restored == CatalogScope.Metadata ? new VerifiedPackages(verification) : null
+                    };
             }
             timings?.SnapshotReady();
             context.Items[CloudWorkspaceAccess.CatalogKey] = catalog;
             // The workspace lock gives this request exclusive use of the snapshot.
             // A selectively populated directory remains metadata-only for other routes.
             CatalogPackages? packages = null;
-            if (read && policy!.PlanPackages && cached is { Scope: CatalogScope.Metadata })
+            if (read && policy!.PlanPackages && cached is { Scope: CatalogScope.Metadata, Verified: { } verified })
             {
-                packages = new CatalogPackages(blob, cached.Version, catalog, cached.Plans, timings);
+                packages = new CatalogPackages(blob, cached.Version, catalog, cached.Plans, verified, timings);
                 context.Items[typeof(CatalogPackages)] = packages;
             }
             if (!read && HttpMethods.IsPost(context.Request.Method) && context.GetEndpoint()?.Metadata.GetMetadata<TransientCatalog>() is null)
@@ -109,7 +113,10 @@ internal sealed class CloudWorkspaceFiles(BlobServiceClient blobs, IConfiguratio
         finally
         {
             if (!retained)
-                DistributionFiles.TryCleanup(() => Directory.Delete(directory, recursive: true));
+            {
+                if (cached is not null) cached.Delete();
+                else DistributionFiles.TryCleanup(() => Directory.Delete(directory, recursive: true));
+            }
         }
     }
 
