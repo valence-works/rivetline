@@ -123,6 +123,9 @@ internal static class CloudCatalogCheck
         var second = new VerifiedPackages(budget);
         Check(first.Capture(path, address, default) && first.Match(path, null) == pin);
         Check(second.Match(path, null) is null && !second.Capture(path, address, default));
+        var fallback = new CatalogPackages(new BlobClient(new Uri("https://storage.example.test/catalog/file")),
+            snapshot.Version, folder, new ReviewPlans(), second);
+        Check(fallback.PackageHash(path) == pin);
         File.Copy(path, copy);
         first.Copied(path, copy);
         Check(first.Match(copy, null) == pin);
@@ -582,6 +585,10 @@ internal static class CloudCatalogCheck
             Check(indexed.Entries.Count(e => e.FullName.StartsWith(".rivetline/sha512/")) == 65);
         var indexedPlan = (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
         Check((await indexedPlan.Content.ReadFromJsonAsync<string[]>())!.Where(n => n.EndsWith(".nupkg")).SequenceEqual(parts.Order()));
+
+        var indexedBytes = store.RangeBytes;
+        (await http.PostAsync("test-plan?dense", null)).EnsureSuccessStatusCode();
+        Check(store.RangeBytes == indexedBytes);
 
         using var malformed = new MemoryStream();
         using (var zip = new ZipArchive(malformed, ZipArchiveMode.Create, leaveOpen: true))
