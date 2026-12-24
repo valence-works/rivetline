@@ -42,7 +42,7 @@ internal sealed class ReviewTimings
     internal Phase Context { get; } = new();
     internal Phase Cleanup { get; } = new();
 
-    // Cumulative worker times inside Fetch. Up to four readers overlap.
+    // Cumulative worker times inside Fetch. Up to six readers overlap.
     internal Phase Open { get; } = new();
     internal Phase Extract { get; } = new();
     internal Phase ContentHash { get; } = new();
