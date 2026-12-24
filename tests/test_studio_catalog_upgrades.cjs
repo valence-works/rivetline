@@ -211,6 +211,99 @@ async function recipeUpgrade(page, origin) {
   assert.deepEqual(errors, []);
 }
 
+async function progressiveRecipe(page, origin) {
+  const name = 'Private reporting';
+  const app = { name: 'Reports', preset: 'starter', title: 'Exports', primary: 'api', targets: { api: 'Backend', web: 'Studio' } };
+  const settings = { application: app, applicationLibrary: true, customApplication: true, applicationOwner: true, templates: {} };
+  const recipe = { id: 'one', name, platform: 'linux/amd64', composition: { preset: app.preset, includeReference: true, approval: 'saved' } };
+  const targets = ['api', 'web'].map(id => ({ id, platform: recipe.platform, enabled: [], packages: [], closure: [], settings: [], assets: [] }));
+  const review = { digest: 'saved', availableFeatures: [], plan: { targets }, changes: { api: {}, web: {} } };
+  const button = name => page.getByRole('button', { name, exact: true });
+  const errors = [], events = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', msg => {
+    if (msg.text().startsWith('RecipeTiming ')) events.push(JSON.parse(msg.text().slice(13)));
+  });
+  const pause = () => {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    return { wait, release };
+  };
+  const workspace = pause(), validation = pause(), stale = pause();
+  let reads = 0, checks = 0, catalogs = 0;
+  await page.route(origin + '/cloud', r => r.fulfill({ json: { signedIn: true, workspaceSummary: true } }));
+  await page.route(origin + '/cloud/workspaces', r => r.fulfill({ json: [{ id: 'team', role: 'Owner', name: 'Team' }] }));
+  await page.route(origin + '/api/w/team/**', async r => {
+    const path = new URL(r.request().url()).pathname.split('/').pop();
+    if (path === 'workspace-summary') {
+      if (++reads === 2) await workspace.wait;
+      return r.fulfill({ json: { settings, recipes: [reads === 1 ? recipe : { ...recipe, name: name + ' updated' }],
+        builds: [], bases: [], sources: [] } });
+    }
+    if (path === 'composition-reviews') {
+      const check = ++checks;
+      if (check === 1) {
+        await validation.wait;
+        return r.fulfill({ status: 409, json: { error: 'Check the package selection.' } });
+      }
+      if (check === 3) {
+        await stale.wait;
+        return r.fulfill({ status: 409, json: { error: 'Superseded review' } });
+      }
+      return r.fulfill({ json: review });
+    }
+    if (path === 'host-mappings') return r.fulfill({ json: [] });
+    if (path === 'capabilities') return ++catalogs === 1
+      ? r.fulfill({ status: 503, json: { error: 'Library unavailable' } }) : r.fulfill({ json: [] });
+    errors.push(path);
+    await r.abort();
+  });
+  await page.goto(origin + '/?workspace=team&application=reports&timings=1#/recipes');
+  await page.getByRole('link', { name, exact: true }).press('Enter');
+  await page.getByText(/Showing the last loaded selections/).waitFor();
+  await page.getByText('Exports', { exact: true }).waitFor();
+  assert.equal(await button('Edit recipe').count(), 0);
+  assert.equal(checks, 0);
+  workspace.release();
+  await page.getByRole('heading', { name: name + ' updated' }).waitFor();
+  assert(await button('Edit recipe').isEnabled());
+  assert(await button('Review build').isDisabled());
+  assert.equal(catalogs, 0);
+  assert.equal(await page.getByText('Approved', { exact: true }).count(), 0);
+  validation.release();
+  await button('Retry validation').click();
+  await page.getByText('Approved', { exact: true }).waitFor();
+  assert(await button('Review build').isEnabled());
+  assert.equal(catalogs, 0);
+  assert.equal(checks, 2);
+  assert(events[0].failed >= events[0].overview && events[0].overview >= events[0].preview);
+  await page.goto(origin + '/?workspace=team&application=reports&timings=1#/recipes');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('link', { name: name + ' updated' }).click();
+  await button('Edit recipe').click();
+  const field = page.getByLabel('Recipe name');
+  await field.fill('Unsaved');
+  await button('Retry loading choices').waitFor();
+  assert(await button('Save changes').isDisabled());
+  await button('Retry loading choices').click();
+  await page.getByRole('checkbox', { name: /Exports/ }).uncheck();
+  await page.getByText('Approved', { exact: true }).waitFor({ state: 'attached' });
+  const late = page.waitForResponse(r => r.url().includes('composition-reviews') && r.status() === 409);
+  stale.release();
+  await (await late).finished();
+  await field.focus();
+  assert.equal(await page.getByText('Superseded review').count(), 0);
+  assert(await page.getByText('Approved', { exact: true }).count());
+  assert.equal(await field.inputValue(), 'Unsaved');
+  assert(await button('Save changes').isEnabled());
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(catalogs, 2);
+  assert.equal(checks, 4);
+  assert(events.some(e => e.superseded >= e.overview));
+  assert(!JSON.stringify(events).includes(name));
+  assert.deepEqual(errors, []);
+}
+
 (async () => {
   const origin = process.argv[2];
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -222,6 +315,11 @@ async function recipeUpgrade(page, origin) {
     page = await browser.newPage();
     page.setDefaultTimeout(5000);
     await recipeUpgrade(page, origin);
+    assert(await page.evaluate(() => performance.getEntriesByName('rivetline.upgrade.ready').length === 1));
+    page = await browser.newPage();
+    page.setDefaultTimeout(7500);
+    await progressiveRecipe(page, origin);
+    console.log('Passed progressive saved recipe, fresh validation, deferred choices and retry.');
     console.log('Passed recipe upgrade comparison, blocked matches and stale review recovery.');
     console.log('Passed catalog discovery, upgrade review, resume, trust and ownership.');
   } catch (e) {

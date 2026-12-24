@@ -25,6 +25,7 @@ internal sealed class ReviewTimings
     }
 
     private readonly long started = Stopwatch.GetTimestamp();
+    private double accessMs;
     private double? lockMs;
     internal void LockAcquired() => lockMs = Elapsed;
     private double Elapsed => Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds, 1);
@@ -48,13 +49,13 @@ internal sealed class ReviewTimings
     internal Phase ContentHash { get; } = new();
     internal Phase Copy { get; } = new();
 
-    internal static ReviewTimings? Begin(HttpContext context, ILogger<ReviewTimings> logger)
+    internal static ReviewTimings? Begin(HttpContext context, ILogger<ReviewTimings> logger, TimeSpan access = default)
     {
         if (context.GetEndpoint()?.Metadata.GetMetadata<CatalogRead>() is not { PlanPackages: true } policy ||
             !string.Equals(context.Request.Method, policy.Method, StringComparison.OrdinalIgnoreCase) ||
             !logger.IsEnabled(LogLevel.Information)) return null;
 
-        var timings = new ReviewTimings();
+        var timings = new ReviewTimings { accessMs = Math.Round(access.TotalMilliseconds, 1) };
         context.Features.Set(timings);
         return timings;
     }
@@ -67,11 +68,11 @@ internal sealed class ReviewTimings
             "snapshotMs={SnapshotMs} plannerMs={PlannerMs} plans={Plans} fetchMs={FetchMs} fetches={Fetches} " +
             "pinHashMs={PinHashMs} pins={Pins} manifestMs={ManifestMs} contextMs={ContextMs} cleanupMs={CleanupMs} " +
             "openWorkMs={OpenWorkMs} extractWorkMs={ExtractWorkMs} extracted={Extracted} contentHashWorkMs={ContentHashWorkMs} contentHashes={ContentHashes} " +
-            "copyWorkMs={CopyWorkMs} copied={Copied} reusedPlans={ReusedPlans} reusedPins={ReusedPins} reusedContentHashes={ReusedContentHashes}",
+            "copyWorkMs={CopyWorkMs} copied={Copied} reusedPlans={ReusedPlans} reusedPins={ReusedPins} reusedContentHashes={ReusedContentHashes} accessMs={AccessMs}",
             HttpMethods.IsPost(context.Request.Method) ? "composition" : "upgrade", outcome, Elapsed, lockMs,
             snapshotMs, Planner.Milliseconds, Planner.Count, Fetch.Milliseconds, Fetch.Count,
             PinHash.Milliseconds, PinHash.Count, Manifest.Milliseconds, Context.Milliseconds, Cleanup.Milliseconds,
             Open.Milliseconds, Extract.Milliseconds, Extract.Count, ContentHash.Milliseconds, ContentHash.Count, Copy.Milliseconds, Copy.Count,
-            reusedPlans, reusedPins, reusedContentHashes);
+            reusedPlans, reusedPins, reusedContentHashes, accessMs);
     }
 }

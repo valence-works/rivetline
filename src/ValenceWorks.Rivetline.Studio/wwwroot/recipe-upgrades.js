@@ -56,8 +56,11 @@ export function upgradeRecipe(ui, recipe, current) {
     error.textContent = '';
     result.replaceChildren(p('Checking both versions and comparing the image plans…', 'hint'));
     try {
+      const started = performance.now();
       const data = await api(path());
       if (!current()) return;
+      ui.timing?.record('request', started);
+      const rendering = performance.now();
       const { before, after } = data;
       if (data.name !== recipe.name) throw new Error('The recipe was renamed. Reopen it before comparing.');
       const selections = plan => [plan.preset, ...plan.capabilities, plan.mapping].filter(Boolean).join(', ') || 'Base preset';
@@ -68,7 +71,11 @@ export function upgradeRecipe(ui, recipe, current) {
         label('New recipe name', name, 'The copy will be a draft in v' + after.version + '. Review and build it there to generate a new lock.'));
       review = data.review;
       save.disabled = false;
+      ui.timing?.record('render', rendering);
+      ui.timing?.finish('ready');
     } catch (e) {
+      if (!current()) return;
+      ui.timing?.finish('failed');
       result.replaceChildren();
       compare.hidden = false;
       error.textContent = e.message;
@@ -104,5 +111,6 @@ export function upgradeRecipe(ui, recipe, current) {
       choices.length > 1 ? label('Destination version', destination) : null),
     result, error, compare,
     node('div', { class: 'journey-actions' }, cancel, save));
+  ui.timing?.record('overview');
   return preview();
 }

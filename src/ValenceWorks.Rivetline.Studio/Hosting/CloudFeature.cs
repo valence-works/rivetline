@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Azure.Core;
 using Azure.Identity;
 using Azure.Messaging.ServiceBus;
@@ -86,6 +87,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
 
             if (request.Path.StartsWithSegments("/api/w", out var path))
             {
+                var accessStart = Stopwatch.GetTimestamp();
                 var account = CloudAuthentication.AccountId(context.User);
                 if (account is null)
                 {
@@ -116,7 +118,7 @@ public sealed class CloudFeature(WebApplicationBuilder builder) : IStudioHost
                     await workspaceLock.RunAsync(workspace.Id, () => next(context), context.RequestAborted, connections: true);
                     return;
                 }
-                var timing = ReviewTimings.Begin(context, reviewLog);
+                var timing = ReviewTimings.Begin(context, reviewLog, Stopwatch.GetElapsedTime(accessStart));
                 var completed = false;
                 try
                 {

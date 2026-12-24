@@ -1,3 +1,4 @@
+import { beginRoute, recipeTiming } from './recipe-timing.js';
 import { canLeave, confirmDeparture, protectChanges } from './unsaved.js';
 import { dependencyReport } from './dependency-report.js';
 import { compareBuilds } from './comparison.js';
@@ -15,7 +16,7 @@ import { contributionsPage } from './contributions.js';
 import { hostMappings } from './mappings.js';
 import { capabilityEditor, capabilityKey } from './capabilities.js';
 import { upgradeRecipe } from './recipe-upgrades.js';
-import { compositionEditor } from './composition.js';
+import { compositionEditor, selectedCapabilities } from './composition.js';
 import { inspectComposition } from './inspection.js';
 import { sharedCatalogs } from './shared-catalogs.js';
 import { catalogPage } from './catalog.js';
@@ -899,7 +900,7 @@ function startupPackages(recipe) {
   };
 }
 
-async function recipePage(id, query, token, presetAction = null) {
+async function recipePage(id, query, token, presetAction = null, timing = null) {
   const recipe = id === 'new' ? null : state.recipes.find(value => value.id === id);
   if (!recipe && id !== 'new') throw new Error('This recipe could not be found.');
   if (recipe?.archived) {
@@ -912,7 +913,7 @@ async function recipePage(id, query, token, presetAction = null) {
     if (!state.settings.recipeUpgrades?.length)
       return view.replaceChildren(heading('No newer catalog available', 'Ask a workspace owner to install a newer version.',
         [link('Back to recipe', directions('recipes', recipe.id), 'button')]));
-    return upgradeRecipe({ node, label, link, p, button, panel, api, heading, view, directions, openApplication, state },
+    return upgradeRecipe({ timing, node, label, link, p, button, panel, api, heading, view, directions, openApplication, state },
       recipe, () => pageChange === token);
   }
   async function chooseStart(resume) {
@@ -934,6 +935,7 @@ async function recipePage(id, query, token, presetAction = null) {
       return view.replaceChildren(heading('Preset unavailable', 'Open the matching application to edit this recipe.',
         [link('All recipes', '#/recipes', 'button'), state.settings.applicationBundles || state.settings.applicationLibrary
           ? primaryLink('Applications', '#/applications') : null]));
+    const metadataStart = performance.now();
     const key = recipe ? recipe.composition.localPreset : query.get('preset');
     if (cloudWorkspace && (key && key !== app.preset && !state.settings.customApplication || query.has('pair') || recipe?.composition?.hostPair))
       return view.replaceChildren(heading('Foundation unavailable', 'Choose a foundation available in this workspace.',
@@ -946,9 +948,13 @@ async function recipePage(id, query, token, presetAction = null) {
       return;
     }
     const pairId = recipe?.composition?.hostPair ?? local?.composition.hostPair ?? query.get('pair');
-    const [capabilities, mappings, pairs] = await Promise.all([
-      pairId || cloudWorkspace && !state.settings.customApplication ? [] : api('/capabilities'), pairId || cloudWorkspace && !state.settings.customApplication ? [] : api('/host-mappings'), pairId ? api('/host-pairs') : []
-    ]);
+    const catalog = !pairId && (!cloudWorkspace || state.settings.customApplication);
+    const loadChoices = () => Promise.all([api('/capabilities'), api('/host-mappings')]);
+    // The saved composition contains its own selections. Only the editor needs
+    // the full library. Deep links that add a selection still validate it first.
+    const defer = catalog && recipe && !query.size;
+    const [capabilities, mappings] = catalog && !defer ? await loadChoices() : [[], []];
+    const pairs = pairId ? await api('/host-pairs') : [];
     if (pageChange !== token) return;
     const pair = pairs.find(p => p.id === pairId && p.registered);
     if (pairId && !pair)
@@ -961,7 +967,8 @@ async function recipePage(id, query, token, presetAction = null) {
     const add = query.get('capability');
     if (add && !capabilities.some(c => capabilityKey(c) === add))
       return view.replaceChildren(heading('Capability unavailable', 'Open Capabilities to choose a local version.'));
-    return compositionEditor({ hosted: !!cloudWorkspace && !state.settings.customApplication, chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
+    timing?.record('metadata', metadataStart);
+    return compositionEditor({ timing, loadChoices: defer ? loadChoices : null, hosted: !!cloudWorkspace && !state.settings.customApplication, chooseStart: resume => chooseStart(resume).catch(showError), node, label, link, p, button, panel, definitions, heading, state, view, api, navigate, directions,
       duplicate, archiveTask, startBuild, formatTime, status, notice, task, showError }, recipe, () => pageChange === token,
       { addReference: query.get('add') === app.reference, local, presetAction, capabilities, add, mappings, mapping, pair });
   }
@@ -1659,7 +1666,10 @@ async function recipePage(id, query, token, presetAction = null) {
     }
   });
 
-  if (recipe) overview();
+  if (recipe) {
+    overview();
+    timing?.finish('manual');
+  }
   else {
     edit();
     originalInputs.set(current, JSON.stringify(current.input()));
@@ -2203,6 +2213,7 @@ async function chooseLibraryApplication(section, token) {
 
 async function route() {
   clearTimeout(refreshTimer);
+  const click = beginRoute();
   const token = ++pageChange;
   const legacy = location.hash.startsWith('#edition-');
   const locationPath = legacy ? '/recipes/' + location.hash.slice('#edition-'.length) : location.hash.slice(1) || '/recipes';
@@ -2210,7 +2221,25 @@ async function route() {
   const [, requested, id] = locationUrl.pathname.split('/');
   if (cloudWorkspace && requested && !cloudSections.has(requested)) return navigate('#/recipes');
   const section = Object.hasOwn(sections, requested) ? requested : 'recipes';
+  const timing = section === 'recipes' && id && id !== 'new' &&
+    (!locationUrl.search || locationUrl.searchParams.has('upgrade'))
+    ? recipeTiming(locationUrl.search ? 'upgrade' : 'recipe', click) : null;
   try {
+    // Reuse only the read-only information already shown in this list. Always
+    // refresh membership and workspace state before exposing any actions.
+    if (timing && !locationUrl.search && click?.list) {
+      const row = state.recipes.find(item => item.id === id && !item.archived);
+      if (row?.composition && app && row.composition.preset === app.preset) {
+        breadcrumbs(section, row.name);
+        view.replaceChildren(node('div', { class: 'journey' },
+          heading(row.name, app.name),
+          node('div', { class: 'overview-actions', role: 'status' }, 'Showing the last loaded selections. Refreshing recipe…'),
+          panel('Capabilities', p(selectedCapabilities(row.composition), 'hint'))));
+        window.scrollTo(0, 0);
+        timing.record('preview');
+      }
+    }
+    const workspaceStart = performance.now();
     if (cloudWorkspace && !state.settings) {
       breadcrumbs(section);
       element('connection').textContent = 'Loading workspace';
@@ -2218,6 +2247,7 @@ async function route() {
     }
     const { settings, recipes, bases, sources, builds } = await loadWorkspace(section === 'builds' && id);
     if (pageChange !== token) return;
+    timing?.record('workspace', workspaceStart);
     Object.assign(state, { settings, recipes, bases, sources, builds });
     for (const [section, enabled] of [['hosts', settings.applicationBundles], ['applications', settings.applicationBundles || settings.applicationLibrary], ['templates', settings.templates.canManage], ['repositories', settings.gitRecipes], ['registries', settings.registryPublishing || settings.registryBases]]) {
       const entry = document.querySelector('#navigation [data-section="' + section + '"]');
@@ -2344,7 +2374,10 @@ async function route() {
       id, () => pageChange === token, locationUrl.searchParams.get('build'));
     if (section === 'pairs') return await hostPairsPage(
       { node, p, button, panel, definitions, view, api, heading, link, primaryLink, navigate }, () => pageChange === token);
-    if (section === 'recipes' && id) await recipePage(id, locationUrl.searchParams, token);
+    if (section === 'recipes' && id) {
+      await recipePage(id, locationUrl.searchParams, token, null, timing);
+      if (timing && !view.querySelector('.journey')) timing.finish('unavailable');
+    }
     else if (section === 'recipes') recipesPage();
     else if (section === 'bases') basesPage(id);
     else if (section === 'registries' && !settings.registryPublishing && !settings.registryBases)
@@ -2360,6 +2393,7 @@ async function route() {
     else buildPage(id, token, locationUrl.searchParams.get('compare'));
   } catch (error) {
     if (pageChange !== token) return;
+    timing?.finish('failed');
     if (!state.settings) connection(false);
     breadcrumbs(section);
     view.replaceChildren(heading('Workspace unavailable', error.message,
@@ -2495,6 +2529,7 @@ async function openCloudWorkspace(suggestedName) {
 
 function showCloudWorkspaces(workspaces, suggestedName) {
   opening?.controller.abort();
+  beginRoute();
   clearTimeout(refreshTimer);
   ++pageChange;
   document.body.classList.add('cloud-entry');

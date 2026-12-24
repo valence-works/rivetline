@@ -29,11 +29,12 @@ internal sealed class ReviewTimingCheck : ILogger<ReviewTimings>
         Check(ReviewTimings.Begin(context, log) is null);
         context.Request.Method = "POST";
         Check(ReviewTimings.Begin(context, NullLogger<ReviewTimings>.Instance) is null);
-        var timing = ReviewTimings.Begin(context, log)!;
+        var timing = ReviewTimings.Begin(context, log, TimeSpan.FromMilliseconds(12.3))!;
         Check(ReferenceEquals(timing, context.Features.Get<ReviewTimings>()));
         context.RequestAborted = new CancellationToken(true);
         timing.Write(log, context, false);
         Check(log.events.Single()["Outcome"] is "cancelled");
+        Check(log.events.Single()["AccessMs"] is 12.3);
     }
 
     internal void VerifyRequests(string? publisherProfile)
