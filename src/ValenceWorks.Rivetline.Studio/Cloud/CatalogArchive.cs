@@ -24,28 +24,54 @@ internal static class CatalogArchive
             return await ExtractEntriesAsync(archive, all, catalog, scope, token);
 
         var entries = all.Where(e => e.Paths.Any(requested.Contains)).ToArray();
-        var bytes = entries.Sum(e => e.Length);
-        if (entries.Length < 64 || bytes < 16 * 1024 * 1024)
-            return await ExtractEntriesAsync(archive, entries, catalog, scope, token, requested, timings, packages);
-
-        // Keep adjacent entries together for read-ahead. Split by bytes, since a
-        // handful of large packages can dominate the transfer. Each of at most
-        // four readers owns its ZIP stream and uses the same workspace version.
-        var batchSize = (bytes + 3) / 4;
-        long offset = 0;
-        var batches = entries.GroupBy(entry =>
+        var batches = Batches(entries, catalog);
+        var sizes = await Task.WhenAll(batches.Select(async (batch, index) =>
         {
-            var batch = offset / batchSize;
-            offset += entry.Length;
-            return Math.Min(batch, 3);
-        });
-        var sizes = await Task.WhenAll(batches.Select(async batch =>
-        {
-            if (batch.Key == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested, timings, packages);
+            if (index == 0) return await ExtractEntriesAsync(archive, batch, catalog, scope, token, requested, timings, packages);
             await using var reader = await OpenAsync(blob, version, bulk, token, timings);
             return await ExtractEntriesAsync(reader, batch, catalog, scope, token, requested, timings, packages);
         }));
         return sizes.Sum();
+    }
+
+    // Only the missing bytes determine how many independent blob readers to open.
+    // Keep each reader's downloads contiguous in archive order for read-ahead.
+    // Local work is a separate pass so one large cached object cannot put all
+    // the downloads on the same reader. Extraction still verifies each source.
+    internal static IReadOnlyList<CatalogContent.Entry>[] Batches(CatalogContent.Entry[] entries, string catalog)
+    {
+        const int mib = 1024 * 1024;
+        if (entries.Length < 64 || entries.Sum(item => item.Length) < 16 * mib) return [entries];
+
+        var groups = entries.ToLookup(item => item.Hash is not null && item.Paths.Length > 1 &&
+            item.Paths.Any(name => File.Exists(Path.Combine(catalog, name))));
+        var downloads = groups[false];
+        var bytes = downloads.Sum(item => item.Length);
+        if (bytes < 16 * mib) return [entries];
+
+        // Limit read-ahead to 24 MiB even for the largest plans.
+        var count = bytes >= 96 * mib ? 6 : 4;
+
+        var batches = Enumerable.Range(0, count).Select(_ => new List<CatalogContent.Entry>()).ToArray();
+        void Distribute(IEnumerable<CatalogContent.Entry> items, long total)
+        {
+            var width = Math.Max(1, (total + batches.Length - 1) / batches.Length);
+            long offset = 0;
+            foreach (var item in items)
+            {
+                // A large package straddling a boundary goes to the reader
+                // responsible for most of its bytes.
+                var bucket = Math.Min((offset + item.Length / 2) / width, batches.Length - 1);
+                batches[bucket].Add(item);
+                offset += item.Length;
+            }
+        }
+        Distribute(downloads, bytes);
+        // An oversized object can span multiple buckets. Never open a
+        // separate ZIP reader just to copy a file already on disk.
+        batches = batches.Where(batch => batch.Count != 0).ToArray();
+        Distribute(groups[true], groups[true].Sum(item => item.Length));
+        return batches;
     }
 
     private static async Task<ZipArchive> OpenAsync(BlobClient blob, ETag version, int bufferSize, CancellationToken token, ReviewTimings? timings)

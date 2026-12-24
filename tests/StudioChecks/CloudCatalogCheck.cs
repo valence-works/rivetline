@@ -23,6 +23,7 @@ internal static class CloudCatalogCheck
     {
         ReviewTimingCheck.VerifyScope();
         CheckPlanReuse(root);
+        CheckReaderBatches(root);
         var folder = Path.Combine(root, "catalog-test");
         var config = new ConfigurationManager { ["Cloud:WorkspaceRoot"] = folder };
         var first = Guid.NewGuid();
@@ -311,6 +312,44 @@ internal static class CloudCatalogCheck
         }
         finally { await app.StopAsync(); }
         log.VerifyRequests(publisher is null ? null : builder.Configuration["Cloud:PlannerRoot"] ?? profile);
+    }
+
+    private static void CheckReaderBatches(string root)
+    {
+        const int mib = 1024 * 1024;
+        var catalog = Directory.CreateDirectory(Path.Combine(root, "batch-check")).FullName;
+        // A shared package can outweigh the whole second catalog. Its verified
+        // copy must not leave the remaining downloads on a single reader.
+        File.WriteAllText(Path.Combine(catalog, "installed"), "cached");
+        var shared = new CatalogContent.Entry("object", 128 * mib, ["installed", "copy"], "shared");
+        var remote = Enumerable.Range(0, 64).Select(i =>
+            new CatalogContent.Entry($"remote-{i}", mib / 4, [$"remote-{i}"])).ToArray();
+        var mixed = CatalogArchive.Batches([shared, .. remote], catalog);
+        Check(mixed.Length == 4 && mixed.All(batch => batch.Count(item => item != shared) == 16));
+        Check(mixed.SelectMany(batch => batch).Count(item => item == shared) == 1);
+        Check(mixed.SelectMany(batch => batch).Where(item => item != shared).SequenceEqual(remote));
+        Check(CatalogArchive.Batches([shared, .. remote.Skip(1)], catalog).Length == 1);
+
+        // Midpoints keep the 18 MiB object off the first, almost full reader.
+        var large = remote.Select(e => e with { Length = 2 * mib }).ToArray();
+        large[11] = large[11] with { Length = 18 * mib };
+        var split = CatalogArchive.Batches(large, catalog);
+        Check(split.Length == 6 && split[1][0] == large[11]);
+        Check(split.SelectMany(batch => batch).SequenceEqual(large));
+        Check(split.Max(batch => batch.Sum(item => item.Length)) <= 26 * mib);
+        Check(CatalogArchive.Batches(large[..63], catalog).Length == 1);
+
+        // A single oversized download can span several bucket boundaries.
+        // Copies must use only readers that already have a download.
+        var skewed = remote.Prepend(new CatalogContent.Entry("big", 128 * mib, ["big"])).ToArray();
+        var readers = CatalogArchive.Batches(skewed, catalog);
+        var withCopy = CatalogArchive.Batches([shared, .. skewed], catalog);
+        Check(readers.Length < 6 && withCopy.Length == readers.Length);
+        Check(withCopy.All(batch => batch.Any(item => item != shared)));
+
+        // Missing aliases and path-only legacy entries must count as downloads.
+        File.Delete(Path.Combine(catalog, "installed"));
+        Check(CatalogArchive.Batches([shared, .. remote], catalog).SelectMany(batch => batch).First() == shared);
     }
 
     private static void CheckPlanReuse(string root)
