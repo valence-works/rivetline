@@ -159,7 +159,7 @@ The app prepares an immutable build input archive. It identifies the build in a 
 
 ### Measuring composition and upgrade reviews
 
-Each authorized composition or upgrade review emits one structured `ReviewTiming` event at Information level under `ValenceWorks.Rivetline.Studio.Cloud.ReviewTimings`. Set that logging category to Warning to disable collection. The event contains the operation kind, outcome, durations and counts. It omits workspace, application, package and user identifiers, request data, file paths and error text. Timings stay out of responses, approvals and locks.
+After Studio verifies workspace membership, each composition or upgrade review request emits one structured `ReviewTiming` event at Information level under `ValenceWorks.Rivetline.Studio.Cloud.ReviewTimings`. The owner check runs later, so an upgrade request from a member without owner access can produce `outcome=rejected`. Set that logging category to Warning to disable collection. The event contains the operation kind, outcome, durations and counts. It omits workspace, application, package and user identifiers, request data, file paths and error text. Timings stay out of responses, approvals and locks.
 
 - `elapsedMs` runs from the membership check's completion through the workspace transaction. It excludes browser work, authentication and the membership lookup. A review of an upgrade includes both versions.
 - `lockMs` covers acquiring a database connection, opening the transaction and waiting for the workspace lock. `snapshotMs` covers opening or revalidating the workspace after taking the lock. A missing value means the step did not finish or did not run.
