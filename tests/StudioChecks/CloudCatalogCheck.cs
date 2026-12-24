@@ -310,7 +310,7 @@ internal static class CloudCatalogCheck
             Console.WriteLine("Passed hosted catalog reuse, read-only review POST, membership recheck and conditional save followed by a fresh read.");
         }
         finally { await app.StopAsync(); }
-        log.VerifyRequests(publisher is null ? null : profile);
+        log.VerifyRequests(publisher is null ? null : builder.Configuration["Cloud:PlannerRoot"] ?? profile);
     }
 
     private static void CheckPlanReuse(string root)
