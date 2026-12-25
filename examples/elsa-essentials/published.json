@@ -1,0 +1,35 @@
+{
+  "preset": "elsa-essentials",
+  "name": "Elsa Essentials",
+  "description": "Start from the published Elsa Essentials server with PostgreSQL storage. Switch features on or off.",
+  "primary": "server",
+  "targets": { "server": "Server" },
+  "baseline": "essentials",
+  "reference": "secret-alerts",
+  "capability": "Secret alerts",
+  "descriptionOfCapability": "Report secrets that are expired, revoked or about to expire.",
+  "configuration": "No settings needed.",
+  "labels": {
+    "elsa.essentials/secret-alerts": {
+      "title": "Secret alerts",
+      "description": "Show expiring secrets under Attention."
+    }
+  },
+  "manifest": "elsa-package.json",
+  "runtimeKind": "elsa.server",
+  "assetDirectory": "app/profile-activities",
+  "localCatalog": "local.essentials",
+  "primaryTarget": {
+    "runtimeKind": "elsa.server",
+    "shell": "default",
+    "feedName": "profile-packages",
+    "desiredFile": "profile-desired.json"
+  },
+  "readiness": {
+    "target": "server",
+    "port": 8080,
+    "path": "/health/ready",
+    "failureMarker": "activation-failed",
+    "environment": { "ASPNETCORE_ENVIRONMENT": "Development" }
+  }
+}
