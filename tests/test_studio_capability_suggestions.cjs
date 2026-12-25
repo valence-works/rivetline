@@ -1,4 +1,5 @@
-// Run with the isolated static Studio in CI. Pass --catalog for a disposable Elsa 4 Package catalog worker.
+// CI uses isolated fixtures. For a disposable worker with the Elsa 4 Package catalog installed,
+// pass --catalog=1.0.0 (legacy --catalog) or --catalog=1.1.0. Both save a test capability.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 
@@ -62,6 +63,7 @@ async function fixtures(page, origin) {
 }
 
 async function verify(page, origin, catalog) {
+  const declared = catalog === '1.1.0';
   const read = async name => (await page.request.get(origin + '/api/' + name)).json();
   const saved = catalog ? await read('capabilities') : await fixtures(page, origin);
   const errors = [];
@@ -124,7 +126,34 @@ async function verify(page, origin, catalog) {
     assert.deepEqual(checks.unverified, [[1, 'High']]);
   }
   assert(await search.evaluate(s => s === document.activeElement));
-  if (!catalog) {
+  if (catalog) {
+    const suggestions = dialog.locator('.capability-suggestion');
+    const summaries = await suggestions.locator('summary').allTextContents();
+    assert.equal(summaries.length, 36);
+    assert.equal(summaries.filter(s => /High confidence.*group elsa\./.test(s)).length, declared ? 16 : 0);
+    assert.equal(summaries.filter(s => /High confidence.*library/.test(s)).length, declared ? 16 : 32);
+    assert.equal(summaries.filter(s => /Low confidence.*no matching contribution/.test(s)).length, 4);
+    // Confidence measures grouping, not compatibility. Check each plan on its own
+    // against the installed baseline, including the four unmapped features.
+    const labels = await suggestions.locator('button').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+    assert.equal(new Set(labels).size, 36);
+    for (const label of labels) {
+      await button(label).click();
+      const review = page.locator('.feature-review .feature-basket');
+      await review.locator('.notice, .form-error:not(:empty)').first().waitFor({ timeout: 30000 });
+      assert.match(await review.innerText(), /Plan validated/, label);
+      assert.equal(await review.locator('.host-impact').count(), 2, label);
+      page.once('dialog', d => d.accept());
+      await button('Discard suggestion').click();
+      await search.waitFor();
+    }
+    assert.deepEqual(await read('capabilities'), saved);
+    if (declared) {
+      await search.fill('elsa.user-tasks');
+      assert.equal(await suggestions.count(), 1);
+      assert.equal(await suggestions.locator('.dependency-row p').filter({ hasText: /elsa\.user-tasks$/ }).count(), 4);
+    }
+  } else {
     await search.fill('orders.user-tasks');
     const card = dialog.locator('.capability-suggestion');
     assert.equal(await card.count(), 1);
@@ -151,7 +180,9 @@ async function verify(page, origin, catalog) {
   await dialog.getByLabel('Filter suggestions').selectOption('paired');
   const rows = dialog.locator('.capability-suggestion');
   assert.equal(await rows.count(), 1);
-  assert.match(await rows.locator('summary').innerText(), catalog ? /High confidence.*library/ : /Medium confidence.*families/);
+  const expectedReason = declared ? /High confidence.*declared group elsa\.user-tasks$/
+    : catalog ? /High confidence.*library/ : /Medium confidence.*families/;
+  assert.match(await rows.locator('summary').innerText(), expectedReason);
   await rows.locator('summary').click();
   assert.match(await rows.innerText(), /Backend.*Studio/);
   if (!catalog) assert.doesNotMatch(await rows.innerText(), /Other|Unconfirmed/);
@@ -163,7 +194,8 @@ async function verify(page, origin, catalog) {
   await dialog.getByLabel('Filter suggestions').selectOption('paired');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('suggested-pair-mobile');
-  const open = catalog ? 'Customize User tasks' : 'Review Invoice export';
+  const open = declared ? 'Customize User tasks elsa.user-tasks'
+    : catalog ? 'Customize User tasks' : 'Review Invoice export';
   await button(open).click();
   await validated.waitFor();
   if (catalog) {
@@ -266,13 +298,16 @@ async function verify(page, origin, catalog) {
 }
 
 (async () => {
-  const origin = process.argv[2];
+  const [, , origin, option, ...extra] = process.argv;
+  assert(!extra.length && [undefined, '--catalog', '--catalog=1.0.0', '--catalog=1.1.0'].includes(option),
+    'Expected a local URL and optionally --catalog=1.0.0 or --catalog=1.1.0');
+  const catalog = option === '--catalog' ? '1.0.0' : option?.split('=')[1];
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
   const page = await browser.newPage({ viewport: { width: 1320, height: 950 } });
   page.setDefaultTimeout(10000);
   try {
-    await verify(page, origin, process.argv.includes('--catalog'));
+    await verify(page, origin, catalog);
     console.log('Passed grouped suggestions, host adjustments, validation and explicit approval.');
   } catch (e) {
     console.error((await page.locator('#view').innerText()).slice(-900));

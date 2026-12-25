@@ -659,6 +659,8 @@ For recipes that supply their own inventory, the worker acquires the selected ve
 
 Trust rules apply to future resolutions across the workspace. An approved recipe keeps the same package graph when builds are repeated. Select **Resolve again** to review a fresh graph. Review again when you change the selected roots, source, base image, platform, or target framework.
 
+If a baked feature fails to appear after NuGet resolves its dependencies, check [how the host shares CShells contracts](modular-apps.md#author-a-cshells-feature-package). Both startup modes use the executable in the pinned base image.
+
 ### Find missing packages for one image
 
 If dependencies have no source rule, **Review recipe** names the affected image and offers **Find missing packages** inside its card. Studio checks the image’s package source first. Select any additional feeds you trust and Studio will try them in the order shown. When available, **Connect NuGet.org** adds that feed to the workspace and includes it in this search. Selected feeds can see the package IDs they receive. Set rules for private package names before searching.
