@@ -11,7 +11,7 @@ import uuid
 import zipfile
 
 from prepare_docker_archive import prepare
-from test_studio import api, build, docker, download, wait_for_studio
+from test_studio import STOCK, api, build, docker, download, wait_for_studio
 from test_studio_resolution import reject
 
 
@@ -25,12 +25,29 @@ DEPLOYMENT_SECRET = "deploy-fixture:deploy-read-token"
 def verify(origin, cli, proof, fixture, ca):
     proof.mkdir()
     settings = wait_for_studio(origin)
+    # Exercise contract identity with the actual transitive archives from the
+    # fixture's locked restore. The offline replay must retain every reviewed pin.
+    dependencies = api(origin, "/package-sources", {"name": "Startup test dependencies"})
+    hello = Path(__file__).resolve().parents[1] / "examples" / "StudioHello"
+    assets = json.loads((hello / "obj" / "project.assets.json").read_text())
+    for name, item in json.loads((hello / "packages.lock.json").read_text())["dependencies"]["net10.0"].items():
+        version = item["resolved"]
+        relative = Path(name.lower()) / version / f"{name.lower()}.{version}.nupkg"
+        archive = next(Path(root) / relative for root in assets["packageFolders"] if (Path(root) / relative).is_file())
+        api(origin, f"/package-sources/{dependencies['id']}/packages", archive.read_bytes())
+    request = {"baseId": STOCK, "platform": settings["defaultPlatform"], "sourceId": settings["sampleSource"]["id"],
+               "packages": [{"id": BAKED, "version": settings["package"]["version"]}]}
+    review = api(origin, "/dependency-reviews/search", {"request": request, "additionalSourceIds": [dependencies["id"]]})
+    reviewed = {p["id"]: p["sha512"] for p in review["packages"]}
+    assert {"CShells.Abstractions", "CShells.AspNetCore.Abstractions"} <= {
+        p["id"] for p in review["packages"] if not p["direct"]}
     source = str(uuid.uuid4())
     definition = {"sourceId": source, "name": "Private deployment feed", "serviceIndex": ROOT + "/private/index.json",
                   "credentialVariable": VARIABLE}
     startup = {"enabled": True, "feeds": [definition],
                "packages": [{"sourceId": source, "id": PACKAGE, "version": "1.0.0"}]}
-    edition = {"name": f"Startup packages E2E {os.getpid()}", "platform": settings["defaultPlatform"], "helloEnabled": True, "startup": startup,
+    edition = request | {"name": f"Startup packages E2E {os.getpid()}", "dependencyReviewId": review["id"],
+               "helloEnabled": True, "startup": startup,
                "shellsJson": json.dumps({"CShells": {"Shells": {"default": {
                    "Values": {"Route": "demo"}, "Configuration": {"WebRouting": {"Path": "$value:Route"}},
                    "Features": {"Hello": True, "StartupFixture": True}}}}})}
@@ -49,8 +66,8 @@ def verify(origin, cli, proof, fixture, ca):
     docker("stop", fixture)
     try:
         job = build(origin, saved)
-        baked, = job["receipt"]["targets"][0]["packages"]
-        assert baked["id"] == BAKED, baked
+        assert {p["id"]: p["sha512"] for p in job["receipt"]["targets"][0]["packages"]} == reviewed
+        assert PACKAGE not in reviewed
         bundle = proof / "startup.zip"
         download(origin, job, "bundle", bundle)
         recipe = proof / "recipe"
@@ -64,7 +81,7 @@ def verify(origin, cli, proof, fixture, ca):
             assert "context/CShells.Host.dll" not in archive.namelist()
             assert b"CShells.Host.dll" not in archive.read("context/Dockerfile")
             assert json.loads(archive.read("recipe.json"))["targets"][0]["baseImage"] == settings["baseImage"]
-            assert len([name for name in archive.namelist() if name.endswith(".nupkg")]) == 1
+            assert len([name for name in archive.namelist() if name.endswith(".nupkg")]) == len(reviewed)
             archive.extractall(recipe)
         replay = proof / "replay"
         subprocess.run([cli, "build", "--recipe", str(recipe / "recipe.json"), "--locked",
@@ -128,8 +145,8 @@ def verify(origin, cli, proof, fixture, ca):
             lock = json.loads(docker("exec", container, "cat", "/app/.nuplane/startup.lock.json", capture_output=True).stdout)
             extra = next(item for item in lock["packages"] if item["id"] == PACKAGE)
             assert extra["feed"] == "runtime-" + source.replace("-", "") and extra["version"] == "1.0.0"
-            pinned = next(item for item in lock["packages"] if item["id"] == BAKED)
-            assert pinned["feed"] == "baked" and pinned["hash"] == "sha512:" + baked["sha512"]
+            pinned = {item["id"]: item["hash"] for item in lock["packages"] if item["feed"] == "baked"}
+            assert pinned == {name: "sha512:" + digest for name, digest in reviewed.items()}
         finally:
             docker("rm", "-f", container, stdout=subprocess.DEVNULL)
     finally:
@@ -139,7 +156,8 @@ def verify(origin, cli, proof, fixture, ca):
         "An HTTPS deployment-only feed was declared without connecting it to Studio. With the feed stopped, Studio built "
         "the image and the packed CLI replayed its distribution lock. No runtime package archive was baked.\n"
         "The container refused startup without its deployment credential. A separately supplied credential enabled "
-        "the startup feature. The runtime lock preserved the original baked hash and pinned the extra package.\n")
+        "the startup feature. Both routes returned 200 with the full Hello dependency graph, including both CShells "
+        "contracts. The runtime lock preserved every baked hash and pinned the extra package.\n")
     print((proof / "result.txt").read_text(), flush=True)
 
 
