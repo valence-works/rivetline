@@ -49,7 +49,7 @@ internal static class PinnedDependencyCheck
         // A rule for the pinned ID must not replace the archive that is in the image.
         workspace.SaveSourceRules([new(team.Id, "*"), new(team.Id, "Pinned.Shared")]);
 
-        var review = await ReviewAsync("Team.Compatible");
+        var review = await ReviewAsync("Team.Compatible", "1.0.0");
         Check(review.Packages.Select(p => (p.Id, p.Version, p.SourceId, p.SourceName)).ToHashSet().SetEquals([
             ("Team.Compatible", "1.0.0", team.Id, "Team"), ("Team.Extra", "1.0.0", team.Id, "Team"),
             ("Pinned.Shared", "2.0.0", null, "Shop"), ("Pinned.Leaf", "1.0.0", null, "Shop")]),
@@ -57,20 +57,22 @@ internal static class PinnedDependencyCheck
         var added = workspace.Discovery(review.Id).Packages.Where(p => !p.Staged).Select(p => p.Package.Id);
         Check(added.ToHashSet().SetEquals(["Team.Compatible", "Team.Extra"]), "Only the new packages extend the image");
 
-        await RejectAsync("Team.NeedsOlder");
-        await RejectAsync("Team.NeedsNewer");
-        await RejectAsync("Pinned.Shared", "3.0.0");
+        await RejectAsync("Team.NeedsOlder", "1.0.0", "conflict");
+        await RejectAsync("Team.NeedsNewer", "1.0.0", "conflict");
+        await RejectAsync("Pinned.Shared", "3.0.0", "conflict");
+        File.AppendAllText(Path.Combine(feed, new PackageSelection("Pinned.Shared", "2.0.0").FileName), "changed");
+        await RejectAsync("Team.Compatible", "1.0.0", "Restore the pinned");
         Console.WriteLine("Passed dependency reviews against the packages in the application image.");
 
-        Task<DependencyReview> ReviewAsync(string id, string version = "1.0.0") => workspace.ReviewDependenciesAsync(
+        Task<DependencyReview> ReviewAsync(string id, string version) => workspace.ReviewDependenciesAsync(
             new(Guid.Empty, Platform, team.Id, [new(id, version)], ForApplication: true), default);
 
-        async Task RejectAsync(string id, string version = "1.0.0")
+        async Task RejectAsync(string id, string version, string reason)
         {
             try { await ReviewAsync(id, version); }
-            catch (ArgumentException error) when (error.Message.Contains("conflict", StringComparison.Ordinal) &&
+            catch (ArgumentException error) when (error.Message.Contains(reason, StringComparison.Ordinal) &&
                 error.Message.Contains("Pinned.Shared", StringComparison.Ordinal)) { return; }
-            throw new Exception($"{id} {version} must be refused because it conflicts with the image.");
+            throw new Exception($"{id} {version} must be refused with: {reason}");
         }
     }
 

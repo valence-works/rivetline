@@ -168,6 +168,8 @@ internal sealed partial class Workspace
         if (request.Platform != PrimaryRecipe.Platform || request.TargetFramework != PrimaryRecipe.TargetFramework)
             throw new ArgumentException($"Review packages for the platform and target framework of {App.Name}.");
         var (_, _, feed, staged) = DiscoveryInputs(App.Primary);
+        foreach (var package in staged)
+            VerifiedArchivePath(package, feed, App.Primary);
         return staged.Length == 0 ? null : new(new PackageSourceEntry(Guid.NewGuid(), App.Name), Path.Combine(pilot, feed),
             staged.ToDictionary(package => package.Id, StringComparer.OrdinalIgnoreCase));
     }
@@ -296,10 +298,8 @@ internal sealed partial class Workspace
             _ when canSearch => "Some dependencies have no source rule.",
             var codes when codes.Contains("NU1100") || codes.Contains("NU1101") || codes.Contains("NU1102") =>
                 "A required package or version is unavailable from its trusted source. Check the source rules.",
-            var codes when codes.Contains("NU1107") || codes.Contains("NU1605") || codes.Contains("NU1608") =>
+            var codes when codes.Contains("NU1107") || codes.Contains("NU1109") || codes.Contains("NU1605") || codes.Contains("NU1608") =>
                 "Package version constraints conflict. Choose compatible root package versions.",
-            var codes when codes.Contains("NU1109") =>
-                "The image has an older version than a selected package needs, so they conflict. Choose a compatible package version.",
             var codes when codes.Contains("NU1202") => "A package is incompatible with the selected target framework.",
             _ => "NuGet could not resolve the packages. Check the trusted feed connections and credentials."
         };
@@ -331,7 +331,7 @@ internal sealed partial class Workspace
     }
 
     private static bool ReviewMatches(DependencyReview review, Guid baseId, Guid sourceId, string platform, IReadOnlyList<PackageSelection> packages)
-        => review.Request.BaseId == baseId && review.Request.SourceId == sourceId && review.Request.Platform == platform
+        => !review.Request.ForApplication && review.Request.BaseId == baseId && review.Request.SourceId == sourceId && review.Request.Platform == platform
            && review.Request.Packages.Count == packages.Count && review.Request.Packages.All(expected =>
                packages.Any(package => SamePackage(expected, package)));
 }
