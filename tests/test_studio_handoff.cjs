@@ -78,7 +78,7 @@ async function verify(page, origin, platform) {
   await page.goto(origin + '/?workspace=ws#/builds/middle');
   await page.getByText('Set up a build pipeline').click();
   await page.getByText(/writes application-requirements.json for the images it builds/).waitFor();
-  assert((await page.getByText('Download pipeline YAML').getAttribute('href')).includes('application-requirements.json'));
+  assert((await page.getByText('Download pipeline YAML').getAttribute('href')).includes(encodeURIComponent(builds[1].requirementsDigest)));
   await fit();
   await page.goto(origin + '/?workspace=ws#/builds/new?compare=failed');
   await page.getByText(/selected build is unavailable/).waitFor();

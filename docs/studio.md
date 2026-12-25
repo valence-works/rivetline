@@ -742,7 +742,7 @@ For a single-platform build, open **Replay in CI → Set up a build pipeline** o
 2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
 3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.2.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
 
-For a recipe with [logical connections](#logical-connections-and-application-requirements), the pipeline also builds Keelchart at a pinned commit, binds the reviewed plan to the new receipt and saves **application-requirements.json** with the images. This needs `git`, `jq` and access to GitHub. It fails if the bundled plan has changed.
+For a recipe with [logical connections](#logical-connections-and-application-requirements), the pipeline also builds Keelchart at a pinned commit, binds the reviewed plan to the new receipt and saves **application-requirements.json** with the images. This needs `git`, `jq` and access to GitHub. The YAML pins the approved plan, so download it again after changing a connection, even when the lock stays the same.
 
 Build-only pipelines do not publish. To promote the original Studio build, download its archives, receipt and lock into one directory and use [the publishing script](../examples/RecipePipeline/ci/publish.sh) with a signed-in Docker client on your own runner. A replay may have a different manifest digest.
 
