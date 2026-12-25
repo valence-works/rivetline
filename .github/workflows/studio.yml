@@ -123,6 +123,7 @@ jobs:
           origin="http://127.0.0.1:$RIVETLINE_STUDIO_PORT"
           python3 -B tests/test_studio_integrations.py "$origin" --build --planner "$RUNNER_TEMP/essentials/cli/keelchart.dll"
           node tests/test_studio_integrations.cjs "$origin"
+          node tests/test_studio_replay.cjs "$origin"
 
       - name: Stop Compose
         if: always()

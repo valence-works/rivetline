@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 
-REVISION = "93bd0a0ec015edd1ae5bdf2b6ae1386e8a459f75"
+REVISION = "9762c503069393554ee25f221f7d868c2df89912"
 
 
 def native(keelchart, work):

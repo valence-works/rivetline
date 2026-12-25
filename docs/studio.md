@@ -337,7 +337,7 @@ Each selection goes through one Keelchart plan and a single approval covering al
 
 The optional [Essentials example](../examples/elsa-essentials/application.json) uses one fixed PostgreSQL provider and one persistence default. The profile supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings. The example uses the native ARM64 image qualified by the ACS pilot, with its packages and Nuplane lock already in the base. Studio overlays the selected shell features.
 
-The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/93bd0a0ec015edd1ae5bdf2b6ae1386e8a459f75) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
+The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/9762c503069393554ee25f221f7d868c2df89912) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
 
 ```bash
 KEELCHART=/path/to/keelchart
@@ -354,7 +354,7 @@ For a self-contained exercise, add `--sample` to the staging command. This repla
 1. Create a recipe from **Elsa Essentials** and select **Route purchase approvals**. Under **Integrations**, Workflows and Decisions share `primary`.
 2. To split them, open **Customize connections**, add `secondary` and assign it to Decisions. Choosing **Use default** clears an override. Selecting a name explicitly keeps it pinned even if it matches the default. Removing a consumer with an override requires an explicit reset or restoring that consumer.
 3. Review and save the recipe. Review the build and approve it. A changed assignment requires a fresh approval even when the image inputs are identical.
-4. Open the verified build and download **application-requirements.json**, also at the root of the CI bundle. The worker asks Keelchart to bind the reviewed plan to each receipt’s platform and image manifest digest. The bundle preserves the frozen inputs under `composition/`. A locked replay should match the recorded image before the manifest is reused.
+4. Open the verified build and download **application-requirements.json**, also at the root of the CI bundle. The worker asks Keelchart to bind the reviewed plan to each receipt’s platform and image manifest digest. The bundle preserves the frozen inputs under `composition/`. This file applies only to the image digests it lists. A locked replay can produce a different digest, so the [generated pipeline](#replay-a-studio-build-in-ci) writes a new file for the images it builds.
 
 Build readiness and deployment readiness are separate. The export describes logical requirements. Supply physical resources, environment bindings and credentials in deployment tooling. This local pilot does not deploy or authorize the new image in Packboat.
 
@@ -741,6 +741,8 @@ For a single-platform build, open **Replay in CI → Set up a build pipeline** o
 1. Extract **Download CI bundle** under `recipes/distribution/` in a private repository. Review the included packages and contexts before committing. Preserve exact file bytes, including line endings. Commit any `.gitkeep` files so Git keeps empty package feeds. For an older bundle with an empty locked package list, recreate the target’s missing `packageFeed` directory and add an empty `.gitkeep` there. A recipe saved from Studio's Git editor still needs the other files from the bundle.
 2. Save the YAML as `.github/workflows/rivetline.yml` or `azure-pipelines.yml`. Adjust the working directory and artifact path together if you use another folder. Select a matching runner with Docker and Buildx. For Azure ARM64, supply your own Linux ARM64 pool.
 3. Commit both to the default branch. Run the workflow manually under **Actions**, or create an Azure pipeline from the existing YAML and run it. The pipeline checks the exact lock hash, installs CLI 1.2.0 from NuGet.org, replays all targets and saves the images, receipt, lock and Git revision. Refresh the pipeline checksum after a reviewed lock change.
+
+For a recipe with [logical connections](#logical-connections-and-application-requirements), the pipeline also builds Keelchart at a pinned commit, binds the reviewed plan to the new receipt and saves **application-requirements.json** with the images. This needs `git`, `jq` and access to GitHub. The YAML pins the approved plan, so download it again after changing a connection, even when the lock stays the same.
 
 Build-only pipelines do not publish. To promote the original Studio build, download its archives, receipt and lock into one directory and use [the publishing script](../examples/RecipePipeline/ci/publish.sh) with a signed-in Docker client on your own runner. A replay may have a different manifest digest.
 
