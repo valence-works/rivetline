@@ -12,6 +12,42 @@ Bake the packages your app needs at startup into the image to remove remote pack
 
 For example, use the same ASP.NET Core host image for a standard edition and a messaging edition. For the messaging edition, add the messaging package to the baked inventory and enable its CShells feature in that edition’s settings.
 
+## Author a CShells feature package
+
+Start with the [Hello web feature](../examples/StudioHello). Reference the abstractions your feature uses and choose a version supported by your target host. For the CShells 0.0.31 sample, the project contains this item group.
+
+```xml
+<ItemGroup>
+  <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  <PackageReference Include="CShells.AspNetCore.Abstractions" Version="0.0.31" />
+</ItemGroup>
+```
+
+NuGet also resolves `CShells.Abstractions`. It is fine for both archives to appear in the lock and image when the host shares those assemblies. Keep normal package references for reusable features. Only use `PrivateAssets="all"` if every supported host guarantees the compatible dependency and you deliberately want to omit it from the package's dependency list.
+
+### If Nuplane loads the package but CShells cannot find the feature
+
+Check the feature ID and shell settings first. If Nuplane reports a successful reconciliation but CShells discovers zero features, check whether the host and package loaded separate copies of the contract assemblies. Even identical versions loaded separately can give `[ShellFeature]` and `IWebShellFeature` different .NET type identities.
+
+For a custom host or an older stock image that binds Nuplane loading settings, merge these entries into the host configuration. These values apply to the unsigned CShells 0.0.31 assemblies. Match the actual assembly identities for other versions and preserve any existing entries.
+
+```json
+{
+  "Nuplane": {
+    "Loading": {
+      "SharedAssemblies": [
+        { "Name": "CShells.Abstractions", "MajorVersion": 0 },
+        { "Name": "CShells.AspNetCore.Abstractions", "MajorVersion": 0 }
+      ]
+    }
+  }
+}
+```
+
+Sharing controls which assemblies load at runtime. It does not remove packages from the build or guarantee that different API versions are compatible. Avoid deleting archives or editing a lock to work around a loading problem. When upgrading a pinned base, review its new digest and create a fresh lock.
+
+Test the full dependency graph with the feature enabled. For the stock Hello sample, run the baked image with networking disabled and check that both `/health/ready` and `/demo/hello` return HTTP 200 and that Hello returns `Hello from a NuGet feature.` A successful build receipt verifies the image contents. These runtime checks verify discovery and routing.
+
 ## Bake the packages
 
 Use a recipe target’s `packages` list when Rivetline should resolve the NuGet dependency graph. If your application already chooses an exact baked subset and tracks host-provided dependencies, pass its Nuplane 2.0 `packageInventory` and corresponding local `packageFeed`. Rivetline verifies the listed archives in that mode. See [Recipes and locks](recipe-and-lock.md#choose-a-package-mode).
