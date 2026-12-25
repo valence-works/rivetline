@@ -53,27 +53,6 @@ internal sealed partial class Workspace
         if (!final) File.Delete(Path.Combine(folder, file));
         var plan = review["plan"]!.AsObject();
         var composition = plan["composition"]!;
-        // Raw feature choices can activate a mapped store without selecting the owning contribution.
-        // Never return a ready plan that omits an active binding.
-        var rules = Read<JsonNode>(Path.Combine(folder, "mappings.json"))["rules"]!.AsArray();
-        foreach (var target in composition["targets"]!.AsArray())
-        {
-            var id = (string)target!["id"]!;
-            var activeFeatures = target["closure"]!.AsArray().Select(f => (string)f!["id"]!).ToHashSet();
-            foreach (var rule in rules.Where(r => (string?)r!["target"] == id))
-            {
-                if (rule!["slots"] is not JsonArray slots) continue;
-                var consumer = (string)rule["contribution"]!;
-                foreach (var slot in slots)
-                {
-                    var feature = (string)slot!["feature"]!;
-                    if (activeFeatures.Contains(feature) && !plan["requirements"]!.AsArray().Any(r =>
-                            (string?)r!["target"] == id && (string?)r["consumer"] == consumer &&
-                            (string?)r["slot"] == (string?)slot["slot"]))
-                        throw new ArgumentException($"Select a capability that includes {consumer} to configure {feature} on {id}, or remove the feature that requires it.");
-                }
-            }
-        }
         plan.Remove("composition");
         if (final) Write(Path.Combine(folder, "requirements-review.json"), review);
         return composition;
