@@ -81,6 +81,7 @@ Instead of inline plans, set the recipe root's `applicationProfile` to a relativ
 | `packagesTo` | Destination directory for verified archives. Required when packages are selected. |
 | `preservePackageCase` | Array of IDs whose installed filenames should preserve inventory casing. Other archive names use lowercase. |
 | `nuplaneTo` | Optional directory for the Nuplane lock and desired profile. |
+| `nuplaneFeed` | Optional feed name in those two files, from version 1.5. Defaults to `baked`. It must match the name of the feed that reads `packagesTo` in the host's Nuplane settings. Use letters, digits, `.`, `_`, `+` and `-`. |
 | `extract` | Array of exact package files, e.g. `[{"package":"Example.Module","path":"lib/net10.0/Example.Module.dll","to":"/app/plugins/Example.Module.dll"}]`. |
 | `links` | Map image paths to absolute symlink targets. Existing empty directories can be replaced. The base must provide sh, rmdir and ln. |
 | `environment` | Literal, single-line environment defaults. Supply credentials at deployment. |
@@ -102,6 +103,38 @@ Use `packageSources` for curated packages from one or more sources. It is mutual
 - **NuGet cache** — Point `nuGetCache` at a JSON file keyed by ID. Each value contains an exact `version` and lowercase hex `sha256`. Restore those packages before assembly. Rivetline reads `NUGET_PACKAGES` or the default user cache.
 
 Keep the recipe, application profile, inputs and package sources available for replay. Trust these inputs as you would your build code.
+
+### Add packages to an image that already has some
+
+Select the base image's own packages together with yours. Rivetline then writes one Nuplane lock for the complete set. Pin `baseImage` and `image` to the same digest. This target adds the archives in `extras` to an Elsa Essentials image and replaces its shell settings.
+
+```json
+{
+  "name": "server",
+  "platform": "linux/amd64",
+  "baseImage": "docker.io/elsaworkflows/elsa-essentials-host@sha256:<digest>",
+  "context": "context",
+  "allowPrerelease": true,
+  "packageSources": [
+    {
+      "image": "docker.io/elsaworkflows/elsa-essentials-host@sha256:<digest>",
+      "directory": "/app/profile-packages",
+      "inventory": "/app/nuplane.lock.json"
+    },
+    { "directory": "extras" }
+  ],
+  "assembly": {
+    "packagesTo": "/app/profile-packages",
+    "nuplaneTo": "/app",
+    "nuplaneFeed": "profile-packages",
+    "files": { "shells.json": "/app/shells.json" }
+  }
+}
+```
+
+Start from the `shells.json` in the same image and enable the features of the added packages. Put every dependency that the base lacks in `extras`, because this mode does not resolve packages. Some hosts also scan a directory for assemblies. Use `extract` to place them there. To replace a package of the base, list the others in `include` on the image source.
+
+Mapped files belong to root. Elsa saves runtime feature changes in `shells.json`, so mount a writable copy if you want to change features in the running container.
 
 ### Load local images
 

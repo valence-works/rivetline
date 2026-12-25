@@ -210,12 +210,12 @@ internal static partial class PackageInputs
             CheckIdentity(staged, package, target);
         }
 
-        await WriteNuplaneMetadataAsync(selected, destination, token);
+        await WriteNuplaneMetadataAsync(selected, target.Assembly?.NuplaneFeed ?? "baked", destination, token);
     }
 
     // These optional files are a convention for Nuplane hosts. The archive inventory belongs to the distribution.
     private static async Task WriteNuplaneMetadataAsync(IReadOnlyList<PackageArchive> selected,
-        string destination, CancellationToken token)
+        string feed, string destination, CancellationToken token)
     {
         var timestamp = DateTimeOffset.UnixEpoch;
         await DistributionFiles.WriteAsync(Path.Combine(destination, "nuplane.lock.json"), new
@@ -223,13 +223,13 @@ internal static partial class PackageInputs
             schemaVersion = "2.0", generatedAt = timestamp,
             packages = selected.Select(package => new
             {
-                package.Id, package.Version, feed = "baked", hash = "sha512:" + package.Sha512, timestamp
+                package.Id, package.Version, feed, hash = "sha512:" + package.Sha512, timestamp
             })
         }, token);
         await DistributionFiles.WriteAsync(Path.Combine(destination, "profile-desired.json"), new
         {
             schemaVersion = "1.0", generatedAtUtc = timestamp,
-            packages = selected.Select(package => new { package.Id, package.Version, sourceHint = "baked" })
+            packages = selected.Select(package => new { package.Id, package.Version, sourceHint = feed })
         }, token);
     }
 

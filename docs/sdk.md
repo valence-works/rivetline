@@ -13,7 +13,7 @@ dotnet pack src/ValenceWorks.Rivetline \
   -c Release -p:RestoreLockedMode=true -o /path/to/local-feed
 ```
 
-Reference version `1.4.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
+Reference version `1.5.0` in a `net10.0` project and configure that project’s NuGet sources to resolve the local package and its dependencies. The [example project](../examples/LocalConsumer) and [native test script](../tests/test_real_build.sh) show the local feed mapping.
 
 ## Build a distribution
 
