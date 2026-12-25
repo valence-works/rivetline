@@ -1,4 +1,4 @@
-"""Stage the private planner and verified inputs outside the public Studio build context."""
+"""Stage the pinned planner and verified inputs outside the public Studio build context."""
 import argparse
 import hashlib
 import json

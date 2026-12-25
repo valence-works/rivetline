@@ -2044,6 +2044,9 @@ function buildPage(id, token, compareWith) {
         ['Content hash', node('code', {}, application.contentSha256)]] : []),
       ...(source ? [['Git repository', source.repository], ['Git commit', node('code', {}, source.revision)]] : [])
     ]), application ? p('The content hash identifies the base images, build contexts and packages used across all images.', 'hint') : null) : null,
+    image && build.requirementsDigest && !build.archived ? panel('Application requirements',
+      p('Deployment pending · Bind the logical connections in your deployment tool. The CI bundle includes the same file.', 'hint'),
+      link('Download application-requirements.json', apiRoot + '/builds/' + id + '/downloads/requirements', 'button')) : null,
     build.push ? pushPanel(publishUi, build.push) : null,
     build.status === 'Verified' && app?.readinessTarget && build.edition.composition?.preset === app.preset &&
       targets.some(t => t.name === app.readinessTarget) && (!build.archived || build.runtimeValidation) ? runtimePanel(build, token) : null,
@@ -2051,7 +2054,7 @@ function buildPage(id, token, compareWith) {
       targetLabel(target) + ' image',
       definitions([['Archive', target.archive], ['Platform', target.platform],
         ['Manifest digest', node('code', {}, target.imageManifestDigest)],
-        ['Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
+        [build.requirementsDigest && !target.packages.length ? 'Additional packages' : 'Baked packages', node('details', {}, node('summary', {}, target.packages.length + ' packages'),
           node('div', { class: 'pilot-list' }, target.packages.map(item => p(item.id + ' ' + item.version))))]]))),
     image ? (build.archived ? p('Restore this build to download its artifacts.', 'hint') : node('div', { class: 'actions panel' },
         link('Download lock', apiRoot + '/builds/' + id + '/downloads/lock', 'button'),

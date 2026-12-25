@@ -20,7 +20,8 @@ internal sealed record ApplicationProfile(string Preset, string Name, string Des
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     AdditionalTarget? PrimaryTarget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    Dictionary<string, Dictionary<string, string[]>>? PackageDependencies = null)
+    Dictionary<string, Dictionary<string, string[]>>? PackageDependencies = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IntegrationProfile? Integration = null)
 {
     internal static ApplicationProfile? Load(string root)
     {
@@ -83,7 +84,7 @@ internal sealed partial class Workspace
         if (!PilotReady) return null;
         var primary = PrimaryRecipe;
         return new { App.Preset, App.Name, App.Description, App.Primary, App.Targets, App.RuntimeKind, App.AdditionalTargets, App.PrimaryTarget, App.Baseline, App.Reference,
-            App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, primary.Platform,
+            App.Capability, App.DescriptionOfCapability, App.Configuration, App.Labels, App.Integration, primary.Platform,
             images = FoundationRecipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
             primary.TargetFramework, title = ReferenceCapability().Title, readinessTarget = App.Readiness?.Target,
             setting = ReferenceSetting()?["name"] };

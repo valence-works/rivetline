@@ -28,7 +28,8 @@ internal enum BuildStatus { Queued, Running, Verified, Failed, Interrupted }
 internal sealed partial record StudioBuild(Guid Id, Edition Edition, DateTimeOffset CreatedAt, BuildStatus Status,
     DistributionBuildPhase? Phase = null, string? Target = null, DistributionBuildReceipt? Receipt = null,
     DistributionBuildFailure? Failure = null, bool Archived = false, RuntimeValidation? RuntimeValidation = null, ImagePush? Push = null,
-    IReadOnlyList<BuildLine>? Output = null);
+    IReadOnlyList<BuildLine>? Output = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RequirementsDigest = null);
 internal sealed record Download(string Path, string ContentType, string Name);
 
 internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secrets, RemoteNuGet remote, RegistrySecrets? registrySecrets = null,
@@ -146,6 +147,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             {
                 var actual = await StageApprovedCompositionAsync(build, approval, token);
                 targets = actual.Contexts.Keys;
+                build = build with { RequirementsDigest = (string?)actual.Requirements?["planDigest"] };
             }
             lock (edits)
             {
@@ -285,7 +287,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             if (build.Status is BuildStatus.Queued or BuildStatus.Running)
             {
                 var receipt = Path.Combine(Output(build.Id), "build-receipt.json");
-                build = File.Exists(receipt)
+                build = File.Exists(receipt) && (build.RequirementsDigest is null || File.Exists(Path.Combine(Output(build.Id), ManifestFile)))
                     ? build.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null, Receipt = Read<DistributionBuildReceipt>(receipt) }
                     : build.Record(BuildStep.Interrupted) with { Status = BuildStatus.Interrupted };
             }
@@ -412,6 +414,7 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         }
         return kind switch
         {
+            "requirements" when build.RequirementsDigest is not null => new(Path.Combine(output, ManifestFile), "application/json", ManifestFile),
             "receipt" => new(Path.Combine(output, "build-receipt.json"), "application/json", "build-receipt.json"),
             "lock" => new(Path.Combine(output, "distribution.lock.json"), "application/json", "distribution.lock.json"),
             "bundle" => new(Export(id), "application/zip", $"{TargetName(build.Edition.Name)}-replay.zip"),
@@ -478,7 +481,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
         var temporary = destination + "." + Guid.NewGuid().ToString("N");
         try
         {
-            ReplayBundle.Create(temporary, Input(id), Path.Combine(Output(id), "distribution.lock.json"), CompressionLevel.Fastest);
+            ReplayBundle.Create(temporary, Input(id), Path.Combine(Output(id), "distribution.lock.json"), CompressionLevel.Fastest,
+                Build(id).RequirementsDigest is null ? null : Path.Combine(Output(id), ManifestFile));
             try
             {
                 File.Move(temporary, destination);

@@ -53,6 +53,8 @@ internal sealed partial class Workspace
     private void CheckHostedProfile(DistributionRecipe recipe, ApplicationProfile? profile = null)
     {
         profile ??= App;
+        if (profile.Integration is not null)
+            throw new ArgumentException("Logical connections require a local Studio worker.");
         if (recipe.ApplicationProfile is not null || recipe.Targets.Count == 0 || recipe.Targets.Count != profile.Targets.Count ||
             !profile.Targets.Keys.ToHashSet().SetEquals(recipe.Targets.Select(t => t.Name)))
             throw new ArgumentException("The hosted profile and recipe must describe the same images.");

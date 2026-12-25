@@ -15,10 +15,11 @@ internal sealed record Composition(string Preset, bool IncludeReference, Diction
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalPreset = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Integrations? Integrations = null);
 internal sealed record CompositionReview(string Digest, JsonNode Plan, Dictionary<string, string> Contexts,
     string[] AvailableFeatures, string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures,
-    PackageArchive? AddOn, string? Mappings, Dictionary<string, TargetChanges> Changes);
+    PackageArchive? AddOn, string? Mappings, Dictionary<string, TargetChanges> Changes, JsonNode? Requirements = null);
 internal sealed record TargetChanges(string[] AddedFeatures, string[] AddedDependencies, string[] RemovedFeatures, string[] AddedPackages);
 
 internal sealed partial class Workspace
@@ -39,6 +40,11 @@ internal sealed partial class Workspace
 
     private void ValidateComposition(Composition intent)
     {
+        if (intent.Integrations is { } connections)
+        {
+            if (App.Integration is null) throw new ArgumentException("This profile does not support logical connections.");
+            connections.Validate();
+        }
         if (hostedWorkspace)
         {
             if (!PilotReady || intent.HostPair is not null || intent.Package is not null ||
@@ -62,10 +68,10 @@ internal sealed partial class Workspace
             throw new ArgumentException("Choose the installed preset and valid target feature names.");
     }
 
-    private async Task<JsonNode> InvokePlannerAsync(string folder, string intent, CancellationToken token)
+    private async Task<JsonNode> RunPlannerAsync(string folder, CancellationToken token, params string[] arguments)
     {
-        var cache = IsCloudApplication ? reviewPackages?.Plans : null;
-        var key = cache is null ? null : Cloud.ReviewPlans.Key(planner, folder, intent, token);
+        var cache = IsCloudApplication && arguments is ["plan", _] ? reviewPackages?.Plans : null;
+        var key = cache is null ? null : Cloud.ReviewPlans.Key(planner, folder, arguments[1], token);
         if (key is not null && cache!.Read(key) is { } hit)
         {
             timings?.ReusePlan();
@@ -73,11 +79,13 @@ internal sealed partial class Workspace
         }
         using var measure = timings?.Planner.Start();
         // Only the operator-mounted CLI is executable. Browser input is passed as JSON data.
-        using var process = Process.Start(new ProcessStartInfo("dotnet")
+        var start = new ProcessStartInfo("dotnet")
         {
-            ArgumentList = { Path.Combine(planner, "cli", "keelchart.dll"), "plan", intent },
+            ArgumentList = { Path.Combine(planner, "cli", "keelchart.dll") },
             WorkingDirectory = folder, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
-        }) ?? throw new ArgumentException("Cannot start Keelchart.");
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new ArgumentException("Cannot start Keelchart.");
         var stdout = process.StandardOutput.ReadToEndAsync(token);
         var stderr = process.StandardError.ReadToEndAsync(token);
         try { await process.WaitForExitAsync(token); }
@@ -154,11 +162,17 @@ internal sealed partial class Workspace
             var approval = new { intent = intent with { Approval = null }, plan, contexts,
                 recipe = Fingerprint(recipeBytes), planner = File.ReadAllText(Path.Combine(planner, "revision")) };
             var review = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(approval, Json));
+            JsonNode? requirements = null;
+            if (App.Integration is not null)
+            {
+                requirements = Read<JsonNode>(Path.Combine(docs, "requirements-review.json"));
+                review = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(new { review, requirements }, Json));
+            }
             Write(Path.Combine(docs, "review.json"), new { review, approval.intent, contexts, approval.recipe, approval.planner });
             var primary = changes[App.Primary];
             return new(review, plan, contexts, available, primary.AddedFeatures, primary.AddedDependencies,
                 primary.RemovedFeatures, addon,
-                intent.HostMapping is null ? null : File.ReadAllText(Path.Combine(docs, "mappings.json")), changes);
+                intent.HostMapping is null ? null : File.ReadAllText(Path.Combine(docs, "mappings.json")), changes, requirements);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or JsonException)
         {
@@ -280,7 +294,7 @@ internal sealed partial class Workspace
             request["settings"]!.AsArray().Add(new { target = App.Primary, setting });
         }
         Write(Path.Combine(docs, "intent.json"), request);
-        var plan = await InvokePlannerAsync(docs, "intent.json", token);
+        var plan = await InvokePlannerAsync(docs, "intent.json", token, intent.Integrations);
         var primary = Primary(plan);
         var original = baseline["targets"]!.AsArray();
         var targets = plan["targets"]!.AsArray();
@@ -348,11 +362,14 @@ internal sealed partial class Workspace
         string scratch, bool stage, bool project, Composition intent, string pair, CancellationToken token)
     {
         var key = (string)target["id"]!;
-        var feed = ApplicationProfile.Relative(spec.PackageFeed);
-        if (!App.Targets.ContainsKey(key) || spec.Name != key || spec.Platform != (string?)target["platform"] ||
-            spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || (spec.BaseLayout is not null && spec.BaseLayout != "bases/" + key) ||
-            feed != $"archives/{key}/{ApplicationProfile.Relative((string?)target["packageSource"])}" ||
-            spec.PackageInventory != $"{key}/{Path.GetDirectoryName((string)target["packageSource"]!)}/nuplane.lock.json")
+        var source = ApplicationProfile.Relative((string?)target["packageSource"]);
+        var baked = source == "baked" && spec.PackageFeed is null && spec.PackageInventory is null;
+        var feed = baked ? "" : ApplicationProfile.Relative(spec.PackageFeed);
+        var packagesMatch = baked
+            ? spec.Packages is not { Count: > 0 } && target["packages"]!.AsArray().Count == 0 && target["assets"]!.AsArray().Count == 0
+            : feed == $"archives/{key}/{source}" && spec.PackageInventory == $"{key}/{Path.GetDirectoryName(source)}/nuplane.lock.json";
+        if (!packagesMatch || !App.Targets.ContainsKey(key) || spec.Name != key || spec.Platform != (string?)target["platform"] ||
+            spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || (spec.BaseLayout is not null && spec.BaseLayout != "bases/" + key))
             throw new ArgumentException("The recipe does not match the reviewed platform and inputs.");
         var context = Path.Combine(input, key);
         string hash;
@@ -436,6 +453,7 @@ internal sealed partial class Workspace
             ?? throw new ArgumentException($"Missing the configured feature list for {target["id"]}.");
         ProjectFeatureMap(features, target);
         Profile("shells.json", shell);
+        if (feed.Length == 0) return; // Packages and inventory are already pinned by the base image.
         foreach (var asset in target["assets"]!.AsArray())
         {
             if (options is not null) throw new ArgumentException("This host cannot copy separate assembly assets. Include the package instead.");

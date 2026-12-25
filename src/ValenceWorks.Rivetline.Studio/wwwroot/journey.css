@@ -30,6 +30,7 @@ main { margin-inline: auto; }
 .journey .pilot-preset { background: none; border: 0; padding: 0; margin: 0 0 1.25rem; }
 .journey .pilot-choice { padding: .8rem; }
 .journey .pilot-choice label, .journey .pilot-preset > div { min-width: 0; }
+.integration-fields { margin-bottom: 1rem; }
 .journey .panel { border-radius: .75rem; }
 .steps { list-style: none; padding: 0; margin: 0 0 1.8rem; display: flex; max-width: 35rem; }
 .steps li { display: flex; align-items: center; gap: .45rem; color: var(--muted); font-size: .825rem; }
