@@ -23,6 +23,13 @@ try
 {
     FeatureDependencyCheck.Run();
     await CloudCatalogCheck.RunAsync(root.FullName);
+    await PinnedDependencyCheck.RunAsync((profile, name) =>
+    {
+        var builder = Builder(worker: true);
+        builder.Configuration["RIVETLINE_KEELCHART"] = profile;
+        builder.Configuration["RIVETLINE_WORKSPACE"] = Path.Combine(root.FullName, name);
+        return StudioHosting.Build(builder);
+    }, root.FullName);
     await using (var local = StudioHosting.Build(Builder()))
     {
         Check(local.Services.GetService<IStudioEntitlements>() is null, "Local applied a plan");

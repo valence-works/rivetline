@@ -5,13 +5,14 @@ namespace ValenceWorks.Rivetline.Studio;
 
 internal sealed record SourceRule(Guid SourceId, string Pattern);
 internal sealed record DependencyRequest(Guid BaseId, string Platform, Guid SourceId, IReadOnlyList<PackageSelection> Packages,
-    string TargetFramework = "net10.0");
+    string TargetFramework = "net10.0", bool ForApplication = false);
 internal sealed record DependencySearch(DependencyRequest Request, Guid[] AdditionalSourceIds);
 internal sealed class DependencyResolutionException(string message, bool canSearch) : ArgumentException(message)
 {
     internal bool CanSearch { get; } = canSearch;
 }
-internal sealed record ReviewedPackage(string Id, string Version, string Sha512, Guid SourceId, string SourceName, bool Direct,
+// SourceId is null for a package that is already part of the application.
+internal sealed record ReviewedPackage(string Id, string Version, string Sha512, Guid? SourceId, string SourceName, bool Direct,
     IReadOnlyDictionary<string, string> Dependencies)
 {
     internal string FileName => new PackageSelection(Id, Version).FileName;
@@ -77,6 +78,17 @@ internal sealed partial class Workspace
         foreach (var source in sources.Where(source => source.Kind == FeedKind.NuGet))
             CheckHostedFeed(source);
 
+        var pins = request.ForApplication ? ApplicationPins(request) : null;
+        if (pins is not null)
+        {
+            // The image already contains these archives, so another feed must not supply them.
+            // A pinned package that is requested directly still comes from the selected source.
+            var supplied = pins.Packages.Keys.Where(id => !roots.ContainsKey(id)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            rules.RemoveAll(rule => supplied.Contains(rule.Pattern));
+            rules.AddRange(supplied.Select(id => new SourceRule(pins.Source.Id, id)));
+            sources = [.. sources, pins.Source];
+        }
+
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(110));
         var reviewId = Guid.NewGuid();
@@ -85,19 +97,22 @@ internal sealed partial class Workspace
         var scratch = Directory.CreateTempSubdirectory("rivetline-restore-").FullName;
         try
         {
-            var locations = sources.ToDictionary(source => source.Id, source => RestoreLocation(source, scratch));
+            var locations = sources.ToDictionary(source => source.Id, source => source == pins?.Source
+                ? pins.Feed : RestoreLocation(source, scratch));
             if (locations.Values.Distinct(StringComparer.Ordinal).Count() != locations.Count)
                 throw new ArgumentException("Each trusted source must point to a different feed or folder.");
             var config = Path.Combine(scratch, "NuGet.Config");
             var target = new TargetRecipe("dependency review", request.Platform, image.Reference, ".",
                 Packages: roots, AllowPrerelease: true, NuGetConfig: config, TargetFramework: request.TargetFramework);
             var (packages, nuGetLock, cache, resolvedRules) = await RestoreForReviewAsync(target, scratch, sources,
-                locations, rules, search, deadline.Token);
+                locations, rules, search, pins?.Versions, deadline.Token);
             var dependencies = nuGetLock.GetProperty("dependencies").EnumerateObject().Single().Value.EnumerateObject()
                 .ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
             var feed = Directory.CreateDirectory(Path.Combine(staging, "feed")).FullName;
             var reviewed = new List<ReviewedPackage>();
-            foreach (var package in packages)
+            // NuGet resolved against the pins but reports only what it adds to them.
+            var used = pins?.Packages.Values.Where(pin => dependencies.ContainsKey(pin.Id) && !roots.ContainsKey(pin.Id)) ?? [];
+            foreach (var package in packages.Concat(used))
             {
                 deadline.Token.ThrowIfCancellationRequested();
                 var versionDirectory = Path.Combine(cache, package.Id.ToLowerInvariant(), package.Version.ToLowerInvariant());
@@ -111,7 +126,8 @@ internal sealed partial class Workspace
                 var node = dependencies[package.Id];
                 var edges = node.TryGetProperty("dependencies", out var children)
                     ? children.Deserialize<Dictionary<string, string>>(Json)! : new Dictionary<string, string>();
-                var entry = new ReviewedPackage(package.Id, package.Version, package.Sha512, expected.SourceId,
+                var entry = new ReviewedPackage(package.Id, package.Version, package.Sha512,
+                    expected.SourceId == pins?.Source.Id ? null : expected.SourceId,
                     sources.Single(source => source.Id == expected.SourceId).Name, roots.ContainsKey(package.Id), edges);
                 File.Copy(Path.Combine(versionDirectory, entry.FileName), Path.Combine(feed, entry.FileName));
                 reviewed.Add(entry);
@@ -141,9 +157,26 @@ internal sealed partial class Workspace
         }
     }
 
+    private sealed record PinnedPackages(PackageSourceEntry Source, string Feed, IReadOnlyDictionary<string, PackageArchive> Packages)
+    {
+        internal IReadOnlyDictionary<string, string> Versions { get; } =
+            Packages.ToDictionary(pair => pair.Key, pair => pair.Value.Version, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private PinnedPackages? ApplicationPins(DependencyRequest request)
+    {
+        if (request.Platform != PrimaryRecipe.Platform || request.TargetFramework != PrimaryRecipe.TargetFramework)
+            throw new ArgumentException($"Review packages for the platform and target framework of {App.Name}.");
+        var (_, _, feed, staged) = DiscoveryInputs(App.Primary);
+        foreach (var package in staged)
+            VerifiedArchivePath(package, feed, App.Primary);
+        return staged.Length == 0 ? null : new(new PackageSourceEntry(Guid.NewGuid(), App.Name), Path.Combine(pilot, feed),
+            staged.ToDictionary(package => package.Id, StringComparer.OrdinalIgnoreCase));
+    }
+
     private async Task<(IReadOnlyList<PackageArchive>, JsonElement, string, IReadOnlyList<SourceRule>)> RestoreForReviewAsync(
         TargetRecipe target, string scratch, PackageSourceEntry[] sources, Dictionary<Guid, string> locations,
-        IReadOnlyList<SourceRule> rules, Guid[] search, CancellationToken token)
+        IReadOnlyList<SourceRule> rules, Guid[] search, IReadOnlyDictionary<string, string>? pinned, CancellationToken token)
     {
         var retries = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         while (true)
@@ -159,7 +192,7 @@ internal sealed partial class Workspace
             WriteRestoreConfig(target.NuGetConfig!, sources.Where(source => active.Contains(source.Id)), locations, effective);
             try
             {
-                var (packages, nuGetLock, cache) = await PackageInputs.RestoreAsync(target, null, scratch, scratch, token);
+                var (packages, nuGetLock, cache) = await PackageInputs.RestoreAsync(target, null, scratch, scratch, token, pinned);
                 return (packages, nuGetLock, cache, effective);
             }
             catch (CommandFailure failure)
@@ -265,7 +298,7 @@ internal sealed partial class Workspace
             _ when canSearch => "Some dependencies have no source rule.",
             var codes when codes.Contains("NU1100") || codes.Contains("NU1101") || codes.Contains("NU1102") =>
                 "A required package or version is unavailable from its trusted source. Check the source rules.",
-            var codes when codes.Contains("NU1107") || codes.Contains("NU1605") || codes.Contains("NU1608") =>
+            var codes when codes.Contains("NU1107") || codes.Contains("NU1109") || codes.Contains("NU1605") || codes.Contains("NU1608") =>
                 "Package version constraints conflict. Choose compatible root package versions.",
             var codes when codes.Contains("NU1202") => "A package is incompatible with the selected target framework.",
             _ => "NuGet could not resolve the packages. Check the trusted feed connections and credentials."
@@ -298,7 +331,7 @@ internal sealed partial class Workspace
     }
 
     private static bool ReviewMatches(DependencyReview review, Guid baseId, Guid sourceId, string platform, IReadOnlyList<PackageSelection> packages)
-        => review.Request.BaseId == baseId && review.Request.SourceId == sourceId && review.Request.Platform == platform
+        => !review.Request.ForApplication && review.Request.BaseId == baseId && review.Request.SourceId == sourceId && review.Request.Platform == platform
            && review.Request.Packages.Count == packages.Count && review.Request.Packages.All(expected =>
                packages.Any(package => SamePackage(expected, package)));
 }

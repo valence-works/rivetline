@@ -120,7 +120,7 @@ internal sealed partial class Workspace
         if (review is not null && !ReviewMatches(review, image.Id, source.Id, input.Platform, requested))
             throw new ArgumentException("Review the dependencies again after changing the selected packages, source, base image, or platform.");
         if (review is not null)
-            foreach (var reviewSource in review.Packages.Select(package => package.SourceId).Distinct())
+            foreach (var reviewSource in review.Packages.Select(package => package.SourceId).OfType<Guid>().Distinct())
                 GetSource(reviewSource);
         var startup = input.Startup is null ? current?.Startup : ResolveStartup(input.Startup, current?.Startup);
         if (startup is not null)

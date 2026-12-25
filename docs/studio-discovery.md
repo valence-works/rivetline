@@ -175,9 +175,9 @@ and your existing selection intact. **Back to host** returns to the current sele
 
 ### Include a package from a connected source
 
-Choose **Add packages**. Select exact versions from one source and choose **Resolve packages**. Dependencies can come from other trusted sources according to the workspace rules. Check each version, source and SHA-512 before choosing **Use reviewed packages**. You can combine these features with the mounted inventory. A new mapping from an external package includes the entire reviewed package graph, even if you select only one feature. Keep the root selection small.
+Choose **Add packages**. Select exact versions from one source and choose **Resolve packages**. Dependencies can come from other trusted sources according to the workspace rules. Studio uses the versions and archives that are already in the application, so those packages need no source rule. Check each version, source and SHA-512 before choosing **Use reviewed packages**. You can combine these features with the mounted inventory. A new mapping from an external package includes the entire reviewed package graph, even if you select only one feature. Keep the root selection small.
 
-To change the graph, open **Add packages** again. Keep the same bytes for previously selected features or remove them first. If a package conflicts with the pinned host, choose a compatible version. A package without a compatible feature manifest can still be used in a manual recipe.
+To change the graph, open **Add packages** again. Keep the same bytes for previously selected features or remove them first. If a package needs another version than the application contains, Studio refuses it. Choose a compatible version. A package without a compatible feature manifest can still be used in a manual recipe.
 
 The profile determines the primary host and the available targets. For a separately registered host pair, use its own reviewed mappings. A successful plan checks composition. It cannot certify application behavior or infer a matching user interface for a server API.
 
