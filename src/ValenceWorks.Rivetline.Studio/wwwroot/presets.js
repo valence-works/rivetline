@@ -29,7 +29,7 @@ export function savePreset(ui, draft, base, presetAction, release) {
     advanced ? node('label', { class: 'check' }, include, 'Include changes to Advanced settings') : null,
     p('Saved versions are fixed. Use another version or derive a preset to make changes.', 'hint')
   ], 'Save preset', async () => {
-    const composition = include.checked ? draft : { ...base?.composition, preset: app.preset, includeReference: draft.includeReference, capabilities: draft.capabilities, hostPair: draft.hostPair };
+    const composition = include.checked ? draft : { ...base?.composition, preset: app.preset, includeReference: draft.includeReference, capabilities: draft.capabilities, integrations: draft.integrations, hostPair: draft.hostPair };
     const saved = await api('/presets', { name: name.value.trim(), id: id.value.trim(), version: version.value.trim(),
       description: description.value.trim(), composition });
     const message = 'Saved ' + presetName(saved) + ' in Application presets.';

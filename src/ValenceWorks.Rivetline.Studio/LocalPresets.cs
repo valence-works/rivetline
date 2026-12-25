@@ -12,7 +12,8 @@ internal sealed record LocalPreset(string Id, string Version, string Name, strin
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalCapability[]? Capabilities = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocalHostMapping? HostMapping = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ResetHostMapping = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HostPair = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Integrations? Integrations = null)
 {
     [JsonIgnore] public string Key => Id + "@" + Version;
 }
@@ -46,6 +47,8 @@ internal sealed partial class Workspace
             conventions = [.. JsonSerializer.SerializeToUtf8Bytes(App.PrimaryTarget, Json), .. conventions];
         if (App.PackageDependencies is not null)
             conventions = [.. conventions, .. JsonSerializer.SerializeToUtf8Bytes(App.PackageDependencies, Json)];
+        if (App.Integration is not null)
+            conventions = [.. conventions, .. JsonSerializer.SerializeToUtf8Bytes(App.Integration, Json)];
         return Fingerprint([.. conventions, .. File.ReadAllBytes(Path.Combine(pilot, App.Baseline + ".json")),
             .. File.ReadAllBytes(Path.Combine(pilot, App.Reference + ".json"))]);
     }
@@ -107,7 +110,7 @@ internal sealed partial class Workspace
             foreach (var (feature, enabled) in layer.Features)
                 if (enabled is bool value) intent.Features![feature] = value;
                 else intent.Features!.Remove(feature);
-            intent = intent with { HostMapping = layer.ResetHostMapping ? null : layer.HostMapping ?? intent.HostMapping,
+            intent = intent with { Integrations = layer.Integrations ?? intent.Integrations, HostMapping = layer.ResetHostMapping ? null : layer.HostMapping ?? intent.HostMapping,
                 Capabilities = layer.Capabilities ?? intent.Capabilities, IncludeReference = layer.IncludeReference ?? intent.IncludeReference,
                 Package = Apply(layer.Package, intent.Package), SettingOverride = Apply(layer.SettingOverride, intent.SettingOverride) };
             ValidateComposition(intent);
@@ -162,7 +165,9 @@ internal sealed partial class Workspace
             Change(previous.Package, current.Package), Change(previous.SettingOverride, current.SettingOverride), changes,
             SameBackupRecord(previous.Capabilities ?? [], current.Capabilities ?? []) ? null : current.Capabilities ?? [],
             SameBackupRecord(previous.HostMapping, current.HostMapping) ? null : current.HostMapping,
-            previous.HostMapping is not null && current.HostMapping is null, current.HostPair);
+            previous.HostMapping is not null && current.HostMapping is null, current.HostPair,
+            current.Integrations ?? (previous.Integrations is not null && App.Integration is { } profile
+                ? new Integrations([profile.Default], profile.Default, []) : null));
         CheckDefinition(item);
         await ReviewCompositionAsync(current with { Approval = null }, token);
         lock (edits)

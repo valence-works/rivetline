@@ -167,8 +167,9 @@ internal sealed partial class Workspace
         var target = PilotDocument("preset")["targets"]!.AsArray().Single(t => (string?)t!["id"] == targetId)!;
         var host = inventory["hosts"]!.AsArray().Single(h => (string?)h!["id"] == (string?)target["host"])!;
         var baseline = target["packages"]!.Deserialize<PackageArchive[]>(Json)!;
-        var feed = ApplicationProfile.Relative(TargetSpec(targetId).PackageFeed);
         var staged = baseline.Concat(host["available"]!.Deserialize<PackageArchive[]>(Json)!).ToArray();
+        var feed = staged.Length == 0 && (string?)target["packageSource"] == "baked"
+            ? "" : ApplicationProfile.Relative(TargetSpec(targetId).PackageFeed);
         return (host, baseline, feed, staged);
     }
 

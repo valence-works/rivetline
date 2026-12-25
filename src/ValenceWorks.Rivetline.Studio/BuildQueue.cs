@@ -45,6 +45,19 @@ internal sealed class BuildQueue(Workspace workspace, IDistributionBuilder build
             var recipe = await workspace.PrepareAsync(running, progress, token);
             var result = await builder.BuildAsync(new DistributionBuildRequest(
                 recipe, workspace.Output(job.Id), Progress: progress), token);
+            try
+            {
+                await workspace.ExportRequirementsAsync(running, result.Receipt, token);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                logger.LogError(error, "Unable to export application requirements for {BuildId}", job.Id);
+                workspace.Save(running.Record(BuildStep.Failed) with { Status = BuildStatus.Failed,
+                    Phase = DistributionBuildPhase.Completion, Target = null, Failure = new DistributionBuildFailure(
+                    DistributionBuildPhase.Completion, null, DistributionFailureCategory.Output,
+                    "Could not verify the application requirements against this build. Review the recipe and try again.") });
+                return;
+            }
             var verified = running.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null,
                 Receipt = result.Receipt, Push = running.Push is { } push ? push with { Status = PushStatus.Queued } : null };
             workspace.Save(verified);

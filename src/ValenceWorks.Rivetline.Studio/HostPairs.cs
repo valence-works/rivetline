@@ -35,6 +35,8 @@ internal sealed partial class Workspace
             var name = Label(File.ReadAllText(Path.Combine(folder, "name")), "host pair");
             var digest = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(
                 CompositionDeclarations().Append("recipe").Select(file => Fingerprint(File.ReadAllBytes(Path.Combine(folder, file + ".json"))))));
+            if (App.Integration is not null)
+                digest = Fingerprint(JsonSerializer.SerializeToUtf8Bytes(new { digest, App.Integration }, Json));
             return new(id, name, digest, recipe.Source?.Revision, first.Platform, recipe.Targets.ToDictionary(t => t.Name, t => t.BaseImage),
                 File.Exists(PairRegistration(id)) && Read<RegisterHostPair>(PairRegistration(id)).Fingerprint == digest);
         }

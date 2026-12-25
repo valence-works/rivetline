@@ -1,4 +1,5 @@
 import { canLeave, protectChanges } from './unsaved.js';
+import { integrations } from './integrations.js';
 import { journey, historyPanel, recipeActions } from './journey.js';
 import { app, targetName, primary } from './application.js';
 import { buildControl, choosePush } from './registries.js';
@@ -133,6 +134,16 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
   }
 
   if (!ui.loadChoices) showChoices(capabilities, mappings);
+  const connections = node('div', { class: 'integration-fields', hidden: true });
+  function renderConnections(data) {
+    const open = connections.querySelector('details')?.open;
+    const block = integrations(ui, draft, data?.requirements, refresh);
+    if (!block) return;
+    connections.inert = false;
+    connections.hidden = false;
+    connections.replaceChildren(block);
+    block.querySelector('details').open = open || !data;
+  }
   let editing = false;
   const snapshot = () => JSON.stringify([name.value, draft]);
   const initial = snapshot();
@@ -157,7 +168,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       view.replaceChildren(heading(creating ? 'Create preset' : 'Derive preset', creating
         ? 'Choose the capabilities your recipes should start with. Review the plan, then name and save the preset.'
         : 'Change the inherited selections and save a new version. The base stays unchanged.'),
-        node('div', { class: 'detail-grid pilot' }, node('div', {}, panel('Base preset', preset), choicesPanel, advanced),
+        node('div', { class: 'detail-grid pilot' }, node('div', {}, panel('Base preset', preset), choicesPanel, connections, advanced),
           node('aside', {}, panel(creating ? 'Preset preview' : 'Derived preset', summary, error, retry,
             node('div', { class: 'actions action-foot' }, author, link('Cancel', '#/presets', 'button'))))));
       return;
@@ -173,7 +184,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     journey(ui, recipe ? 0 : 2, recipe ? 'Edit recipe' : 'Customize ' + baseName,
       recipe ? 'Changes apply to this recipe only. Review the saved plan before building.'
         : 'Give your recipe a name and choose the capabilities to include.',
-      nameField, choicesPanel, advanced,
+      nameField, choicesPanel, connections, advanced,
       node('details', { class: 'plan-summary' }, node('summary', {}, 'Preview images and packages'), preset, summary, author),
       p('Packages are baked into the images. No runtime feed is required.', 'hint'),
       error, retry, node('div', { class: 'journey-actions' },
@@ -233,7 +244,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     return definitions([
       ...(presetAction ? [['Selected capabilities', selections.join(' · ') || 'Base only']] : []),
       ...(draft.hostMapping ? [['Host mapping', draft.hostMapping.id + '@' + draft.hostMapping.version]] : []),
-      ...data.plan.targets.map(t => [targetName(t.id), count(t.packages.length, 'package') + ' · ' +
+      ...data.plan.targets.map(t => [targetName(t.id), (t.packageSource === 'baked' ? 'Packages in base image' : count(t.packages.length, 'package')) + ' · ' +
         count(t.closure.length, 'feature') + (Object.values(data.changes[t.id]).some(list => list.length) ||
           t.settings.length || t.assets.length ? ' including dependencies' : ' · Unchanged')]),
       ['Platform', target.platform],
@@ -251,6 +262,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
     const turn = ++revision;
     if (turn > 1) ui.timing?.finish('superseded');
     review = null;
+    connections.inert = true;
     error.textContent = '';
     author.disabled = next.disabled = true;
     retry.hidden = draftSave.hidden = true;
@@ -265,13 +277,17 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       ui.timing?.record('request', started);
       const rendering = performance.now();
       if (!ui.hosted && !initialized) { advancedFields(data); initialized = true; }
+      renderConnections(data);
       const target = primary(data.plan);
       const closure = new Set(target.closure.map(f => f.id));
       for (const badge of controls.querySelectorAll('[data-feature]')) {
         const id = badge.dataset.feature;
         badge.textContent = target.enabled.includes(id) ? 'Enabled' : closure.has(id) ? 'Required dependency' : 'Off';
       }
-      summary.replaceChildren(installation(data), local && local.composition.includeReference !== draft.includeReference
+      summary.replaceChildren(installation(data),
+        data.requirements && recipe && !editing
+          ? p('Deployment pending · ' + data.requirements.pendingBindings.join(', '), 'hint') : null,
+        local && local.composition.includeReference !== draft.includeReference
         ? p(draft.includeReference ? `Adds ${app.capability} to the base preset.` : `Removes inherited ${app.capability}.`, 'hint') : '',
         previous && previous !== data.digest ? p('This plan needs a new review.', 'hint')
           : previous ? status('Approved') : recipe ? status('Draft') : '');
@@ -286,6 +302,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       summary.replaceChildren(p(presetAction ? 'Resolve the conflict before saving this preset.' :
         recipe && !editing ? 'Unable to verify these images. Retry or edit the recipe before building.'
           : 'Resolve the conflict before building. You can still save this draft.', 'hint'));
+      renderConnections(null);
       error.textContent = failure.message;
       retry.hidden = draftSave.hidden = false;
       if (editing) next.textContent = 'Review recipe';
@@ -334,7 +351,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
         node('div', {}, node('strong', {}, targetName(t.id)),
           p(count(t.closure.length, 'feature') + ' · ' + t.platform, 'hint'),
           review.changes[t.id].addedPackages.length ? p('Adds ' + review.changes[t.id].addedPackages.join(', '), 'hint') : null),
-        node('span', {}, count(t.packages.length, 'package')))));
+        node('span', {}, (t.packageSource === 'baked' ? 'Packages in base image' : count(t.packages.length, 'package'))))));
     const technical = details(review);
     technical.querySelector('summary').after(preset, installation(review));
     const total = field => Object.values(review.changes).reduce((sum, item) => sum + item[field].length, 0);
@@ -349,7 +366,7 @@ export function compositionEditor(ui, recipe, current, { addReference, local, pr
       customized ? p('Check your overrides in Technical details before approving.', 'hint') : null));
     journey(ui, recipe ? 0 : 3, editing ? 'Review ' + name.value : 'Review build',
       editing ? 'One build will produce ' + count(targets.length, 'image') + ' with a single lock and receipt.' : name.value,
-      hosts, changes, technical, error,
+      hosts, changes, integrations(ui, draft, review.requirements), technical, error,
       p(editing ? 'Saving creates the recipe. You can review and start a build from its overview.'
         : (ui.hosted ? 'Approving starts one Preview build for all images with one lock and receipt.' : 'Approving saves this exact plan and starts a build.') +
           (ui.state.settings.registryPublishing ? ' Publishing requires a separate choice.' : ''), 'hint'),

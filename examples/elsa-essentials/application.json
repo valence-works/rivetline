@@ -1,0 +1,29 @@
+{
+  "preset": "elsa-essentials",
+  "name": "Elsa Essentials",
+  "description": "Run workflows with shared PostgreSQL persistence.",
+  "primary": "server",
+  "targets": { "server": "Server" },
+  "baseline": "essentials",
+  "reference": "decisions",
+  "capability": "Decisions",
+  "descriptionOfCapability": "Use decision tables to route purchase approvals.",
+  "configuration": "Bind logical connections at deployment.",
+  "labels": {
+    "example/workflows": { "title": "Workflows", "description": "Store workflow data." },
+    "example/decisions": { "title": "Decisions", "description": "Store decision tables." }
+  },
+  "manifest": "elsa-package.json",
+  "runtimeKind": "elsa.server",
+  "assetDirectory": "app/profile-activities",
+  "localCatalog": "local.essentials",
+  "integration": {
+    "application": "example/purchase-approval",
+    "category": "persistence",
+    "type": "relational",
+    "provider": "postgresql",
+    "providerName": "PostgreSQL",
+    "roles": ["read-write"],
+    "default": "primary"
+  }
+}

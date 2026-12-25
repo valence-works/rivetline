@@ -333,6 +333,31 @@ Application publishers opt in by adding the following field to `application.json
 
 Each selection goes through one Keelchart plan and a single approval covering all contexts. The build returns one distribution lock and receipt with a separate OCI archive for every target. A readiness probe checks its configured target. Test cross-host behavior against both running images.
 
+### Logical connections and application requirements
+
+The optional [Essentials example](../examples/elsa-essentials/application.json) uses one fixed PostgreSQL provider and one persistence default. The profile supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings. The example uses the native ARM64 image qualified by the ACS pilot, with its packages and Nuplane lock already in the base. Studio overlays the selected shell features.
+
+The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/99e131e10df2d28ffadc818c596f488a955723f1) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
+
+```bash
+KEELCHART=/path/to/keelchart
+mkdir -p .artifacts
+python3 -B examples/elsa-essentials/stage.py "$KEELCHART" .artifacts/essentials
+RIVETLINE_KEELCHART="$PWD/.artifacts/essentials" \
+  RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-workspace" docker compose up --build -d
+```
+
+For a self-contained exercise, add `--sample` to the staging command. This replaces the native prerequisite with a scratch image and Keelchart’s shared persistence fixture. **Synthetic approvals** exercises planning, builds and downloads only. It has no application runtime.
+
+1. Create a recipe from **Elsa Essentials** and select **Route purchase approvals**. Under **Integrations**, Workflows and Decisions share `primary`.
+2. To split them, open **Customize connections**, add `secondary` and assign it to Decisions. Choosing **Use default** clears an override. Selecting a name explicitly keeps it pinned even if it matches the default. Removing a consumer with an override requires an explicit reset or restoring that consumer.
+3. Review and save the recipe. Review the build and approve it. A changed assignment requires a fresh approval even when the image inputs are identical.
+4. Open the verified build and download **application-requirements.json**, also at the root of the CI bundle. The worker asks Keelchart to bind the reviewed plan to each receipt’s platform and image manifest digest. The bundle preserves the frozen inputs under `composition/`. A locked replay should match the recorded image before the manifest is reused.
+
+Build readiness and deployment readiness are separate. The export describes logical requirements. Supply physical resources, environment bindings and credentials in deployment tooling. This local pilot does not deploy or authorize the new image in Packboat.
+
+Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
+
 ## Build the published Elsa Foundation hosts together
 
 The **Host pairs** page registers a reviewed set of ACS declarations, pinned base images, context files and package archives mounted by the worker operator. Both hosts must match the targets in the mounted application profile. For this example, mount the Elsa Core profile and use the existing Keelchart pilot for its planner and Scheduling declarations, and the [Foundation Core + Scheduling example](https://github.com/elsa-workflows/elsa-recipes) for the published package and base pins. Prepare the example's `archives/`, `inputs/` and `backend/profile-activities/` before staging.
@@ -500,7 +525,7 @@ A preset export includes contribution snapshots. For contributions backed by add
 
 Each recipe pins its selected declarations. A preset export includes the local capabilities it needs. Importing it restores those capabilities on a compatible worker and rejects conflicts. Workspace backups include the entire local capability catalog.
 
-**Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
+**Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. Profiles with logical connections also include `application.json`. For those, run `dotnet /path/to/keelchart.dll requirements application.json` instead. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
 
 ### Recreate Scheduling from blank declarations
 

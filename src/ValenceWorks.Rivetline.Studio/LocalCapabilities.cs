@@ -125,6 +125,8 @@ internal sealed partial class Workspace
             if (export is not null)
             {
                 using var zip = new ZipArchive(export, ZipArchiveMode.Create, leaveOpen: true);
+                if (App.Integration is not null)
+                    zip.CreateEntryFromFile(Path.Combine(docs, "application.json"), "application.json");
                 foreach (var file in new[] { "intent", "catalog", "mappings", "inventory", "preset" })
                     zip.CreateEntryFromFile(Path.Combine(docs, file + ".json"), file + ".json");
             }
