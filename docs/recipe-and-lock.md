@@ -81,7 +81,7 @@ Instead of inline plans, set the recipe root's `applicationProfile` to a relativ
 | `packagesTo` | Destination directory for verified archives. Required when packages are selected. |
 | `preservePackageCase` | Array of IDs whose installed filenames should preserve inventory casing. Other archive names use lowercase. |
 | `nuplaneTo` | Optional directory for the Nuplane lock and desired profile. |
-| `nuplaneFeed` | Optional feed name in those two files, from version 1.5. Defaults to `baked`. It must match the name of the feed that reads `packagesTo` in the host's Nuplane settings. Use letters, digits, `.`, `_`, `+` and `-`. |
+| `nuplaneFeed` | Optional feed name in those two files, from version 1.5. Defaults to `baked`. It must match the name of the feed that reads `packagesTo` in the host's Nuplane settings. Use letters, digits, `.`, `_`, `+` and `-`. Requires `nuplaneTo`. |
 | `extract` | Array of exact package files, e.g. `[{"package":"Example.Module","path":"lib/net10.0/Example.Module.dll","to":"/app/plugins/Example.Module.dll"}]`. |
 | `links` | Map image paths to absolute symlink targets. Existing empty directories can be replaced. The base must provide sh, rmdir and ln. |
 | `environment` | Literal, single-line environment defaults. Supply credentials at deployment. |
@@ -132,7 +132,7 @@ Select the base image's own packages together with yours. Rivetline then writes 
 }
 ```
 
-Start from the `shells.json` in the same image and enable the features of the added packages. Put every dependency that the base lacks in `extras`, because this mode does not resolve packages. Some hosts also scan a directory for assemblies. Use `extract` to place them there. To replace a package of the base, list the others in `include` on the image source.
+Start from the `shells.json` in the same image and enable the features of the added packages. Put every dependency that the base lacks in `extras`, because this mode does not resolve packages. Some hosts also scan a directory for assemblies. Use `extract` to place them there. To replace a package of the base, list the others in `include` on the image source. The old archive stays in the image, but the new lock no longer lists it.
 
 Mapped files belong to root. Elsa saves runtime feature changes in `shells.json`, so mount a writable copy if you want to change features in the running container.
 
