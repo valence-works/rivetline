@@ -10,6 +10,7 @@ on:
       - Rivetline.slnx
       - examples/recipe-templates.json
       - examples/elsa-core/host-contracts/**
+      - examples/elsa-essentials/**
       - examples/StudioHello/**
       - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
@@ -17,6 +18,7 @@ on:
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
       - tests/test_studio_*.cjs
+      - tests/test_studio_integrations.py
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
@@ -34,6 +36,7 @@ on:
       - Rivetline.slnx
       - examples/recipe-templates.json
       - examples/elsa-core/host-contracts/**
+      - examples/elsa-essentials/**
       - examples/StudioHello/**
       - tests/StudioChecks/**
       - tests/StudioStartupFeature/**
@@ -41,6 +44,7 @@ on:
       - tests/prepare_docker_archive.py
       - tests/test_studio.py
       - tests/test_studio_*.cjs
+      - tests/test_studio_integrations.py
       - tests/test_studio_feeds.py
       - tests/test_studio_resolution.py
       - tests/test_studio_startup.py
@@ -78,6 +82,53 @@ jobs:
           for suite in foundations authoring_navigation capability_suggestions catalog_upgrades workspaces delivery dependencies git registry_guidance handoff worker_review output; do
             node "tests/test_studio_$suite.cjs" "$origin"
           done
+
+  connections:
+    name: Review logical connections and export requirements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RIVETLINE_STUDIO_PORT: "5187"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Stage the synthetic example with the pinned planner
+        env:
+          BUILDX_BUILDER: rivetline-connections
+        run: |
+          set -euo pipefail
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          revision="$(sed -n 's/^REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' examples/elsa-essentials/stage.py)"
+          git init -q "$RUNNER_TEMP/keelchart"
+          git -C "$RUNNER_TEMP/keelchart" fetch -q --depth 1 https://github.com/valence-works/keelchart "$revision"
+          python3 -B examples/elsa-essentials/stage.py "$RUNNER_TEMP/keelchart" "$RUNNER_TEMP/essentials" --sample
+
+      - name: Check planning, builds, exports and the connection editor
+        run: |
+          set -euo pipefail
+          export RIVETLINE_KEELCHART="$RUNNER_TEMP/essentials"
+          docker compose up --build -d
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund playwright@1.61.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          export CHROME_PATH="$(command -v google-chrome)"
+          origin="http://127.0.0.1:$RIVETLINE_STUDIO_PORT"
+          python3 -B tests/test_studio_integrations.py "$origin" --build --planner "$RUNNER_TEMP/essentials/cli/keelchart.dll"
+          node tests/test_studio_integrations.cjs "$origin"
+
+      - name: Stop Compose
+        if: always()
+        run: |
+          docker compose logs --no-color --tail 200
+          docker compose down --volumes
 
   editions:
     name: Build Studio editions and replay the exported locks

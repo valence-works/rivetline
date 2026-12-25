@@ -337,7 +337,7 @@ Each selection goes through one Keelchart plan and a single approval covering al
 
 The optional [Essentials example](../examples/elsa-essentials/application.json) uses one fixed PostgreSQL provider and one persistence default. The profile supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings. The example uses the native ARM64 image qualified by the ACS pilot, with its packages and Nuplane lock already in the base. Studio overlays the selected shell features.
 
-The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/99e131e10df2d28ffadc818c596f488a955723f1) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
+The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/93bd0a0ec015edd1ae5bdf2b6ae1386e8a459f75) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
 
 ```bash
 KEELCHART=/path/to/keelchart
