@@ -307,6 +307,27 @@ The editor API uses `includeReference`, `settingOverride`, `includeSettings`, `i
 
 For a separate review-only test, run `python3 tests/stage_sample_profile.py .artifacts/keelchart/cli .artifacts/reports`. Use the resulting directory as `RIVETLINE_KEELCHART` in a fresh workspace. This fixture uses one AMD64 target with a host-provided CSV feature and a placeholder base index. Run `node tests/test_studio_profiles.cjs <reports-studio-url> <unconfigured-studio-url>` with Playwright available.
 
+### Customize a published Elsa Essentials release
+
+Stage a published Elsa Essentials image to switch its features on or off in Studio and build your own Server image. You need Docker 28 or later with Buildx, the .NET 10 SDK, Python 3 and a [Keelchart](https://github.com/valence-works/keelchart) clone that contains the revision pinned in [the staging script](../examples/elsa-essentials/stage.py). The script reads the features, packages and settings from the image, so a later release needs no edits here.
+
+```bash
+VERSION=4.0.0-preview.4000
+python3 -B examples/elsa-essentials/stage-published.py /path/to/keelchart "$VERSION" ".artifacts/essentials-$VERSION"
+RIVETLINE_KEELCHART="$PWD/.artifacts/essentials-$VERSION" \
+  RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-customers" docker compose up --build -d
+```
+
+Add `--platform linux/arm64` for ARM64. Create a recipe from **Elsa Essentials**, choose the features, then review, approve and build it. Use the published Elsa Studio image of the same release beside the Server.
+
+**Move to a newer release.** Run the same commands with the new version and the same workspace. Saved recipes keep their feature choices. Review and approve each recipe again before you build it.
+
+**Run the image.** It stores all data in PostgreSQL. Set `ConnectionStrings__Elsa` to the database. The image also contains the development settings of Elsa Essentials, such as the demo administrator. Set `ASPNETCORE_ENVIRONMENT=Production` and supply the Elsa production settings and migrations for a real deployment. Set `CShells__Shells__default__Features__FoundationIdentityOpenIddict__ConnectionString` too, because the production settings point it to a SQLite file. **Validate runtime** has no network, so it starts the image on SQLite.
+
+**Add a package.** Studio rejects a package review that resolves another version of a package in the image. To avoid that, make a [mounted folder](#browse-a-mounted-folder) with your package and a copy of the staged `archives/server/app/profile-packages`. Assign that folder to `*` in the package source rules and add rules for the dependencies that come from NuGet.org.
+
+Run `python3 -B tests/test_studio_published.py http://127.0.0.1:5187` on an isolated workspace to review, build and start a customized image.
+
 ### Multi-host capabilities
 
 A capability can group contributions for different hosts. Each contribution maps to one host in the application preset. For example, a single **User Tasks** checkbox can add a workflow activity and an API to the Backend and an inbox to Studio. See [Create a capability for two hosts](studio-discovery.md#create-a-capability-for-two-hosts) for the authoring steps.

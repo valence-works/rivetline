@@ -52,21 +52,48 @@ def sample(keelchart, work):
     return image, shell, "valence-works/keelchart", REVISION
 
 
-def stage(checkout, root, work, synthetic):
-    if root.exists():
-        raise SystemExit("Choose a fresh output directory.")
+def build_planner(checkout, folder):
     # Keep the planner bytes and the conformance fixtures on the same reviewed revision.
-    keelchart = work.parent / "planner"
-    archive = work.parent / "planner.zip"
+    keelchart = folder / "planner"
+    archive = folder / "planner.zip"
     subprocess.run(["git", "-C", checkout, "archive", "-o", archive, "--format=zip", REVISION,
                     "src", "conformance/shared-persistence", "conformance/essentials-postgresql"], check=True)
     shutil.unpack_archive(archive, keelchart)
     subprocess.run(["dotnet", "build", keelchart / "src/Keelchart.Cli", "-c", "Release"], check=True)
+    return keelchart
+
+
+def add_planner(keelchart, root):
+    shutil.copytree(keelchart / "src/Keelchart.Cli/bin/Release/net10.0", root / "cli")
+    (root / "revision").write_text(REVISION)
+
+
+def context_hash(folder):
+    """Set portable file modes and return the hash that Rivetline computes for a build context."""
+    tree = hashlib.sha256()
+
+    def visit(path, name):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+        tokens = ["directory", name, "493"] if path.is_dir() else \
+            ["file", name, "420", "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()]
+        for value in tokens:
+            tree.update(len(value).to_bytes(4, "big") + value.encode())
+        if path.is_dir():
+            for child in sorted(path.iterdir(), key=lambda item: item.name):
+                visit(child, name + "/" + child.name)
+
+    visit(folder, ".")
+    return tree.hexdigest()
+
+
+def stage(checkout, root, work, synthetic):
+    if root.exists():
+        raise SystemExit("Choose a fresh output directory.")
+    keelchart = build_planner(checkout, work.parent)
     work.mkdir()
     image, shell, repository, revision = (sample if synthetic else native)(keelchart, work)
     root.mkdir(parents=True)
-    shutil.copytree(keelchart / "src/Keelchart.Cli/bin/Release/net10.0", root / "cli")
-    (root / "revision").write_text(REVISION)
+    add_planner(keelchart, root)
     profile = json.loads(Path(__file__).with_name("application.json").read_bytes())
     if synthetic:
         profile.update(name="Synthetic approvals", description="Test logical connections without an application runtime.")
@@ -84,16 +111,8 @@ def stage(checkout, root, work, synthetic):
         raise ValueError("Docker must preserve the pinned OCI index.")
     context = root / "server"
     context.mkdir()
-    context.chmod(0o755)
     (context / "Dockerfile").write_text("FROM rivetline-base\nCOPY shells.json /app/profile/shells.json\n")
     (context / "shells.json").write_text(json.dumps(shell, sort_keys=True))
-    tree = hashlib.sha256()
-    tokens = ["directory", ".", "493"]
-    for file in sorted(context.iterdir()):
-        file.chmod(0o644)
-        tokens.extend(["file", "./" + file.name, "420", "sha256:" + hashlib.sha256(file.read_bytes()).hexdigest()])
-    for value in tokens:
-        tree.update(len(value).to_bytes(4, "big") + value.encode())
 
     def read(name):
         return json.loads((work / (name + ".json")).read_bytes())
@@ -114,7 +133,7 @@ def stage(checkout, root, work, synthetic):
     catalog["capabilities"].append(dict(id="example/workflows-base", title="Run workflows",
                                         contributions=["example/workflows"]))
     preset.update(revision=revision)
-    preset["targets"][0].update(baseImage=base, packageSource="baked", contextSha256=tree.hexdigest())
+    preset["targets"][0].update(baseImage=base, packageSource="baked", contextSha256=context_hash(context))
     mappings.update(id="trial.elsa/studio-postgresql", revision="1", presetRevision=revision, catalogId=catalog["id"])
     for name, doc in [("catalog", catalog), ("preset", preset), ("mappings", mappings), ("inventory", read("inventory"))]:
         intent[name] = dict(id=doc["id"], revision=doc["revision"], sha256=write(name, doc))
