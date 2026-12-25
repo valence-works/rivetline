@@ -136,6 +136,8 @@ internal sealed partial class Workspace
                 throw new ArgumentException("The application recipe and preset revisions differ.");
             var contexts = new Dictionary<string, string>();
             var targets = plan["targets"]!.AsArray().ToDictionary(t => (string)t!["id"]!);
+            if (recipe.ApplicationProfile is not null && targets.Values.Any(t => (string?)t!["packageSource"] == "baked"))
+                throw new ArgumentException("Baked targets cannot use an external assembly profile.");
             var original = baseline["targets"]!.AsArray().ToDictionary(t => (string)t!["id"]!);
             var changes = new Dictionary<string, TargetChanges>();
             foreach (var spec in recipe.Targets)
@@ -366,7 +368,9 @@ internal sealed partial class Workspace
         var baked = source == "baked" && spec.PackageFeed is null && spec.PackageInventory is null;
         var feed = baked ? "" : ApplicationProfile.Relative(spec.PackageFeed);
         var packagesMatch = baked
-            ? spec.Packages is not { Count: > 0 } && target["packages"]!.AsArray().Count == 0 && target["assets"]!.AsArray().Count == 0
+            ? spec.Packages is not { Count: > 0 } && spec.PackageSources is null && spec.NuGetConfig is null &&
+                spec.Assembly is null && !spec.UseHostPackages &&
+                target["packages"]!.AsArray().Count == 0 && target["assets"]!.AsArray().Count == 0
             : feed == $"archives/{key}/{source}" && spec.PackageInventory == $"{key}/{Path.GetDirectoryName(source)}/nuplane.lock.json";
         if (!packagesMatch || !App.Targets.ContainsKey(key) || spec.Name != key || spec.Platform != (string?)target["platform"] ||
             spec.BaseImage != (string?)target["baseImage"] || spec.Context != key || (spec.BaseLayout is not null && spec.BaseLayout != "bases/" + key))

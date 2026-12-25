@@ -286,9 +286,8 @@ internal sealed partial class Workspace(IConfiguration config, IFeedSecrets secr
             var build = original;
             if (build.Status is BuildStatus.Queued or BuildStatus.Running)
             {
-                var receipt = Path.Combine(Output(build.Id), "build-receipt.json");
-                build = File.Exists(receipt) && (build.RequirementsDigest is null || File.Exists(Path.Combine(Output(build.Id), ManifestFile)))
-                    ? build.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null, Receipt = Read<DistributionBuildReceipt>(receipt) }
+                build = RecoverReceipt(build) is { } receipt
+                    ? build.Record(BuildStep.Verified) with { Status = BuildStatus.Verified, Phase = DistributionBuildPhase.Completion, Target = null, Receipt = receipt }
                     : build.Record(BuildStep.Interrupted) with { Status = BuildStatus.Interrupted };
             }
             if (build.Push is { Active: true } push && !(push.Status == PushStatus.Waiting && build.Status == BuildStatus.Interrupted))

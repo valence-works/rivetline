@@ -2,19 +2,26 @@
 import argparse
 import io
 import json
+import subprocess
+import tempfile
+from pathlib import Path
 import uuid
 import zipfile
 
 from test_studio import api, expect_error, request, wait_for_build, wait_for_studio
 
 
-def verify(origin, build):
+def verify(origin, build, planner):
     app = wait_for_studio(origin)["application"]
     synthetic = app["name"] == "Synthetic approvals"
     assert app["integration"]["provider"] == "postgresql"
     endpoint = "/composition-reviews"
     intent = dict(preset="elsa-essentials", includeReference=True, features={})
     baseline = api(origin, endpoint, dict(intent, includeReference=False))
+    # A raw feature (including a transitive store) must not bypass connection enrollment.
+    raw = "DecisionEvaluation" if synthetic else "DecisionsEntityFrameworkCore"
+    expect_error(origin, endpoint, dict(intent, includeReference=False, features={raw: True}),
+                 "Select a capability that includes example/decisions")
     shared = api(origin, endpoint, intent)
     inspection = api(origin, "/composition-inspection")
     assert inspection["baseline"] == baseline["plan"] and inspection["reference"] == shared["plan"]
@@ -47,6 +54,15 @@ def verify(origin, build):
         expect_error(origin, endpoint, dict(intent, integrations=dict(connections, **patch)), "HTTP 400")
 
     name = "approval-" + uuid.uuid4().hex[:8]
+    capability = api(origin, "/capabilities", dict(id=name, title=name, version="1.0.0",
+                                                  contributions=["example/decisions"]))
+    with request(origin, "/api/capabilities/" + name + "@1.0.0/export") as response:
+        with zipfile.ZipFile(io.BytesIO(response.read())) as archive, tempfile.TemporaryDirectory() as folder:
+            assert json.loads(archive.read("application.json"))["intent"] == json.loads(archive.read("intent.json"))
+            if planner:
+                archive.extractall(folder)
+                output = subprocess.check_output(["dotnet", str(planner.resolve()), "requirements", "application.json"], cwd=folder)
+                assert json.loads(output)["plan"]["composition"] == capability["plan"]
     preset = api(origin, "/presets", dict(id=name, name=name, version="1.0.0", composition=split))
     assert preset["composition"]["integrations"] == connections
     assert api(origin, "/presets/" + preset["key"] + "/export")["presets"][0]["integrations"] == connections
@@ -87,5 +103,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("origin")
     parser.add_argument("--build", action="store_true")
+    parser.add_argument("--planner", type=Path, help="Replay the capability ZIP with this keelchart.dll")
     args = parser.parse_args()
-    verify(args.origin, args.build)
+    verify(args.origin, args.build, args.planner)

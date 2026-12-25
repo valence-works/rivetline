@@ -47,6 +47,8 @@ internal sealed partial class Workspace
             conventions = [.. JsonSerializer.SerializeToUtf8Bytes(App.PrimaryTarget, Json), .. conventions];
         if (App.PackageDependencies is not null)
             conventions = [.. conventions, .. JsonSerializer.SerializeToUtf8Bytes(App.PackageDependencies, Json)];
+        if (App.Integration is not null)
+            conventions = [.. conventions, .. JsonSerializer.SerializeToUtf8Bytes(App.Integration, Json)];
         return Fingerprint([.. conventions, .. File.ReadAllBytes(Path.Combine(pilot, App.Baseline + ".json")),
             .. File.ReadAllBytes(Path.Combine(pilot, App.Reference + ".json"))]);
     }

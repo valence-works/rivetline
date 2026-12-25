@@ -525,7 +525,7 @@ A preset export includes contribution snapshots. For contributions backed by add
 
 Each recipe pins its selected declarations. A preset export includes the local capabilities it needs. Importing it restores those capabilities on a compatible worker and rejects conflicts. Workspace backups include the entire local capability catalog.
 
-**Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
+**Export plan** downloads a ZIP with Keelchart's intent, catalog, mappings, inventory and Core preset. Extract it to a private directory and run `dotnet /path/to/keelchart.dll plan intent.json` there to reproduce the plan independently of Studio. Profiles with logical connections also include `application.json`. For those, run `dotnet /path/to/keelchart.dll requirements application.json` instead. The export contains planning metadata only. For a locked image replay, use the verified build's CI bundle.
 
 ### Recreate Scheduling from blank declarations
 
