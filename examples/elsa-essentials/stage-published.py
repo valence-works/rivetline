@@ -13,7 +13,8 @@ from stage import add_planner, build_planner, context_hash
 
 IMAGE = "docker.io/elsaworkflows/elsa-essentials-host"
 FEED = "app/profile-packages/"
-PROFILE = ("app/nuplane.lock.json", "app/profile-desired.json")
+PROFILE = ["app/nuplane.lock.json", "app/profile-desired.json"]
+WRITABLE = ["shells.json", "appsettings.json"]
 
 
 def inspect(image, platform):
@@ -42,7 +43,7 @@ def added_files(image, platform, layer_count, work):
     return files
 
 
-def read_features(packages, enabled):
+def read_features(packages, names):
     features = []
     for name, data in packages.items():
         with zipfile.ZipFile(io.BytesIO(data)) as package:
@@ -56,7 +57,7 @@ def read_features(packages, enabled):
                 publicBooleanSettings=[s["name"] for s in feature["settings"] if s["jsonType"] == "boolean" and
                                        not s["secret"] and not s["extensions"].get("sensitive")]))
     # The host itself provides the features that no package declares.
-    for name in enabled.keys() - {feature["id"] for feature in features}:
+    for name in names - {feature["id"] for feature in features}:
         features.append(dict(id=name, manifestId=None, packageId=None, requires=[], publicBooleanSettings=[]))
     return sorted(features, key=lambda feature: feature["id"])
 
@@ -71,8 +72,43 @@ def stage(keelchart, version, root, platform, work):
     layers = base_image["rootfs"]["diff_ids"]
     if image["rootfs"]["diff_ids"][:len(layers)] != layers:
         raise ValueError(f"{base} is no longer the base of Essentials {version}.")
+    if {**image["config"], "Labels": None} != {**base_image["config"], "Labels": None}:
+        raise ValueError(f"Essentials {version} changes the container configuration of its base.")
     files = added_files(IMAGE + "@" + digest, platform, len(layers), work)
     packages = {name.removeprefix(FEED): files.pop(name) for name in list(files) if name.startswith(FEED)}
+
+    # Studio edits one shell file, so the image's PostgreSQL settings move into it.
+    overlay = "app/shells.PostgreSql.json"
+    if overlay not in files:
+        raise SystemExit(f"Essentials {version} has no PostgreSQL settings. Choose 4.0.0-preview.4000 or later.")
+    shells = json.loads(files.pop("app/shells.json"))
+    selected = shells["CShells"]["Shells"]["default"]["Features"]
+    app = json.loads(Path(__file__).with_name("published.json").read_bytes())
+    for feature, settings in json.loads(files.pop(overlay))["CShells"]["Shells"]["default"]["Features"].items():
+        # Studio starts the image without a network, so that check goes back to SQLite.
+        sqlite = {"Provider": selected[feature].get("Provider", "Sqlite")}
+        if "SqlitePath" in selected[feature]:
+            sqlite["SqlitePath"] = selected[feature].pop("SqlitePath")
+        selected[feature].update(settings)
+        for name, value in sqlite.items():
+            app["readiness"]["environment"][f"CShells__Shells__default__Features__{feature}__{name}"] = value
+    disabled = sorted(name for name, value in selected.items() if value is False)
+    features = read_features(packages, selected.keys())
+    if "SecretsAttention" not in [feature["id"] for feature in features]:
+        raise ValueError("Choose another optional feature for the example capability.")
+
+    profile = {name: files.pop(name) for name in PROFILE}
+    settings = {name.removeprefix("app/"): data for name, data in files.items()}
+    settings["shells.json"] = json.dumps(shells, indent=2).encode()
+    if any("/" in name for name in settings):
+        raise ValueError("Unexpected directory in " + ", ".join(settings))
+    for name in settings:
+        if name.startswith("shells.") and name != "shells.json":
+            # An empty entry in an environment's file would switch a feature on again that Studio switched off.
+            document = json.loads(settings[name])
+            shell = document["CShells"]["Shells"]["default"]
+            shell["Features"] = {key: value for key, value in shell["Features"].items() if value != {}}
+            settings[name] = json.dumps(document, indent=2).encode()
 
     root.mkdir(parents=True)
     add_planner(build_planner(keelchart, work), root)
@@ -87,37 +123,19 @@ def stage(keelchart, version, root, platform, work):
         return dict(id=document["id"], revision=document["revision"],
                     sha256=hashlib.sha256((root / (name + ".json")).read_bytes()).hexdigest())
 
-    # Studio edits one shell file, so the image's PostgreSQL settings move into it.
-    shells = json.loads(files.pop("app/shells.json"))
-    enabled = shells["CShells"]["Shells"]["default"]["Features"]
-    postgres = json.loads(files.pop("app/shells.PostgreSql.json"))["CShells"]["Shells"]["default"]["Features"]
-    app = json.loads(Path(__file__).with_name("published.json").read_bytes())
-    for feature, settings in postgres.items():
-        # Studio starts the image without a network, so that check goes back to SQLite.
-        sqlite = {"Provider": enabled[feature].get("Provider", "Sqlite")}
-        if "SqlitePath" in enabled[feature]:
-            sqlite["SqlitePath"] = enabled[feature].pop("SqlitePath")
-        enabled[feature].update(settings)
-        for name, value in sqlite.items():
-            app["readiness"]["environment"][f"CShells__Shells__default__Features__{feature}__{name}"] = value
     save("application.json", app)
-    save("server/shells.json", shells)
-    for name in PROFILE:
-        save("server/" + name, files.pop(name))
-    settings = sorted(name.removeprefix("app/") for name in files)
-    for name in settings:
-        save("server/" + name, files["app/" + name])
+    for name, data in {**profile, **settings}.items():
+        save("server/" + name, data)
     save("server/Dockerfile", "\n".join([
         "FROM rivetline-base",
         "COPY --from=rivetline-packages / /" + FEED,
-        "COPY " + " ".join(PROFILE) + " /app/",
-        # Elsa saves feature changes in its own settings.
-        "COPY --chown=1654:1654 " + " ".join(["shells.json", *settings]) + " /app/", ""]).encode())
+        "COPY " + " ".join(PROFILE + sorted(settings.keys() - set(WRITABLE))) + " /app/",
+        "COPY --chown=1654:1654 " + " ".join(WRITABLE) + " /app/", ""]).encode())
     for name, data in packages.items():
         save("archives/server/" + FEED + name, data)
 
     pins = [dict(id=p["id"], version=p["version"], sha512=p["hash"].removeprefix("sha512:"))
-            for p in json.loads((root / "server/app/nuplane.lock.json").read_bytes())["packages"]]
+            for p in json.loads(profile["app/nuplane.lock.json"])["packages"]]
     host, base = "elsa.essentials/server", base.rsplit(":", 1)[0] + "@" + base_digest
     revision = labels["org.opencontainers.image.revision"]
     save("recipe.json", dict(
@@ -133,14 +151,14 @@ def stage(keelchart, version, root, platform, work):
             contributions=[dict(id=alerts, revision="1", requires=[])])),
         preset=declare("preset", dict(id="elsa.essentials/baseline", revision=revision, targets=[dict(
             id="server", host=host, platform=platform, baseImage=base, contextSha256=context_hash(root / "server"),
-            packageSource=FEED[:-1], packages=pins, enabled=sorted(enabled), disabled=[])])),
+            packageSource=FEED[:-1], packages=pins, enabled=sorted(selected.keys() - set(disabled)), disabled=disabled)])),
         mappings=declare("mappings", dict(
             id="elsa.essentials/bindings", revision="1", catalogId="elsa.essentials", catalogRevision="1",
             presetId="elsa.essentials/baseline", presetRevision=revision,
             rules=[dict(contribution=alerts, target="server", host=host, packages=[], features=["SecretsAttention"],
                         settings=[], assets=[])])),
         inventory=declare("inventory", dict(id="elsa.essentials/manifests", revision=revision, hosts=[dict(
-            id=host, available=[], features=read_features(packages, enabled))])),
+            id=host, available=[], features=features)])),
         enable=[], remove=[], settings=[])
     save(app["baseline"] + ".json", dict(intent, capabilities=[]))
     save(app["reference"] + ".json", dict(intent, capabilities=["elsa.essentials/alerts"]))

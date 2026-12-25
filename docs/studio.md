@@ -309,7 +309,7 @@ For a separate review-only test, run `python3 tests/stage_sample_profile.py .art
 
 ### Customize a published Elsa Essentials release
 
-Stage a published Elsa Essentials image to switch its features on or off in Studio and build your own Server image. You need Docker with Buildx, the .NET 10 SDK, Python 3 and a [Keelchart](https://github.com/valence-works/keelchart) clone that contains the revision pinned in [the staging script](../examples/elsa-essentials/stage.py). The script reads the features, packages and settings from the image, so a later release needs no edits here.
+Stage a published Elsa Essentials image to switch its features on or off in Studio and build your own Server image. You need Docker 28 or later with Buildx, the .NET 10 SDK, Python 3 and a [Keelchart](https://github.com/valence-works/keelchart) clone that contains the revision pinned in [the staging script](../examples/elsa-essentials/stage.py). The script reads the features, packages and settings from the image, so a later release needs no edits here.
 
 ```bash
 VERSION=4.0.0-preview.4000
