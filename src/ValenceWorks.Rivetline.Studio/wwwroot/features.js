@@ -311,7 +311,7 @@ function packagePicker(ui, page, initial, back, accept) {
     editor.inert = true;
     detail.replaceChildren(p('Resolving packages using your trusted source rules…', 'hint'));
     try {
-      const graph = await api('/dependency-reviews', { platform: app.platform, targetFramework: app.targetFramework,
+      const graph = await api('/dependency-reviews', { forApplication: true, platform: app.platform, targetFramework: app.targetFramework,
         sourceId: source.value, packages: [...picks.values()].map(({ id, version }) => ({ id, version })) });
       for (const pkg of picks.values()) {
         if (pkg.sha512 && !graph.packages.some(p => p.id.toLowerCase() === pkg.id.toLowerCase() &&

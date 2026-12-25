@@ -104,7 +104,7 @@ internal sealed partial class Workspace
             var remapped = original with
             {
                 Request = original.Request with { BaseId = baseMap[original.Request.BaseId], SourceId = sourceMap[original.Request.SourceId] },
-                Packages = original.Packages.Select(item => item with { SourceId = sourceMap[item.SourceId] }).ToArray()
+                Packages = original.Packages.Select(item => item with { SourceId = item.SourceId is { } source ? sourceMap[source] : null }).ToArray()
             };
             var imported = Place(remapped, reviews, item => item.Id, null, (item, id, _) => item with { Id = id },
                 id => ArchivesMatch(archives, Path.Combine(ReviewDirectory(id), "feed")));

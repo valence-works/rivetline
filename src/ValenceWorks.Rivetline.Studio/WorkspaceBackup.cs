@@ -352,7 +352,7 @@ internal sealed partial class Workspace
             throw new ArgumentException("The backup contains an invalid dependency review.");
 
         ValidatePackageSelection(request.Packages);
-        if (review.Packages.Any(item => item is null || !sources.ContainsKey(item.SourceId) || item.Dependencies is null))
+        if (review.Packages.Any(item => item is null || item.SourceId is { } source && !sources.ContainsKey(source) || item.Dependencies is null))
             throw new ArgumentException("A dependency review refers to an unavailable source.");
         ValidatePackageSelection(review.Packages.Select(item => new PackageSelection(item.Id, item.Version)).ToArray());
         var direct = review.Packages.Where(package => package.Direct).ToArray();

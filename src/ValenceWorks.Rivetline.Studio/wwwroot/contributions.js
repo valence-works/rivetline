@@ -308,7 +308,8 @@ function sourceBrowser(ui, apply, populate, params) {
     if (metadata.diagnostic) details.push(p(metadata.diagnostic, 'hint'));
     if (populate) for (const c of metadata.contributions) details.push(button('Use declaration · ' + c.title, () => run(() => populate(c))));
     if (metadata.features.length) details.push(button('Resolve dependencies', () => run(async () => {
-      const review = await api('/dependency-reviews', { platform: app.platform, sourceId, packages: [pkg], targetFramework: app.targetFramework });
+      const review = await api('/dependency-reviews', { forApplication: true, platform: app.platform,
+        targetFramework: app.targetFramework, sourceId, packages: [pkg] });
       results.replaceChildren(p('Review ' + review.packages.length + ` packages for ${app.name}.`),
         node('div', { class: 'pilot-list' }, review.packages.map(p => node('div', {}, p.id + ' ' + p.version + ' · ' + p.sourceName))),
         p('Applying the graph resets the native selections below.', 'hint'),

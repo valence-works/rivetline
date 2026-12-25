@@ -94,8 +94,8 @@ export async function sharedCatalogs(ui, mode, query) {
         error.textContent = '';
         try {
           for (const graph of missing) {
-            const review = await api('/dependency-reviews', { platform: app.platform, sourceId: sourceId.value,
-              packages: graph.roots, targetFramework: app.targetFramework });
+            const review = await api('/dependency-reviews', { forApplication: true, platform: app.platform,
+              targetFramework: app.targetFramework, sourceId: sourceId.value, packages: graph.roots });
             const pinned = await api('/discovery?reviewId=' + review.id);
             if (pinned.graphSha256 !== graph.sha256) throw new Error('Package versions or contents differ from the published graph.');
           }

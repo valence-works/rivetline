@@ -152,7 +152,7 @@ internal sealed partial class Workspace
                     var rule = MatchingRule(rules, p.Id);
                     var trusted = p.Direct && (rule is null || rule.Pattern == "*") ? host.SourceId : rule?.SourceId;
                     var path = Path.Combine(ReviewDirectory(id), "feed", p.FileName);
-                    if (trusted != p.SourceId || !sources.TryGetValue(p.SourceId, out var source) ||
+                    if (p.SourceId is not { } origin || trusted != origin || !sources.TryGetValue(origin, out var source) ||
                         PackageInTrash(source, new(p.Id, p.Version)) || !File.Exists(path) || HashPackage(path) != "sha512:" + p.Sha512)
                         throw new ArgumentException($"The source or bytes for {p.Id} changed. Resolve packages again.");
                     if (!included.Contains(p.Id)) continue;

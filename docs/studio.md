@@ -324,7 +324,9 @@ Add `--platform linux/arm64` for ARM64. Create a recipe from **Elsa Essentials**
 
 **Run the image.** It stores all data in PostgreSQL. Set `ConnectionStrings__Elsa` to the database. The image also contains the development settings of Elsa Essentials, such as the demo administrator. Set `ASPNETCORE_ENVIRONMENT=Production` and supply the Elsa production settings and migrations for a real deployment. Set `CShells__Shells__default__Features__FoundationIdentityOpenIddict__ConnectionString` too, because the production settings point it to a SQLite file. **Validate runtime** has no network, so it starts the image on SQLite.
 
-**Add a package.** Studio rejects a package review that resolves another version of a package in the image. To avoid that, make a [mounted folder](#browse-a-mounted-folder) with your package and a copy of the staged `archives/server/app/profile-packages`. Assign that folder to `*` in the package source rules and add rules for the dependencies that come from NuGet.org.
+**Add a package.** Connect the feed that holds the package. In the package source rules, assign `Elsa.*` to the Elsa feed and `*` to NuGet.org. Then [include the package](studio-discovery.md#include-a-package-from-a-connected-source) in a capability and select that capability in the recipe. Choose the package version that was published with your Elsa release. Studio refuses a package that needs another version than the image contains.
+
+A feature that stores data uses SQLite unless you select a provider, because the PostgreSQL settings of the image only cover its own features. Set the provider when you run the image, for example `CShells__Shells__default__Features__ConnectionsEntityFrameworkCore__Provider=PostgreSql`.
 
 Run `python3 -B tests/test_studio_published.py http://127.0.0.1:5187` on an isolated workspace to review, build and start a customized image.
 
