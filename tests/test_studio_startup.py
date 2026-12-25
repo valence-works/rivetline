@@ -25,20 +25,15 @@ DEPLOYMENT_SECRET = "deploy-fixture:deploy-read-token"
 def verify(origin, cli, proof, fixture, ca):
     proof.mkdir()
     settings = wait_for_studio(origin)
-    # Exercise contract identity with the actual transitive archives from the
-    # fixture's locked restore. The offline replay must retain every reviewed pin.
-    dependencies = api(origin, "/package-sources", {"name": "Startup test dependencies"})
-    hello = Path(__file__).resolve().parents[1] / "examples" / "StudioHello"
-    assets = json.loads((hello / "obj" / "project.assets.json").read_text())
-    for name, item in json.loads((hello / "packages.lock.json").read_text())["dependencies"]["net10.0"].items():
-        version = item["resolved"]
-        relative = Path(name.lower()) / version / f"{name.lower()}.{version}.nupkg"
-        archive = next(Path(root) / relative for root in assets["packageFolders"] if (Path(root) / relative).is_file())
-        api(origin, f"/package-sources/{dependencies['id']}/packages", archive.read_bytes())
+    # Resolve as a package consumer. The sample project uses an ASP.NET Core
+    # framework reference, so its project lock omits some transitive archives.
+    dependencies = api(origin, "/package-sources", {"name": "Startup test dependencies", "kind": "NuGet",
+                                                   "location": "https://api.nuget.org/v3/index.json"})
     request = {"baseId": STOCK, "platform": settings["defaultPlatform"], "sourceId": settings["sampleSource"]["id"],
                "packages": [{"id": BAKED, "version": settings["package"]["version"]}]}
     review = api(origin, "/dependency-reviews/search", {"request": request, "additionalSourceIds": [dependencies["id"]]})
     reviewed = {p["id"]: p["sha512"] for p in review["packages"]}
+    assert {p["id"] for p in review["packages"] if p["direct"]} == {BAKED}
     assert {"CShells.Abstractions", "CShells.AspNetCore.Abstractions"} <= {
         p["id"] for p in review["packages"] if not p["direct"]}
     source = str(uuid.uuid4())
