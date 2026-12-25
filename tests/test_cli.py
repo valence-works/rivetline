@@ -241,6 +241,7 @@ class TestDistribution(unittest.TestCase):
         for name in ("nuplane.lock.json", "profile-desired.json"):
             metadata = json.loads((server / "profile" / name).read_bytes())
             self.assertEqual(metadata["packages"][0]["id"], "Example.Module")
+            self.assertEqual(metadata["packages"][0].get("feed", metadata["packages"][0].get("sourceHint")), "baked")
         self.assertEqual([p.name for p in (output / "targets/studio/widgets").iterdir()], ["Example.Module.1.0.0.nupkg"])
         lock = output / "distribution.lock.json"
         original = lock.read_bytes()
@@ -312,6 +313,31 @@ class TestDistribution(unittest.TestCase):
         profile["assembly"]["api"]["environment"]["HOME"] = "/var/tmp"
         path.write_text(json.dumps(profile))
         self.assertIn("context changed", self.build("changed", "--locked").stderr)
+
+    def test_nuplane_feed_name_is_configurable_and_locked(self):
+        self.package("Example.Module", "1.0.0")
+        self.write_recipe(self.target("api", packageSources=[{"directory": "feed"}]))
+        recipe = self.root / "recipe.json"
+        recipe.write_text(json.dumps({**json.loads(recipe.read_bytes()), "applicationProfile": "application.json"}))
+
+        def plan(**assembly):
+            (self.root / "application.json").write_text(
+                json.dumps({"assembly": {"api": {"packagesTo": "/app/modules", **assembly}}}))
+
+        plan(nuplaneTo="/app", nuplaneFeed="host-packages")
+        run = self.build("named", command="prepare")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        files = self.root / "named/targets/api/app"
+        self.assertEqual(json.loads((files / "nuplane.lock.json").read_bytes())["packages"][0]["feed"], "host-packages")
+        self.assertEqual(json.loads((files / "profile-desired.json").read_bytes())["packages"][0]["sourceHint"],
+                         "host-packages")
+        self.assertEqual(self.build("replay", "--locked", command="prepare").returncode, 0)
+        plan(nuplaneTo="/app", nuplaneFeed="renamed")
+        self.assertIn("context changed", self.build("renamed", "--locked", command="prepare").stderr)
+        for index, invalid in enumerate(({"nuplaneFeed": "host-packages"}, {"nuplaneTo": "/app", "nuplaneFeed": "two\nlines"})):
+            with self.subTest(invalid=invalid):
+                plan(**invalid)
+                self.assertIn("nuplaneFeed", self.build(f"invalid-{index}", lock=None, command="prepare").stderr)
 
     def test_validated_local_package_hash_is_required_and_checked(self):
         archive = self.package("Vendor.Widget", "2.0.0")

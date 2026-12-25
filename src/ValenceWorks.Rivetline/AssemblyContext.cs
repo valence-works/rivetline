@@ -22,6 +22,13 @@ internal static partial class AssemblyContext
         var files = new List<(string Source, string Destination)>();
         var instructions = new StringBuilder("FROM rivetline-base\n");
         var destinations = new HashSet<string>(StringComparer.Ordinal);
+        if (plan.NuplaneFeed is { } feed)
+        {
+            if (plan.NuplaneTo is null || !Component().IsMatch(feed))
+                throw Invalid("Use nuplaneFeed with nuplaneTo and a simple feed name.");
+            // The lock covers these instructions, not the generated Nuplane files that carry the name.
+            Line($"# Nuplane feed: {feed}");
+        }
         if (packages.Count != 0)
         {
             if (plan.PackagesTo == null) throw Invalid("Choose a destination for the selected packages.");

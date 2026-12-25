@@ -84,7 +84,7 @@ internal sealed record ArchiveSource(string? Directory = null, string? Inventory
 internal sealed record AssemblyPlan(string? PackagesTo = null, string? NuplaneTo = null,
     Dictionary<string, string>? Files = null, PackageFile[]? Extract = null,
     Dictionary<string, string>? Links = null, Dictionary<string, string>? Environment = null,
-    string[]? Entrypoint = null, string[]? PreservePackageCase = null);
+    string[]? Entrypoint = null, string[]? PreservePackageCase = null, string? NuplaneFeed = null);
 internal sealed record PackageFile(string Package, string Path, string To);
 
 internal sealed record DistributionLock(int SchemaVersion, string RecipeSha256, IReadOnlyList<TargetLock> Targets, string? Revision = null);

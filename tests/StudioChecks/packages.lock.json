@@ -328,7 +328,7 @@
           "Npgsql": "[10.0.3, )",
           "NuGet.Protocol": "[7.9.0, )",
           "System.Security.Cryptography.Pkcs": "[10.0.16, )",
-          "ValenceWorks.Rivetline": "[1.4.0, )"
+          "ValenceWorks.Rivetline": "[1.5.0, )"
         }
       }
     }
