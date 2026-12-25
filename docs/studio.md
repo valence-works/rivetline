@@ -347,6 +347,8 @@ RIVETLINE_KEELCHART="$PWD/.artifacts/essentials" \
   RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-workspace" docker compose up --build -d
 ```
 
+Profiles with logical connections need Keelchart `93bd0a0` or later. Studio relies on it to reject an active store that has no connection. Earlier planners report that build as ready and omit the connection from the export. Restage a mounted profile with the new planner. An installed application bundle is tied to its planner revision, so the publisher must package it again and you must install it in a clean workspace.
+
 For a self-contained exercise, add `--sample` to the staging command. This replaces the native prerequisite with a scratch image and Keelchart’s shared persistence fixture. **Synthetic approvals** exercises planning, builds and downloads only. It has no application runtime.
 
 1. Create a recipe from **Elsa Essentials** and select **Route purchase approvals**. Under **Integrations**, Workflows and Decisions share `primary`.
