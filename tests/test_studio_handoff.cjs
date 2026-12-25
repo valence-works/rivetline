@@ -18,6 +18,7 @@ async function verify(page, origin, platform) {
   builds[2].edition = { ...edition, helloEnabled: true };
   builds[2].receipt = { ...receipt, lockSha256: 'sha256:' + '8'.repeat(64) };
   builds[0].output = [{ at: '2026-03-03T09:02:25Z', step: 'Verified' }];
+  builds[1].requirementsDigest = 'sha256:' + '7'.repeat(64);
   builds.push({ ...builds[2], id: 'failed', receipt: null, status: 'Failed' });
   let signedIn = false;
   await page.route(origin + '/cloud', route => route.fulfill({ json: { signedIn } }));
@@ -28,7 +29,7 @@ async function verify(page, origin, platform) {
     const values = {
       settings: { templates: { hello: true, manual: true }, sampleSource: { name: 'Hello' } },
       editions: [edition], bases: [], 'package-sources': [], builds,
-      'builds/new': builds[0], 'editions/my-recipe/builds': builds
+      'builds/new': builds[0], 'builds/middle': builds[1], 'editions/my-recipe/builds': builds
     };
     if (route.request().method() !== 'GET' || !path.startsWith(prefix) || !Object.hasOwn(values, path.slice(prefix.length))) {
       requests.push(path);
@@ -67,12 +68,18 @@ async function verify(page, origin, platform) {
     const yaml = decodeURIComponent((await link.getAttribute('href')).split(',')[1]);
     assert(yaml.includes(sha + '  distribution.lock.json'));
     assert(yaml.includes(' --locked --output replay'));
+    assert(!yaml.includes('keelchart'));
     assert(yaml.includes(provider === 'github' ? 'workflow_dispatch' : 'trigger: none'));
     assert(yaml.includes(platform === 'linux/amd64' ? 'ubuntu-24.04' : provider === 'github' ? 'ubuntu-24.04-arm' : 'LinuxArm64'));
     commands.push(yaml.slice(yaml.indexOf('set -euo'), yaml.indexOf('repository-commit.txt')).replace(/\n +/g, '\n'));
     await fit();
   }
   assert.equal(commands[0], commands[1]);
+  await page.goto(origin + '/?workspace=ws#/builds/middle');
+  await page.getByText('Set up a build pipeline').click();
+  await page.getByText(/writes application-requirements.json for the images it builds/).waitFor();
+  assert((await page.getByText('Download pipeline YAML').getAttribute('href')).includes('application-requirements.json'));
+  await fit();
   await page.goto(origin + '/?workspace=ws#/builds/new?compare=failed');
   await page.getByText(/selected build is unavailable/).waitFor();
   assert.deepEqual(errors, []);

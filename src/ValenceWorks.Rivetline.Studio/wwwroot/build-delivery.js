@@ -23,8 +23,19 @@ export function receiptDetails({ node, definitions }, receipt) {
 
 const replay = 'rivetline build --recipe recipe.json --lock distribution.lock.json --locked --output replay';
 
+// A rebuild can have a different image digest, so bind the reviewed plan to the new receipt.
+const exportRequirements = [
+  'git init -q "$scratch/keelchart"',
+  'git -C "$scratch/keelchart" fetch -q --depth 1 https://github.com/valence-works/keelchart 9762c503069393554ee25f221f7d868c2df89912',
+  'git -C "$scratch/keelchart" checkout -q FETCH_HEAD',
+  'dotnet build "$scratch/keelchart/src/Keelchart.Cli" -c Release -o "$scratch/planner"',
+  'jq -n --slurpfile receipt replay/build-receipt.json --slurpfile review composition/requirements-review.json \'{planDigest: $review[0].planDigest, targets: [$receipt[0].targets[] | {id: .name, platform, imageDigest: .imageManifestDigest}]}\' > "$scratch/evidence.json"',
+  'dotnet "$scratch/planner/keelchart.dll" manifest composition/application.json "$scratch/evidence.json" > "$scratch/requirements.json"',
+  'cp "$scratch/requirements.json" replay/application-requirements.json'
+];
+
 // Only substitute a validated checksum. Recipe text, package IDs and source URLs never enter the shell.
-export function pipelineFor(provider, receipt) {
+export function pipelineFor(provider, receipt, requirements = false) {
   const hash = /^sha256:([a-f0-9]{64})$/.exec(receipt.lockSha256)?.[1];
   const platform = receipt.targets[0]?.platform;
   if (!hash || !['linux/amd64', 'linux/arm64'].includes(platform) ||
@@ -42,6 +53,7 @@ export function pipelineFor(provider, receipt) {
     'dotnet tool install ValenceWorks.Rivetline.Cli --version 1.2.0 --tool-path "$scratch" --configfile "$scratch/NuGet.Config"',
     '"$scratch"/' + replay,
     'test -s replay/build-receipt.json',
+    ...(requirements ? exportRequirements : []),
     'cp distribution.lock.json replay/',
     'git rev-parse HEAD > replay/repository-commit.txt'
   ];
@@ -63,7 +75,7 @@ export function pipelineFor(provider, receipt) {
     '  - publish: recipes/distribution/replay', '    artifact: distribution', ''].join('\n');
 }
 
-function pipelineGuide(ui, receipt) {
+function pipelineGuide(ui, receipt, requirements) {
   const { node, label, p, link } = ui;
   if (!pipelineFor('github', receipt)) return null;
   const select = node('select', {}, new Option('GitHub Actions', 'github'), new Option('Azure DevOps', 'azure'));
@@ -71,7 +83,7 @@ function pipelineGuide(ui, receipt) {
   function render() {
     const github = select.value === 'github';
     const file = github ? '.github/workflows/rivetline.yml' : 'azure-pipelines.yml';
-    const yaml = pipelineFor(select.value, receipt);
+    const yaml = pipelineFor(select.value, receipt, requirements);
     const download = link('Download pipeline YAML', 'data:text/plain;charset=utf-8,' + encodeURIComponent(yaml), 'button');
     download.download = file.split('/').at(-1);
     instructions.replaceChildren(node('ol', { class: 'replay-steps' },
@@ -83,7 +95,8 @@ function pipelineGuide(ui, receipt) {
       ...(receipt.targets[0].platform === 'linux/arm64' ? [p(github ? 'Choose an ARM64 runner available to your repository.'
         : 'Replace LinuxArm64 with your own ARM64 agent pool with Docker and Buildx installed.', 'hint')] : []),
       download,
-      p('The manual pipeline verifies this lock and saves the images, lock and receipt as a pipeline artifact. Download fresh YAML if you change the lock.', 'hint'));
+      p('The manual pipeline verifies this lock and saves the images, lock and receipt as a pipeline artifact. Download fresh YAML if you change the lock.', 'hint'),
+      ...(requirements ? [p('It also writes application-requirements.json for the images it builds. Use that file with those images, not the one in the bundle.', 'hint')] : []));
   }
   select.onchange = render;
   render();
@@ -98,7 +111,7 @@ export function replayPanel(ui, build) {
     p('Extract the full CI bundle. From its root, run the locked build on ' + platforms.join(' and ') +
       ' with the Rivetline CLI, .NET 10 and Docker Buildx. Your runner may need access to the pinned base images.', 'hint'),
     copyValue(ui, replay, 'Copy replay command'),
-    pipelineGuide(ui, build.receipt),
+    pipelineGuide(ui, build.receipt, Boolean(build.requirementsDigest)),
     node('details', { class: 'build-comparison' }, node('summary', {}, 'Publish the verified images from your own runner'),
       node('div', { class: 'stack' },
         p('To promote this exact build, place its downloaded OCI archives, lock and receipt together in a clean directory. Keep their original filenames.'),
