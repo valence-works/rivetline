@@ -383,6 +383,9 @@ Build readiness and deployment readiness are separate. The export describes logi
 For the Elsa image, a deployment maps each logical connection to an Elsa persistence resource. Always set `DefaultResource`, because the image names no provider for the workflow and decision stores.
 
 ```bash
+ASPNETCORE_ENVIRONMENT=Development
+Elsa__Persistence__EntityFramework__Migrate__Policy=AutoMigrate
+ConnectionStrings__Elsa="Host=...;Database=elsa;..."
 Elsa__Persistence__DefaultResource=primary
 Elsa__Persistence__Resources__primary__Provider=PostgreSql
 Elsa__Persistence__Resources__primary__ConnectionName=Shared
@@ -394,7 +397,11 @@ ConnectionStrings__Separate="Host=...;Database=decisions;..."
 CShells__Shells__default__Configuration__Elsa__Persistence__Bindings__DecisionsEntityFrameworkCore=secondary
 ```
 
-`ConnectionStrings__Elsa` still sets the database for sign-in, secrets and Studio preferences. The requirements file does not list those stores. Elsa refuses to start when a binding names an unknown resource.
+`ConnectionStrings__Elsa` sets the database for sign-in, secrets and Studio preferences. The requirements file does not list those stores.
+
+- **Keep Workflows on the default resource.** Its single slot covers five Elsa stores that must move together. To separate the two, set `DefaultResource` to the connection of Workflows and bind Decisions to the other one.
+- **Check `/health/ready`, not only the container.** When a binding names an unknown resource, Elsa creates no tables and the check returns 503, but the container can keep running. The log says `resource-not-found`.
+- **Production needs more settings.** These layouts are tested in Development mode only. See **Run the image** under [Customize a published Elsa Essentials release](#customize-a-published-elsa-essentials-release).
 
 Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Add `--output NEW_DIRECTORY` to save the images and their requirements. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
 
