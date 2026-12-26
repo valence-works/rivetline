@@ -1,7 +1,8 @@
-"""Run against an isolated Studio with the native Essentials example mounted."""
+"""Run against an isolated Studio with the synthetic or the published Decisions example mounted."""
 import argparse
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -11,7 +12,7 @@ import zipfile
 from test_studio import api, expect_error, request, wait_for_build, wait_for_studio
 
 
-def verify(origin, build, planner):
+def verify(origin, build, planner, save):
     app = wait_for_studio(origin)["application"]
     synthetic = app["name"] == "Synthetic approvals"
     assert app["integration"]["provider"] == "postgresql"
@@ -21,14 +22,16 @@ def verify(origin, build, planner):
     # A raw feature (including a transitive store) must not bypass connection enrollment.
     raw = "DecisionEvaluation" if synthetic else "DecisionsEntityFrameworkCore"
     expect_error(origin, endpoint, dict(intent, includeReference=False, features={raw: True}),
-                 "Select a capability that includes example/decisions")
+                 "Select a capability that includes example/decisions" if synthetic else "feature package is absent")
     shared = api(origin, endpoint, intent)
     inspection = api(origin, "/composition-inspection")
     assert inspection["baseline"] == baseline["plan"] and inspection["reference"] == shared["plan"]
     assert [r["consumer"] for r in baseline["requirements"]["plan"]["requirements"]] == ["example/workflows"]
-    assert len(api(origin, "/discovery")["features"]) == (3 if synthetic else 81)
-    assert len(shared["plan"]["targets"][0]["enabled"]) == (2 if synthetic else 70)
-    assert len(shared["plan"]["targets"][0]["closure"]) == (3 if synthetic else 81)
+    platform = shared["plan"]["targets"][0]["platform"]
+    if synthetic:
+        assert len(api(origin, "/discovery")["features"]) == 3
+        assert len(shared["plan"]["targets"][0]["enabled"]) == 2
+        assert len(shared["plan"]["targets"][0]["closure"]) == 3
     review = shared["requirements"]
     assert (review["build"], review["deployment"], review["pendingBindings"]) == ("ready", "pending", ["primary"])
     decisions, workflows = review["plan"]["requirements"]
@@ -66,7 +69,7 @@ def verify(origin, build, planner):
     preset = api(origin, "/presets", dict(id=name, name=name, version="1.0.0", composition=split))
     assert preset["composition"]["integrations"] == connections
     assert api(origin, "/presets/" + preset["key"] + "/export")["presets"][0]["integrations"] == connections
-    saved = api(origin, "/editions", dict(name=name, platform="linux/arm64",
+    saved = api(origin, "/editions", dict(name=name, platform=platform,
                                          composition=dict(split, approval=shared["digest"])))
     path = "/editions/" + saved["id"]
     assert saved["composition"]["integrations"] == connections
@@ -78,7 +81,7 @@ def verify(origin, build, planner):
 
     for draft, result in [(intent, shared), (split, changed)]:
         digest = result["digest"]
-        api(origin, path, dict(name=name, platform="linux/arm64", composition=dict(draft, approval=digest)))
+        api(origin, path, dict(name=name, platform=platform, composition=dict(draft, approval=digest)))
         job = wait_for_build(origin, api(origin, path + "/builds?approval=" + digest, {}))
         downloads = "/api/builds/" + job["id"] + "/downloads/"
         raw = request(origin, downloads + "requirements").read()
@@ -96,6 +99,12 @@ def verify(origin, build, planner):
             assert json.loads(bundle.read("composition/evidence.json"))["targets"] == manifest["targets"]
             assert json.loads(bundle.read("composition/plan.json")) == result["plan"]
             assert "distribution.lock.json" in bundle.namelist()
+        if save:
+            folder = save / ("shared" if draft is intent else "split")
+            folder.mkdir(parents=True)
+            (folder / "application-requirements.json").write_bytes(raw)
+            with request(origin, downloads + "oci-server") as response, (folder / "server.oci.tar").open("xb") as file:
+                shutil.copyfileobj(response, file)
     print("Both manifests match review, verified image receipts and replay bundles.")
 
 
@@ -104,5 +113,6 @@ if __name__ == "__main__":
     parser.add_argument("origin")
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--planner", type=Path, help="Replay the capability ZIP with this keelchart.dll")
+    parser.add_argument("--output", type=Path, help="Save each built image and its requirements in this new folder")
     args = parser.parse_args()
-    verify(args.origin, args.build, args.planner)
+    verify(args.origin, args.build, args.planner, args.output)

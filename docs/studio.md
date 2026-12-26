@@ -358,30 +358,45 @@ Each selection goes through one Keelchart plan and a single approval covering al
 
 ### Logical connections and application requirements
 
-The optional [Essentials example](../examples/elsa-essentials/application.json) uses one fixed PostgreSQL provider and one persistence default. The profile supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings. The example uses the native ARM64 image qualified by the ACS pilot, with its packages and Nuplane lock already in the base. Studio overlays the selected shell features.
-
-The staging script builds [Keelchart at its pinned revision](https://github.com/valence-works/keelchart/tree/9762c503069393554ee25f221f7d868c2df89912) from a local clone. The native example requires the Phase 5.3 image from `conformance/essentials-postgresql/native-receipt.json` already loaded in Docker. Staging runs the enrollment probe without network access and requires Docker to preserve the OCI index. Use a fresh output directory and a separate workspace.
+The Elsa Essentials template can also offer Decisions and leave the choice of databases to the deployment. It uses the [same published image and prerequisites](#customize-a-published-elsa-essentials-release), and downloads the Decisions packages that [decisions.json](../examples/elsa-essentials/decisions.json) pins for that release from the public Elsa feed.
 
 ```bash
-KEELCHART=/path/to/keelchart
-mkdir -p .artifacts
-python3 -B examples/elsa-essentials/stage.py "$KEELCHART" .artifacts/essentials
-RIVETLINE_KEELCHART="$PWD/.artifacts/essentials" \
-  RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-workspace" docker compose up --build -d
+VERSION=4.0.0-preview.4000
+python3 -B examples/elsa-essentials/stage-published.py /path/to/keelchart "$VERSION" .artifacts/essentials-decisions --decisions
+RIVETLINE_KEELCHART="$PWD/.artifacts/essentials-decisions" \
+  RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-decisions-workspace" docker compose up --build -d
 ```
+
+Add `--platform linux/arm64` for ARM64. Use a fresh output directory and a separate workspace. [The profile](../examples/elsa-essentials/application.json) supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings.
 
 Profiles with logical connections need Keelchart `93bd0a0` or later. Studio relies on it to reject an active store that has no connection. Earlier planners report that build as ready and omit the connection from the export. Restage a mounted profile with the new planner. An installed application bundle is tied to its planner revision, so the publisher must package it again and you must install it in a clean workspace.
 
-For a self-contained exercise, add `--sample` to the staging command. This replaces the native prerequisite with a scratch image and Keelchart’s shared persistence fixture. **Synthetic approvals** exercises planning, builds and downloads only. It has no application runtime.
+To test planning, builds and downloads without Elsa, stage **Synthetic approvals** with `python3 -B examples/elsa-essentials/stage.py /path/to/keelchart NEW_DIRECTORY`. It uses a scratch image and has no application runtime.
 
 1. Create a recipe from **Elsa Essentials** and select **Route purchase approvals**. Under **Integrations**, Workflows and Decisions share `primary`.
 2. To split them, open **Customize connections**, add `secondary` and assign it to Decisions. Choosing **Use default** clears an override. Selecting a name explicitly keeps it pinned even if it matches the default. Removing a consumer with an override requires an explicit reset or restoring that consumer.
 3. Review and save the recipe. Review the build and approve it. A changed assignment requires a fresh approval even when the image inputs are identical.
 4. Open the verified build and download **application-requirements.json**, also at the root of the CI bundle. The worker asks Keelchart to bind the reviewed plan to each receipt’s platform and image manifest digest. The bundle preserves the frozen inputs under `composition/`. This file applies only to the image digests it lists. A locked replay can produce a different digest, so the [generated pipeline](#replay-a-studio-build-in-ci) writes a new file for the images it builds.
 
-Build readiness and deployment readiness are separate. The export describes logical requirements. Supply physical resources, environment bindings and credentials in deployment tooling. This local pilot does not deploy or authorize the new image in Packboat.
+Build readiness and deployment readiness are separate. The export describes logical requirements. Supply physical resources, environment bindings and credentials in deployment tooling.
 
-Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
+For the Elsa image, a deployment maps each logical connection to an Elsa persistence resource. Always set `DefaultResource`, because the image names no provider for the workflow and decision stores.
+
+```bash
+Elsa__Persistence__DefaultResource=primary
+Elsa__Persistence__Resources__primary__Provider=PostgreSql
+Elsa__Persistence__Resources__primary__ConnectionName=Shared
+ConnectionStrings__Shared="Host=...;Database=approval;..."
+# Only when Decisions uses the connection "secondary"
+Elsa__Persistence__Resources__secondary__Provider=PostgreSql
+Elsa__Persistence__Resources__secondary__ConnectionName=Separate
+ConnectionStrings__Separate="Host=...;Database=decisions;..."
+CShells__Shells__default__Configuration__Elsa__Persistence__Bindings__DecisionsEntityFrameworkCore=secondary
+```
+
+`ConnectionStrings__Elsa` still sets the database for sign-in, secrets and Studio preferences. The requirements file does not list those stores. Elsa refuses to start when a binding names an unknown resource.
+
+Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Add `--output NEW_DIRECTORY` to save the images and their requirements. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
 
 ## Build the published Elsa Foundation hosts together
 

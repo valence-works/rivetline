@@ -1,5 +1,6 @@
 """Stage a published Elsa Essentials image as a Studio application on PostgreSQL."""
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -7,14 +8,20 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import urllib.request
 import zipfile
 
-from stage import add_planner, build_planner, context_hash
+from stage import add_planner, approvals_catalog, build_planner, context_hash
 
 IMAGE = "docker.io/elsaworkflows/elsa-essentials-host"
 FEED = "app/profile-packages/"
 PROFILE = ["app/nuplane.lock.json", "app/profile-desired.json"]
 WRITABLE = ["shells.json", "appsettings.json"]
+HERE = Path(__file__).parent
+# These stores inherit the persistence resource that a deployment selects. The workflow engine follows the last one.
+WORKFLOW_STORES = ["ActivitiesDesignEntityFrameworkCore", "WorkflowsDesignEntityFrameworkCore",
+                   "WorkflowsPublishingEntityFrameworkCore", "WorkflowsRuntimeTestScopeEntityFrameworkCorePersistence",
+                   "WorkflowsRuntimeArtifactsEntityFrameworkCorePersistence"]
 
 
 def inspect(image, platform):
@@ -62,9 +69,26 @@ def read_features(packages, names):
     return sorted(features, key=lambda feature: feature["id"])
 
 
-def stage(keelchart, version, root, platform, work):
+def decision_packages(version):
+    """Download the pinned Decisions packages that belong to this Elsa release."""
+    pinned = json.loads((HERE / "decisions.json").read_bytes())
+    if version != pinned["elsa"]:
+        raise SystemExit(f"decisions.json pins the packages of {pinned['elsa']}. Update it for {version}.")
+    archives = {}
+    for package in pinned["packages"]:
+        name = f"{package['id']}.{package['version']}.nupkg"
+        url = f"{pinned['feed']}/v3/packages/{package['id']}/{package['version']}/{name}".lower()
+        with urllib.request.urlopen(url, timeout=60) as response:
+            archives[name] = response.read()
+        if base64.b64encode(hashlib.sha512(archives[name]).digest()).decode() != package["sha512"]:
+            raise ValueError("Changed package: " + name)
+    return pinned["packages"], archives
+
+
+def stage(keelchart, version, root, platform, work, decisions=False):
     if root.exists():
         raise SystemExit("Choose a fresh output directory.")
+    extra_pins, extras = decision_packages(version) if decisions else ([], {})
     digest, image = inspect(IMAGE + ":" + version, platform)
     labels = image["config"]["Labels"]
     base = "docker.io/" + labels["org.opencontainers.image.base.name"]
@@ -83,8 +107,12 @@ def stage(keelchart, version, root, platform, work):
         raise SystemExit(f"Essentials {version} has no PostgreSQL settings. Choose 4.0.0-preview.4000 or later.")
     shells = json.loads(files.pop("app/shells.json"))
     selected = shells["CShells"]["Shells"]["default"]["Features"]
-    app = json.loads(Path(__file__).with_name("published.json").read_bytes())
+    app = json.loads((HERE / "published.json").read_bytes())
+    if decisions:
+        app.update(json.loads((HERE / "application.json").read_bytes()))
     for feature, settings in json.loads(files.pop(overlay))["CShells"]["Shells"]["default"]["Features"].items():
+        if decisions and feature in WORKFLOW_STORES:
+            continue  # A provider here would override the resource that the deployment selects.
         # Studio starts the image without a network, so that check goes back to SQLite.
         sqlite = {"Provider": selected[feature].get("Provider", "Sqlite")}
         if "SqlitePath" in selected[feature]:
@@ -93,7 +121,7 @@ def stage(keelchart, version, root, platform, work):
         for name, value in sqlite.items():
             app["readiness"]["environment"][f"CShells__Shells__default__Features__{feature}__{name}"] = value
     disabled = sorted(name for name, value in selected.items() if value is False)
-    features = read_features(packages, selected.keys())
+    features = read_features({**packages, **extras}, selected.keys())
     if "SecretsAttention" not in [feature["id"] for feature in features]:
         raise ValueError("Choose another optional feature for the example capability.")
 
@@ -111,7 +139,8 @@ def stage(keelchart, version, root, platform, work):
             settings[name] = json.dumps(document, indent=2).encode()
 
     root.mkdir(parents=True)
-    add_planner(build_planner(keelchart, work), root)
+    planner = build_planner(keelchart, work)
+    add_planner(planner, root)
 
     def save(path, data):
         path = root / path
@@ -131,7 +160,7 @@ def stage(keelchart, version, root, platform, work):
         "COPY --from=rivetline-packages / /" + FEED,
         "COPY " + " ".join(PROFILE + sorted(settings.keys() - set(WRITABLE))) + " /app/",
         "COPY --chown=1654:1654 " + " ".join(WRITABLE) + " /app/", ""]).encode())
-    for name, data in packages.items():
+    for name, data in {**packages, **extras}.items():
         save("archives/server/" + FEED + name, data)
 
     pins = [dict(id=p["id"], version=p["version"], sha512=p["hash"].removeprefix("sha512:"))
@@ -142,26 +171,42 @@ def stage(keelchart, version, root, platform, work):
         schemaVersion=1, source=dict(repository="https://github.com/elsa-workflows/elsa-foundation", revision=revision),
         targets=[dict(name="server", platform=platform, baseImage=base, context="server", allowPrerelease=True,
                       packageFeed="archives/server/" + FEED[:-1], packageInventory="server/app/nuplane.lock.json")]))
-    alerts = "elsa.essentials/secret-alerts"
+    def rule(contribution, features, packages=(), **more):
+        return dict(contribution=contribution, target="server", host=host, packages=list(packages), features=features,
+                    settings=[], assets=[], **more)
+
+    def store(feature):
+        return [dict(slot="store", feature=feature, provider="postgresql")]
+
+    if decisions:
+        schema, catalog = "keelchart/connections-1", approvals_catalog(planner)
+        baseline, reference = ["example/workflows-base"], ["example/purchase-approval"]
+        rules = [rule("example/decisions", ["ActorDecisionsWorkflows", "DecisionsApi", "DecisionsDesign",
+                                            "DecisionsEntityFrameworkCore"], extra_pins,
+                      slots=store("DecisionsEntityFrameworkCore")),
+                 rule("example/workflows", [*WORKFLOW_STORES, "WorkflowsRuntimeKernelHosting"],
+                      slots=store("WorkflowsDesignEntityFrameworkCore"))]
+    else:
+        alerts = "elsa.essentials/secret-alerts"
+        schema, baseline, reference = "keelchart/pilot-1", [], ["elsa.essentials/alerts"]
+        catalog = dict(id="elsa.essentials", revision="1",
+                       capabilities=[dict(id=reference[0], title=app["capability"], contributions=[alerts])],
+                       contributions=[dict(id=alerts, revision="1", requires=[])])
+        rules = [rule(alerts, ["SecretsAttention"])]
     intent = dict(
-        schema="keelchart/pilot-1",
-        catalog=declare("catalog", dict(
-            id="elsa.essentials", revision="1",
-            capabilities=[dict(id="elsa.essentials/alerts", title=app["capability"], contributions=[alerts])],
-            contributions=[dict(id=alerts, revision="1", requires=[])])),
+        schema=schema,
+        catalog=declare("catalog", catalog),
         preset=declare("preset", dict(id="elsa.essentials/baseline", revision=revision, targets=[dict(
             id="server", host=host, platform=platform, baseImage=base, contextSha256=context_hash(root / "server"),
             packageSource=FEED[:-1], packages=pins, enabled=sorted(selected.keys() - set(disabled)), disabled=disabled)])),
         mappings=declare("mappings", dict(
-            id="elsa.essentials/bindings", revision="1", catalogId="elsa.essentials", catalogRevision="1",
-            presetId="elsa.essentials/baseline", presetRevision=revision,
-            rules=[dict(contribution=alerts, target="server", host=host, packages=[], features=["SecretsAttention"],
-                        settings=[], assets=[])])),
+            id="elsa.essentials/bindings", revision="1", catalogId=catalog["id"], catalogRevision=catalog["revision"],
+            presetId="elsa.essentials/baseline", presetRevision=revision, rules=rules)),
         inventory=declare("inventory", dict(id="elsa.essentials/manifests", revision=revision, hosts=[dict(
-            id=host, available=[], features=features)])),
+            id=host, available=extra_pins, features=features)])),
         enable=[], remove=[], settings=[])
-    save(app["baseline"] + ".json", dict(intent, capabilities=[]))
-    save(app["reference"] + ".json", dict(intent, capabilities=["elsa.essentials/alerts"]))
+    save(app["baseline"] + ".json", dict(intent, capabilities=baseline))
+    save(app["reference"] + ".json", dict(intent, capabilities=reference))
     print(f"Elsa Essentials {version} for {platform} is ready at {root}")
 
 
@@ -171,6 +216,8 @@ if __name__ == "__main__":
     parser.add_argument("version", help="Published image tag, e.g. 4.0.0-preview.4000")
     parser.add_argument("output", type=Path)
     parser.add_argument("--platform", choices=["linux/amd64", "linux/arm64"], default="linux/amd64")
+    parser.add_argument("--decisions", action="store_true",
+                        help="Offer Decisions and let deployments share or split the PostgreSQL databases")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        stage(args.keelchart.resolve(), args.version, args.output.resolve(), args.platform, Path(temp))
+        stage(args.keelchart.resolve(), args.version, args.output.resolve(), args.platform, Path(temp), args.decisions)

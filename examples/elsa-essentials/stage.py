@@ -1,4 +1,4 @@
-"""Stage the opt-in native Essentials profile from a trusted Keelchart checkout and local OCI image."""
+"""Stage a synthetic application for tests of logical connections."""
 import argparse
 import hashlib
 import json
@@ -6,36 +6,11 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 
 
 REVISION = "9762c503069393554ee25f221f7d868c2df89912"
-
-
-def native(keelchart, work):
-    trial = keelchart / "conformance/essentials-postgresql"
-    sys.path.insert(0, str(trial))
-    from projection import enrollment, review
-    from qualify import docker
-
-    receipt = json.loads((trial / "native-receipt.json").read_bytes())
-    image = receipt["imageIndex"]
-    facts = enrollment(docker, work, "Host=localhost;Database=metadata", receipt)
-    review(work, facts, False, receipt)
-    # Retain the original OCI index, Nuplane package set and lock. Only overlay shell selections.
-    docker("image", "save", "-o", str(work / "image.tar"), image)
-    container = docker("create", "--pull=never", "--network", "none", image)
-    try:
-        docker("cp", container + ":/app/profile/shells.json", str(work / "shells.json"))
-    finally:
-        docker("rm", "-v", container)
-    shell = json.loads((work / "shells.json").read_bytes())
-    features = shell["CShells"]["Shells"]["default"]["Features"]
-    for key in ("ActorDecisionsWorkflows", "DecisionsEntityFrameworkCore"):
-        del features[key]
-    return image, shell, "elsa-workflows/elsa-foundation", receipt["elsaChange"]
 
 
 def sample(keelchart, work):
@@ -49,7 +24,7 @@ def sample(keelchart, work):
     with tarfile.open(work / "image.tar") as archive:
         image = json.load(archive.extractfile("index.json"))["manifests"][0]["digest"]
     shell = {"CShells": {"Shells": {"default": {"Features": {"WorkflowStore": {}}}}}}
-    return image, shell, "valence-works/keelchart", REVISION
+    return image, shell
 
 
 def build_planner(checkout, folder):
@@ -57,7 +32,7 @@ def build_planner(checkout, folder):
     keelchart = folder / "planner"
     archive = folder / "planner.zip"
     subprocess.run(["git", "-C", checkout, "archive", "-o", archive, "--format=zip", REVISION,
-                    "src", "conformance/shared-persistence", "conformance/essentials-postgresql"], check=True)
+                    "src", "conformance/shared-persistence"], check=True)
     shutil.unpack_archive(archive, keelchart)
     subprocess.run(["dotnet", "build", keelchart / "src/Keelchart.Cli", "-c", "Release"], check=True)
     return keelchart
@@ -86,17 +61,25 @@ def context_hash(folder):
     return tree.hexdigest()
 
 
-def stage(checkout, root, work, synthetic):
+def approvals_catalog(keelchart):
+    """Workflows already needs persistence before the optional Decisions capability is selected."""
+    catalog = json.loads((keelchart / "conformance/shared-persistence/catalog.json").read_bytes())
+    catalog.update(id="trial.elsa/approvals", revision="1")
+    catalog["capabilities"].append(dict(id="example/workflows-base", title="Run workflows",
+                                        contributions=["example/workflows"]))
+    return catalog
+
+
+def stage(checkout, root, work):
     if root.exists():
         raise SystemExit("Choose a fresh output directory.")
     keelchart = build_planner(checkout, work.parent)
     work.mkdir()
-    image, shell, repository, revision = (sample if synthetic else native)(keelchart, work)
+    image, shell = sample(keelchart, work)
     root.mkdir(parents=True)
     add_planner(keelchart, root)
     profile = json.loads(Path(__file__).with_name("application.json").read_bytes())
-    if synthetic:
-        profile.update(name="Synthetic approvals", description="Test logical connections without an application runtime.")
+    profile.update(name="Synthetic approvals", description="Test logical connections without an application runtime.")
     (root / "application.json").write_text(json.dumps(profile))
     layout = root / "bases/server"
     layout.mkdir(parents=True)
@@ -123,18 +106,14 @@ def stage(checkout, root, work, synthetic):
         return hashlib.sha256(raw).hexdigest()
 
     base = "local/essentials@" + image
-    write("recipe", dict(schemaVersion=1, source=dict(repository="https://github.com/" + repository,
-        revision=revision), targets=[dict(name="server", platform="linux/arm64", baseImage=base,
+    write("recipe", dict(schemaVersion=1, source=dict(repository="https://github.com/valence-works/keelchart",
+        revision=REVISION), targets=[dict(name="server", platform="linux/arm64", baseImage=base,
                                          baseLayout="bases/server", context="server")]))
     intent = read("application")["intent"]
-    catalog, preset, mappings = read("catalog"), read("preset"), read("mappings")
-    # Workflows already needs persistence before the optional Decisions capability is selected.
-    catalog.update(id="trial.elsa/approvals", revision="1")
-    catalog["capabilities"].append(dict(id="example/workflows-base", title="Run workflows",
-                                        contributions=["example/workflows"]))
-    preset.update(revision=revision)
+    catalog, preset, mappings = approvals_catalog(keelchart), read("preset"), read("mappings")
+    preset.update(revision=REVISION)
     preset["targets"][0].update(baseImage=base, packageSource="baked", contextSha256=context_hash(context))
-    mappings.update(id="trial.elsa/studio-postgresql", revision="1", presetRevision=revision, catalogId=catalog["id"])
+    mappings.update(id="trial.elsa/studio-postgresql", revision="1", presetRevision=REVISION, catalogId=catalog["id"])
     for name, doc in [("catalog", catalog), ("preset", preset), ("mappings", mappings), ("inventory", read("inventory"))]:
         intent[name] = dict(id=doc["id"], revision=doc["revision"], sha256=write(name, doc))
     write("essentials", dict(intent, capabilities=["example/workflows-base"]))
@@ -145,7 +124,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("keelchart", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--sample", action="store_true", help="Use a synthetic scratch base for archive tests.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        stage(args.keelchart.resolve(), args.output.resolve(), Path(temp) / "work", args.sample)
+        stage(args.keelchart.resolve(), args.output.resolve(), Path(temp) / "work")
