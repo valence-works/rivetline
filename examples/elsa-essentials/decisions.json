@@ -1,0 +1,41 @@
+{
+  "elsa": "4.0.0-preview.4000",
+  "feed": "https://f.feedz.io/elsa-workflows/elsa-4/nuget",
+  "packages": [
+    {
+      "id": "Elsa.Decisions",
+      "version": "4.0.9-preview",
+      "sha512": "AFSrznMy2pKg3yJl2vDSKd4cg322jI8x9r9IeIwgcKYNCPaIHimrgwV/F6zBaB4uydkIEQ312J0KdHhyxBKCrw=="
+    },
+    {
+      "id": "Elsa.Decisions.Api",
+      "version": "4.0.10-preview",
+      "sha512": "tdF1QIq8HqYMw/TibVjq6qVCdOuG6C2ZYq3g3XbjZKcW/N8DoWxdUD0HSBDCO04cckiVQJguqfICzNpVU3AbpA=="
+    },
+    {
+      "id": "Elsa.Decisions.Core",
+      "version": "4.0.9-preview",
+      "sha512": "7QykDfAVRevaVTyJTfp+hLcGG6PyFdamj4l7bzUkqqpIUuHYtoa6wksiyu/2ZfNt2yYTjFvNfDDD6QkLZAe4eQ=="
+    },
+    {
+      "id": "Elsa.Decisions.Design",
+      "version": "4.0.10-preview",
+      "sha512": "fY4+opFuTrZd3y6J5GdIESID1zLBsjzZznpEroIuA4Tp3zcjwDWSjxDWJn34s4ILW9AnKz/0EwesORoXZfjbeg=="
+    },
+    {
+      "id": "Elsa.Decisions.Persistence.Core",
+      "version": "4.0.10-preview",
+      "sha512": "hMTQAvJwedZytcFhbSwFgmJG7F94TJSCnxRcWqA8kPp3GaTclvVRw56xP6l1WdstdcJ49+X/dfXVE3QStj1a4Q=="
+    },
+    {
+      "id": "Elsa.Decisions.Persistence.EntityFrameworkCore",
+      "version": "4.0.11-preview",
+      "sha512": "qdjtwc49RboTGlYefCvZzZwHJO20bri262T1y7WQNoYIs4VLbqus43Eo1DCKQSfq3m9BjjLaDYIPLTeQpHkovQ=="
+    },
+    {
+      "id": "Elsa.Decisions.Workflows.Actor",
+      "version": "4.0.8-preview",
+      "sha512": "npNYysoUD/fKChzcIGzsD76AM6yJjgRKIW3NRreuH9HMKXnN6s9xUsk3AIvr/p2fh8KUwUftDTLoPV7ZzPC1xg=="
+    }
+  ]
+}

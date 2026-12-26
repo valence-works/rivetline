@@ -110,7 +110,7 @@ jobs:
           revision="$(sed -n 's/^REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' examples/elsa-essentials/stage.py)"
           git init -q "$RUNNER_TEMP/keelchart"
           git -C "$RUNNER_TEMP/keelchart" fetch -q --depth 1 https://github.com/valence-works/keelchart "$revision"
-          python3 -B examples/elsa-essentials/stage.py "$RUNNER_TEMP/keelchart" "$RUNNER_TEMP/essentials" --sample
+          python3 -B examples/elsa-essentials/stage.py "$RUNNER_TEMP/keelchart" "$RUNNER_TEMP/essentials"
 
       - name: Check planning, builds, exports and the connection editor
         run: |
