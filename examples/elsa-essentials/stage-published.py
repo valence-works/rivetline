@@ -69,27 +69,44 @@ def read_features(packages, names):
     return sorted(features, key=lambda feature: feature["id"])
 
 
-def decision_packages(version):
-    """Download the pinned Decisions packages that belong to this Elsa release."""
-    pinned = json.loads((HERE / "decisions.json").read_bytes())
-    if version != pinned["elsa"]:
-        raise SystemExit(f"decisions.json pins the packages of {pinned['elsa']}. Update it for {version}.")
-    archives = {}
-    for package in pinned["packages"]:
-        name = f"{package['id']}.{package['version']}.nupkg"
-        url = f"{pinned['feed']}/v3/packages/{package['id']}/{package['version']}/{name}".lower()
+def package_versions(image, platform):
+    """Read which package versions belong to this Elsa release. Previews up to 4000 have no such list."""
+    script = "test ! -e /app/package-versions.json || cat /app/package-versions.json"
+    return json.loads(subprocess.check_output(["docker", "run", "--rm", "--platform", platform, "--network", "none",
+                                               "--entrypoint", "sh", image, "-c", script]) or "{}")
+
+
+def decision_packages(version, image, platform):
+    """Download the Decisions packages that belong to this Elsa release."""
+    document = json.loads((HERE / "decisions.json").read_bytes())
+    packages = document["packages"]
+    if version != document["elsa"]:
+        versions = package_versions(image, platform)
+        if not versions:
+            raise SystemExit(f"Elsa {version} does not list its package versions. Choose {document['elsa']} or later.")
+        missing = [package["id"] for package in packages if package["id"] not in versions]
+        if missing:
+            raise SystemExit(f"Elsa {version} does not list {', '.join(missing)}. Update decisions.json for this release.")
+        packages = [dict(id=package["id"], version=versions[package["id"]]) for package in packages]
+    pins, archives = [], {}
+    for package in packages:
+        # Studio looks for archives by their lowercase name.
+        name = f"{package['id']}.{package['version']}.nupkg".lower()
+        url = f"{document['feed']}/v3/packages/{package['id']}/{package['version']}/{name}".lower()
         with urllib.request.urlopen(url, timeout=60) as response:
             archives[name] = response.read()
-        if base64.b64encode(hashlib.sha512(archives[name]).digest()).decode() != package["sha512"]:
+        sha512 = base64.b64encode(hashlib.sha512(archives[name]).digest()).decode()
+        if package.get("sha512", sha512) != sha512:
             raise ValueError("Changed package: " + name)
-    return pinned["packages"], archives
+        pins.append(dict(id=package["id"], version=package["version"], sha512=sha512))
+    return pins, archives
 
 
 def stage(keelchart, version, root, platform, work, decisions=False):
     if root.exists():
         raise SystemExit("Choose a fresh output directory.")
-    extra_pins, extras = decision_packages(version) if decisions else ([], {})
     digest, image = inspect(IMAGE + ":" + version, platform)
+    extra_pins, extras = decision_packages(version, IMAGE + "@" + digest, platform) if decisions else ([], {})
     labels = image["config"]["Labels"]
     base = "docker.io/" + labels["org.opencontainers.image.base.name"]
     base_digest, base_image = inspect(base, platform)
@@ -110,7 +127,12 @@ def stage(keelchart, version, root, platform, work, decisions=False):
     app = json.loads((HERE / "published.json").read_bytes())
     if decisions:
         app.update(json.loads((HERE / "application.json").read_bytes()))
-    for feature, settings in json.loads(files.pop(overlay))["CShells"]["Shells"]["default"]["Features"].items():
+    postgresql = json.loads(files.pop(overlay))
+    provided = postgresql["CShells"]["Shells"]["default"].pop("Features")
+    if postgresql != {"CShells": {"Shells": {"default": {}}}}:
+        # Leaving these out would silently keep stores on SQLite.
+        raise SystemExit(f"Essentials {version} has PostgreSQL settings that this script does not know: {json.dumps(postgresql)}")
+    for feature, settings in provided.items():
         if decisions and feature in WORKFLOW_STORES:
             continue  # A provider here would override the resource that the deployment selects.
         # Studio starts the image without a network, so that check goes back to SQLite.
