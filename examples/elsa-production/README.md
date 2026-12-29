@@ -20,7 +20,7 @@ rm -rf recipe.lock.json out
 dotnet tool run rivetline -- prepare --recipe recipe.json --lock recipe.lock.json --output out
 ```
 
-Commit `recipe.json` and `recipe.lock.json`, then create the pipeline. It bakes exactly what the lock names, so every later change of the recipe or of `context` needs the last two commands again.
+Commit `recipe.json` and `recipe.lock.json`, set up the [database accounts](#database-accounts), then create the pipeline, whose first run migrates the database. It bakes exactly what the lock names, so every later change of the recipe or of `context` needs the last two commands again.
 
 ## Add your own activities
 
@@ -39,7 +39,7 @@ The pipeline applies new migrations before you deploy. Replace the hosts one at 
 
 ## Database accounts
 
-The hosts don't create or change tables, so give them an account of their own without that right. The pipeline's `ELSA_EF_CONNECTION` uses the account that owns the database. Run this once with the owner's account, before the first migration. `elsa_app` is the hosts' account:
+The hosts don't create or change tables, so give them an account of their own without that right. The pipeline's `ELSA_EF_CONNECTION` uses the account that owns the database. Create both accounts and the database, then run this once with the owner's account, before the first migration. `elsa_app` is the hosts' account:
 
 ```sql
 CREATE SCHEMA "Identity";
