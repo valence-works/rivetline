@@ -1,0 +1,2 @@
+# The lock holds the hash of each file, so a checkout must not change line endings.
+* text=auto eol=lf

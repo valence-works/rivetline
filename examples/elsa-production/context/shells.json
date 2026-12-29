@@ -1,0 +1,206 @@
+{
+  "Elsa": {
+    "Authentication": {
+      "Enabled": true
+    },
+    "Identity": {
+      "OpenIddict": {
+        "EntityFrameworkCore": {
+          "Enabled": true
+        }
+      }
+    },
+    "Persistence": {
+      "EntityFramework": {
+        "Provider": "PostgreSql",
+        "Migrate": {
+          "Policy": "Validate"
+        }
+      }
+    },
+    "Cluster": {
+      "Membership": {
+        "EntityFrameworkCore": {
+          "Enabled": true
+        }
+      },
+      "RunnabilityReport": {
+        "Enabled": true
+      }
+    },
+    "DataProtection": {
+      "EntityFrameworkCore": {
+        "Enabled": true
+      }
+    }
+  },
+  "Nuplane": {
+    "Capabilities": {
+      "ef-provider": "PostgreSql"
+    }
+  },
+  "CShells": {
+    "Shells": {
+      "default": {
+        "Name": "default",
+        "Features": {
+          "Primitives": {},
+          "Serialization": {},
+          "Mediator": {},
+          "Events": {},
+          "Tasks": {},
+          "DatabaseDistributedLocking": {
+            "Provider": "PostgreSql"
+          },
+          "Expressions": {},
+          "ExpressionsApi": {},
+          "ApiCapabilities": {},
+          "ModularityApi": {},
+          "ModularityAttention": {},
+          "AttentionApi": {},
+          "Http": {},
+          "ActivitiesHttp": {},
+          "JavaScriptExpressions": {
+            "TypeDescriptors": [
+              {
+                "TypeFullName": "System.DateTime"
+              },
+              {
+                "TypeFullName": "System.DateTimeOffset"
+              },
+              {
+                "TypeFullName": "System.TimeSpan"
+              },
+              {
+                "TypeFullName": "System.Guid"
+              },
+              {
+                "TypeFullName": "System.Random"
+              },
+              {
+                "TypeFullName": "System.Object"
+              },
+              {
+                "TypeFullName": "System.Text.Json.Nodes.JsonNode, System.Text.Json"
+              },
+              {
+                "TypeFullName": "System.String"
+              },
+              {
+                "TypeFullName": "System.Boolean"
+              },
+              {
+                "TypeFullName": "System.Int16"
+              },
+              {
+                "TypeFullName": "System.Int32"
+              },
+              {
+                "TypeFullName": "System.Int64"
+              },
+              {
+                "TypeFullName": "System.Decimal"
+              },
+              {
+                "TypeFullName": "System.Single"
+              },
+              {
+                "TypeFullName": "System.Double"
+              },
+              {
+                "TypeFullName": "System.Byte[]"
+              },
+              {
+                "TypeFullName": "System.IO.Stream"
+              },
+              {
+                "TypeFullName": "System.DateOnly"
+              },
+              {
+                "TypeFullName": "System.TimeOnly"
+              },
+              {
+                "TypeFullName": "System.Collections.Generic.IDictionary`2[[System.String, System.Private.CoreLib, Version=10.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e],[System.Object, System.Private.CoreLib, Version=10.0.0.0, Culture=neutral, PublicKeyToken=7cec85d7bea7798e]]"
+              }
+            ]
+          },
+          "JavaScriptJintEngine": {},
+          "JavaScriptActivities": {},
+          "ActivitiesScripting": {},
+          "JavaScriptWorkflowsDesign": {},
+          "JavaScriptEndpoints": {},
+          "Liquid": {},
+          "ActivitiesPrimitives": {},
+          "ActivitiesSequence": {},
+          "ActivitiesFlowchart": {},
+          "ActivitiesControlFlow": {},
+          "ActivitiesDispatchWorkflowDesign": {},
+          "ActivitiesRuntimeHosting": {},
+          "ActivitiesGraphRuntimeHosting": {},
+          "ActivitiesGraphDesign": {},
+          "ActivitiesDesignApi": {},
+          "ActivitiesDesignEntityFrameworkCore": {},
+          "ActivitiesDesignReconciliation": {},
+          "ClrActivityReconciliation": {},
+          "WorkflowsDesignApi": {},
+          "WorkflowsDesignEntityFrameworkCore": {},
+          "WorkflowDesignValidations": {},
+          "WorkflowsPublishing": {},
+          "WorkflowsPublishingApi": {},
+          "WorkflowsPublishingEntityFrameworkCore": {},
+          "WorkflowsRuntimeHosting": {
+            "Provider": "PostgreSQL",
+            "Tenant": "default",
+            "PreparedStandaloneStarts": true
+          },
+          "UserTasksRuntime": {},
+          "WorkflowsRuntimeUserTasksApi": {},
+          "StandaloneTriggersApi": {},
+          "StandaloneHttpTriggerAuthoring": {},
+          "StandaloneEventTriggerAuthoring": {},
+          "StandaloneScheduleTriggerAuthoring": {},
+          "PreparedStandaloneScheduleTriggers": {},
+          "Secrets": {},
+          "SecretsApi": {},
+          "SecretsWorkflows": {},
+          "SecretsEntityFrameworkCore": {},
+          "FoundationIdentityAbstractions": {},
+          "FoundationIdentityApi": {},
+          "FoundationIdentityAspNetCoreIdentity": {
+            "IsDefault": true
+          },
+          "FoundationIdentityAspNetCoreIdentityEntityFrameworkCore": {
+            "SeedAdminUserName": "admin",
+            "SeedAdminEmail": "admin@example.com",
+            "SeedAdminRoleName": "administrator"
+          },
+          "IdentityIamEntityFrameworkCore": {},
+          "IdentityProviderConfigurationEntityFrameworkCore": {},
+          "FoundationIdentityOidc": {
+            "IsDefault": false
+          },
+          "FoundationIdentityOpenIddict": {
+            "Provider": "PostgreSql"
+          },
+          "StudioPreferences": {},
+          "StudioPreferencesApi": {},
+          "StudioPreferencesEntityFrameworkCore": {},
+          "WorkflowsRuntimeArtifactsEntityFrameworkCorePersistence": {
+            "CacheWorkflowExecutables": true,
+            "WorkflowExecutableCacheCapacity": 256
+          },
+          "WorkflowsRuntimeTestScopeEntityFrameworkCorePersistence": {},
+          "ActivitiesScheduling": {},
+          "WorkflowsRuntimePublicationEntityFrameworkCorePersistence": {},
+          "WorkflowsDashboardRetained": {},
+          "WorkflowsDashboardPortfolioEntityFrameworkCore": {}
+        },
+        "Configuration": {
+          "WebRouting": {
+            "Path": ""
+          }
+        }
+      }
+    }
+  }
+}

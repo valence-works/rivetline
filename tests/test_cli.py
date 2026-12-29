@@ -48,9 +48,20 @@ if sys.argv[1] in ('pull', 'create', 'rm'):
 if sys.argv[1:3] == ['image', 'inspect']:
     labels = {'tfm':'net10.0', 'deps':'/app/Host.deps.json', 'contract':os.getenv('TEST_CONTRACT','2'),
               'provided':os.getenv('TEST_PROVIDED','Shared')}
+    if 'TEST_VERSIONS' in os.environ:
+        labels['versions'] = '/app/versions.json'
     print(('linux/arm/v7 ' if '.Variant' in sys.argv[4] else 'linux/arm64 ') + json.dumps({'io.valenceworks.image-profile.'+k:v for k,v in labels.items()}))
     sys.exit(0)
 if sys.argv[1] == 'cp':
+    if '/appsettings' in sys.argv[2]:
+        settings = json.loads(os.getenv('TEST_SETTINGS', '{}')).get(sys.argv[2].split('/')[-1])
+        if settings is None:
+            sys.exit(1)
+        pathlib.Path(sys.argv[-1]).write_text(settings)
+        sys.exit(0)
+    if sys.argv[2].endswith('/versions.json'):
+        pathlib.Path(sys.argv[-1]).write_text(os.environ['TEST_VERSIONS'])
+        sys.exit(0)
     pathlib.Path(sys.argv[-1]).write_text(json.dumps({'libraries':{
         'Shared/2.0.0':{'type':'package'},'Private/1.0.0':{'type':'package'},'Host/1.0.0':{'type':'project'}}}))
     sys.exit(0)
@@ -193,6 +204,63 @@ class TestDistribution(unittest.TestCase):
         target = json.loads((self.root / "lock.json").read_bytes())["targets"][0]
         self.assertEqual(target["providedPackages"], {"Shared": "2.0.0", "Private": "1.0.0"})
         self.assertEqual([p["id"] for p in target["packages"]], ["Module", "Shared"])
+
+    def test_contract_1_leaves_out_the_projects_that_the_host_shares(self):
+        self.host_recipe()
+        self.package("Host", "1.0.0")
+        self.package("Module", "1.0.0", {"Host": "[1.0.0,2.0.0)"})
+        self.env["TEST_CONTRACT"] = "1"
+        shares = '{ // the host accepts comments\n "Nuplane": { "HostProvidedPackages": %s } }'
+        for index, (settings, baked) in enumerate((
+                ({}, ["Host", "Module"]),
+                ({"appsettings.json": shares % '["host"]'}, ["Module"]),
+                ({"appsettings.json": shares % '[]', "appsettings.Production.json": shares % '["Host"]'}, ["Module"]))):
+            self.env["TEST_SETTINGS"] = json.dumps(settings)
+            run = self.build(f"output-{index}", command="prepare", lock=None)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            target = json.loads((self.root / f"output-{index}/distribution.lock.json").read_bytes())["targets"][0]
+            self.assertEqual([p["id"] for p in target["packages"]], baked)
+        for index, settings in enumerate(('{ "Nuplane"', shares % '[1]', shares % '"Host"')):
+            self.env["TEST_SETTINGS"] = json.dumps({"appsettings.json": settings})
+            run = self.build(f"invalid-{index}", command="prepare", lock=None)
+            self.assertIn("The host's appsettings.json is not valid.", run.stderr)
+
+    def test_dependencies_get_the_version_that_the_host_names(self):
+        for version in ("1.0.0", "1.0.1", "1.0.2"):
+            self.package("Library", version)
+        self.package("Module", "1.0.0", {"Library": "1.0.0"})
+        def baked(output, packages, versions):
+            self.env["TEST_VERSIONS"] = versions
+            self.write_recipe(self.target("server", packageFeed="feed", useHostPackages=True, packages=packages,
+                                          assembly={"packagesTo": "/app/profile/packages", "nuplaneTo": "/app/profile"}))
+            run = self.build(output, command="prepare", lock=None)
+            if run.returncode != 0:
+                return run.stderr
+            target = json.loads((self.root / output / "distribution.lock.json").read_bytes())["targets"][0]
+            return {package["id"]: package["version"] for package in target["packages"]}
+        fixed = json.dumps({"Library": "1.0.1", "Unused": "1.0.0"})
+        self.assertEqual(baked("fixed", {"Module": "1.0.0"}, fixed), {"Module": "1.0.0", "Library": "1.0.1"})
+        self.assertEqual(baked("chosen", {"Module": "1.0.0", "Library": "1.0.2"}, fixed), {"Module": "1.0.0", "Library": "1.0.2"})
+        self.assertIn("NU1102 Library", baked("missing", {"Module": "1.0.0"}, json.dumps({"Library": "1.0.0.1"})))
+        self.assertEqual(baked("preview", {"Module": "1.0.0"}, json.dumps({"Unused": "1.0.0-preview.1"})),
+                         {"Module": "1.0.0", "Library": "1.0.0"})
+        self.assertIn("The host's versions.json is not valid.", baked("invalid", {"Module": "1.0.0"}, "[]"))
+
+    def test_packages_keep_dependencies_that_the_sdk_framework_supersedes(self):
+        self.package("System.Text.Json", "8.0.0")
+        self.package("Module", "1.0.0", {"System.Text.Json": "8.0.0"})
+        self.write_recipe(self.target("server", packageFeed="feed", packages={"Module": "1.0.0"}))
+        run = self.build("output")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        target = json.loads((self.root / "lock.json").read_bytes())["targets"][0]
+        self.assertEqual([p["id"] for p in target["packages"]], ["Module", "System.Text.Json"])
+
+    def test_a_failed_resolution_names_the_package(self):
+        self.package("Module", "1.0.0", {"Absent": "1.0.0"})
+        self.write_recipe(self.target("server", packageFeed="feed", packages={"Module": "1.0.0"}))
+        run = self.build("output")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("NU1101 Absent", run.stderr)
 
     def test_host_packages_fail_on_invalid_declarations_or_conflicts(self):
         self.host_recipe()

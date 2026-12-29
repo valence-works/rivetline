@@ -11,7 +11,8 @@ internal static partial class PackageInputs
 {
     internal static async Task<(IReadOnlyList<PackageArchive> Packages, JsonElement? NuGetLock)> PrepareAsync(
         TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, string destination,
-        CancellationToken token, IReadOnlyDictionary<string, string>? provided = null)
+        CancellationToken token, IReadOnlyDictionary<string, string>? provided = null,
+        IReadOnlyDictionary<string, string>? matching = null)
     {
         Directory.CreateDirectory(destination);
         var roots = target.Packages ?? new Dictionary<string, string?>();
@@ -48,7 +49,18 @@ internal static partial class PackageInputs
             return ([], null);
         }
 
-        var (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token, provided);
+        IReadOnlyList<PackageArchive> resolved;
+        JsonElement nuGetLock;
+        string archivesDirectory;
+        try
+        {
+            (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token, provided, matching);
+        }
+        catch (CommandFailure failure) when (RestoreIssues(workspace) is { Count: > 0 } issues)
+        {
+            throw new CommandFailure(failure.ExitCode,
+                string.Join(", ", issues.Select(issue => $"{issue.Code} {issue.Id}").Distinct().Take(12)));
+        }
         await CopyLockedAsync(resolved, Directory.EnumerateFiles(archivesDirectory, "*.nupkg", SearchOption.AllDirectories),
             destination, target, token);
         return (resolved, nuGetLock);
@@ -56,7 +68,7 @@ internal static partial class PackageInputs
 
     internal static async Task<(IReadOnlyList<PackageArchive> Packages, JsonElement NuGetLock, string ArchiveDirectory)> RestoreAsync(
         TargetRecipe target, TargetLock? locked, string recipeDirectory, string workspace, CancellationToken token,
-        IReadOnlyDictionary<string, string>? provided = null)
+        IReadOnlyDictionary<string, string>? provided = null, IReadOnlyDictionary<string, string>? matching = null)
     {
         var roots = target.Packages!;
         if (!Framework().IsMatch(target.TargetFramework ?? ""))
@@ -98,6 +110,11 @@ internal static partial class PackageInputs
 
         var properties = new XElement("PropertyGroup", new XElement("TargetFramework", target.TargetFramework),
             new XElement("RestorePackagesWithLockFile", "true"), new XElement("TreatWarningsAsErrors", "true"));
+        // NuGet takes the lowest version that a dependency range allows. For a package that the host's publisher released
+        // with it that would be an older one, without the fixes that belong to this host.
+        var transitive = new Dictionary<string, string>(matching ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, version) in provided ?? new Dictionary<string, string>()) transitive[id] = version;
+        foreach (var id in pins.Keys.Where(id => provided?.ContainsKey(id) != true)) transitive.Remove(id);
         var restore = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"), properties);
         if (provided is not null)
         {
@@ -106,7 +123,9 @@ internal static partial class PackageInputs
                 new XElement("ManagePackageVersionsCentrally", true),
                 new XElement("CentralPackageFloatingVersionsEnabled", true),
                 new XElement("CentralPackageTransitivePinningEnabled", true)));
-            var versions = new Dictionary<string, string>(provided, StringComparer.OrdinalIgnoreCase);
+            var versions = new Dictionary<string, string>(transitive, StringComparer.OrdinalIgnoreCase);
+            // A plain version is a minimum, so NuGet would replace a missing one by a newer one.
+            foreach (var id in transitive.Keys.Where(id => !provided.ContainsKey(id))) versions[id] = $"[{transitive[id]}]";
             foreach (var (id, version) in pins)
             {
                 if (provided.TryGetValue(id, out var supplied))
@@ -133,7 +152,12 @@ internal static partial class PackageInputs
             "--no-http-cache", "-p:RestoreFallbackFolders=", "-p:DisableImplicitNuGetFallbackFolder=true",
             "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false",
             provided is null ? "-p:ImportDirectoryPackagesProps=false" : "-p:ImportDirectoryPackagesProps=true",
-            "-p:ImportDirectorySolutionProps=false"
+            "-p:ImportDirectorySolutionProps=false",
+            // The packages load in another host. Its loader needs every dependency that a package names, and the SDK would
+            // leave out the ones that its own copy of the shared framework supersedes.
+            "-p:RestoreEnablePackagePruning=false",
+            // A vulnerability published tomorrow must not stop the replay of today's lock. Scan the image instead.
+            "-p:NuGetAudit=false"
         };
         if (locked?.NuGetLock is { } restoreLock)
         {
@@ -152,7 +176,7 @@ internal static partial class PackageInputs
             {
                 if (!library.Value.TryGetProperty("dependencies", out var dependencies)) continue;
                 foreach (var dependency in dependencies.EnumerateObject())
-                    if (provided.TryGetValue(dependency.Name, out var supplied) &&
+                    if (transitive.TryGetValue(dependency.Name, out var supplied) &&
                         !VersionRange.Parse(dependency.Value.GetString()!).Satisfies(NuGetVersion.Parse(supplied)))
                         throw InvalidHost($"The base version of '{dependency.Name}' conflicts with '{library.Name}'.");
             }
@@ -190,6 +214,23 @@ internal static partial class PackageInputs
             throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has resolved package bytes different from its distribution lock.");
         using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(lockPath, token));
         return (resolved, document.RootElement.Clone(), packages);
+    }
+
+    // Take package identities from NuGet's structured logs, never messages or URLs.
+    internal static IReadOnlyList<(string Id, string Code)> RestoreIssues(string workspace)
+    {
+        var issues = new List<(string, string)>();
+        try
+        {
+            using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(workspace, "obj", "project.assets.json")));
+            if (assets.RootElement.TryGetProperty("logs", out var logs))
+                foreach (var log in logs.EnumerateArray())
+                    if (log.TryGetProperty("libraryId", out var library) && library.GetString() is { } id &&
+                        PackageId().IsMatch(id) && log.TryGetProperty("code", out var code))
+                        issues.Add((id, code.GetString() ?? ""));
+        }
+        catch (Exception error) when (error is IOException or JsonException) { }
+        return issues;
     }
 
     private static async Task CopyLockedAsync(IReadOnlyList<PackageArchive> selected, IEnumerable<string> files,
