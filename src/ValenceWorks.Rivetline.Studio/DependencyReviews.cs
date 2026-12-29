@@ -197,7 +197,7 @@ internal sealed partial class Workspace
             }
             catch (CommandFailure failure)
             {
-                var issues = RestoreIssues(scratch);
+                var issues = PackageInputs.RestoreIssues(scratch);
                 var missing = issues.Where(issue => issue.Code is "NU1100" or "NU1101" or "NU1102")
                     .Select(issue => issue.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 // Never send a pinned or explicitly mapped ID to another feed, even if it is missing.
@@ -271,23 +271,6 @@ internal sealed partial class Workspace
         }
         // This config lives in a private temporary directory and never enters a review, image, or bundle.
         new XElement("configuration", settings, mapping, credentials).Save(path);
-    }
-
-    // Take package identities from NuGet's structured logs, never messages or URLs.
-    private static IReadOnlyList<(string Id, string Code)> RestoreIssues(string scratch)
-    {
-        var issues = new List<(string, string)>();
-        try
-        {
-            using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch, "obj", "project.assets.json")));
-            if (assets.RootElement.TryGetProperty("logs", out var logs))
-                foreach (var log in logs.EnumerateArray())
-                    if (log.TryGetProperty("libraryId", out var library) && library.GetString() is { } id &&
-                        PackageIdentity.IsMatch(id) && log.TryGetProperty("code", out var code))
-                        issues.Add((id, code.GetString() ?? ""));
-        }
-        catch (Exception error) when (error is IOException or JsonException) { }
-        return issues;
     }
 
     private static string RestoreDiagnostic(CommandFailure failure, IEnumerable<string> ids, bool canSearch, bool searched)

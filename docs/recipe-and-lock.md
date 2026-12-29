@@ -195,12 +195,16 @@ The generated `nuplane.lock.json` and `profile-desired.json` files in the packag
 
 The lock binds the recipe hash, target identity, platform, base reference, context hash, and exact package inventory. NuGet resolution also captures its restore lock. On replay, a missing archive, changed hash, or changed recipe or context stops the build. A newer or older package remains ineligible as a fallback.
 
+NuGet's vulnerability audit is off, because an advisory published tomorrow must not stop the replay of today's lock. Scan the built image instead.
+
+Version 1.6 also bakes the dependencies that the .NET SDK leaves out because its own framework carries them; a package loader needs them all. Resolve such a recipe once more after the update: `--locked` refuses its older lock.
+
 To change inputs, write a new lock through a fresh build. Review the diff and retain the prior lock and receipt with their original artifacts.
 
 ## Host packages
 
 Set `"useHostPackages": true` on a registry target with `packages` and either `nuGetConfig` or `packageFeed`. The SDK and CLI inspect a pinned platform manifest using Docker. They copy the dependency file from a stopped container without running the image. This requires registry access even during prepare and locked replay. Local base layouts and preselected inventories use the ordinary path.
 
-Use labels under `io.valenceworks.image-profile.`. Set `contract` to `2`, `tfm` to the target framework and `deps` to the published file under `/app`, for example `/app/CShells.Host.deps.json`. Set `provided` to a comma-separated list of package IDs the host shares with extensions. Only the dependency file supplies versions. Contract 1 infers all package libraries from that file.
+Use labels under `io.valenceworks.image-profile.`. Set `contract` to `2`, `tfm` to the target framework and `deps` to the published file under `/app`, for example `/app/CShells.Host.deps.json`. Set `provided` to a comma-separated list of package IDs the host shares with extensions. Only the dependency file supplies versions. Contract 1 infers all package libraries from that file. From version 1.6 it also takes the host's own projects that `Nuplane:HostProvidedPackages` names in `appsettings.Production.json`, or else in `appsettings.json`, beside that file. A product that publishes those projects as packages would otherwise end up in the image twice.
 
 Rivetline checks the declared versions against the graph, including transitive version ranges. Explicit roots remain in the image. Shared transitive packages stay in the NuGet lock and are omitted from the baked archives. The distribution lock records the supplied versions in `providedPackages`. Replay rejects changes to the host declaration or package graph.

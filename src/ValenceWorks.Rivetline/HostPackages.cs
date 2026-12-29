@@ -7,6 +7,7 @@ namespace ValenceWorks.Rivetline;
 internal static partial class PackageInputs
 {
     private const string Label = "io.valenceworks.image-profile.";
+    private static readonly JsonDocumentOptions Settings = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     // Read the same platform manifest that BuildKit will use. Never execute the base.
     internal static async Task<SortedDictionary<string, string>> ReadHostAsync(
@@ -24,18 +25,41 @@ internal static partial class PackageInputs
         {
             await Command.RunAsync("docker", ["create", "--pull", "never", "--platform", target.Platform,
                 "--name", name, reference], workspace, token);
-            var file = Path.Combine(workspace, "host.deps.json");
-            await Command.RunAsync("docker", ["cp", $"{name}:{path}", file], workspace, token);
-            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
-                throw InvalidHost("The host dependency file must be a regular file.");
-            await using var stream = File.OpenRead(file);
-            using var deps = await JsonDocument.ParseAsync(stream, cancellationToken: token);
-            return ReadProvided(target, deps.RootElement, provided);
+            using var deps = await CopyJsonAsync(name, path, workspace, token);
+            return ReadProvided(target, deps.RootElement, provided,
+                provided is null ? await ReadSharedAsync(name, Path.GetDirectoryName(path)!, workspace, token) : new HashSet<string>());
         }
         finally
         {
             await RemoveContainerAsync(name, workspace);
         }
+    }
+
+    // A package that the host declares as its own must not be baked too: the types of a second copy are not the host's types.
+    // The Production settings replace the list of the general ones, as they do in the running host.
+    private static async Task<IReadOnlySet<string>> ReadSharedAsync(string container, string directory, string workspace, CancellationToken token)
+    {
+        foreach (var file in new[] { "appsettings.Production.json", "appsettings.json" })
+        {
+            JsonDocument settings;
+            try { settings = await CopyJsonAsync(container, $"{directory}/{file}", workspace, token); }
+            catch (CommandFailure) { continue; } // A host needs neither file.
+            using (settings)
+                if (settings.RootElement.TryGetProperty("Nuplane", out var nuplane) &&
+                    nuplane.TryGetProperty("HostProvidedPackages", out var ids))
+                    return ids.EnumerateArray().Select(id => id.GetString()!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        return new HashSet<string>();
+    }
+
+    private static async Task<JsonDocument> CopyJsonAsync(string container, string path, string workspace, CancellationToken token)
+    {
+        var file = Path.Combine(workspace, "host-" + Path.GetFileName(path));
+        await Command.RunAsync("docker", ["cp", $"{container}:{path}", file], workspace, token);
+        if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+            throw InvalidHost("The host dependency and settings files must be regular files.");
+        await using var stream = File.OpenRead(file);
+        return await JsonDocument.ParseAsync(stream, Settings, token);
     }
 
     internal static async Task RemoveContainerAsync(string name, string workspace)
@@ -60,7 +84,8 @@ internal static partial class PackageInputs
         return (path, ids.Length == 0 ? [] : ids.Split(',', StringSplitOptions.TrimEntries));
     }
 
-    internal static SortedDictionary<string, string> ReadProvided(TargetRecipe target, JsonElement dependencies, string[]? ids)
+    private static SortedDictionary<string, string> ReadProvided(TargetRecipe target, JsonElement dependencies, string[]? ids,
+        IReadOnlySet<string> sharedProjects)
     {
         var selected = ids?.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (selected is not null && selected.Count != ids!.Length)
@@ -68,8 +93,9 @@ internal static partial class PackageInputs
         var shared = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in dependencies.GetProperty("libraries").EnumerateObject())
         {
-            if (item.Value.GetProperty("type").GetString() != "package") continue;
             var parts = item.Name.Split('/');
+            // The host's own projects have a package too when the product publishes them.
+            if (item.Value.GetProperty("type").GetString() != "package" && !sharedProjects.Contains(parts[0])) continue;
             if (selected is not null && !selected.Contains(parts[0])) continue;
             ValidateId(parts[0], target);
             if (parts.Length != 2 || !NuGetVersion.TryParse(parts[1], out var version) ||

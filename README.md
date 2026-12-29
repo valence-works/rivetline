@@ -45,6 +45,8 @@ The SDK exposes sanitized failures with phase, target, category, diagnostic and 
 
 A recipe names one or more Linux image targets. You can give the application an ID and a version. Git is optional. Each target has one base image and a local assembly context. Write `FROM rivetline-base` in the context's Dockerfile. Rivetline binds it to the locked image digest, using a local OCI layout when `baseLayout` is set. Remote access to the base may be required if the recipe supplies a registry reference without a local layout. Build steps run with networking disabled. Use a trusted context and Dockerfile.
 
+The [Elsa production example](examples/elsa-production/) is a repository to copy for an own Elsa server on PostgreSQL, with an Azure pipeline.
+
 The [recipe pipeline example](examples/RecipePipeline/) includes a committed recipe and lock, a pinned local .NET tool manifest, and build and publish scripts for GitHub Actions and Azure Pipelines. Run the local push proof from a committed checkout:
 
 ```bash

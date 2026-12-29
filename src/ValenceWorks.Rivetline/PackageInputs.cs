@@ -48,7 +48,18 @@ internal static partial class PackageInputs
             return ([], null);
         }
 
-        var (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token, provided);
+        IReadOnlyList<PackageArchive> resolved;
+        JsonElement nuGetLock;
+        string archivesDirectory;
+        try
+        {
+            (resolved, nuGetLock, archivesDirectory) = await RestoreAsync(target, locked, recipeDirectory, workspace, token, provided);
+        }
+        catch (CommandFailure failure) when (RestoreIssues(workspace) is { Count: > 0 } issues)
+        {
+            throw new CommandFailure(failure.ExitCode,
+                string.Join(", ", issues.Select(issue => $"{issue.Code} {issue.Id}").Distinct().Take(12)));
+        }
         await CopyLockedAsync(resolved, Directory.EnumerateFiles(archivesDirectory, "*.nupkg", SearchOption.AllDirectories),
             destination, target, token);
         return (resolved, nuGetLock);
@@ -133,7 +144,12 @@ internal static partial class PackageInputs
             "--no-http-cache", "-p:RestoreFallbackFolders=", "-p:DisableImplicitNuGetFallbackFolder=true",
             "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false",
             provided is null ? "-p:ImportDirectoryPackagesProps=false" : "-p:ImportDirectoryPackagesProps=true",
-            "-p:ImportDirectorySolutionProps=false"
+            "-p:ImportDirectorySolutionProps=false",
+            // The packages load in another host. Its loader needs every dependency that a package names, and the SDK would
+            // leave out the ones that its own copy of the shared framework supersedes.
+            "-p:RestoreEnablePackagePruning=false",
+            // A vulnerability published tomorrow must not stop the replay of today's lock. Scan the image instead.
+            "-p:NuGetAudit=false"
         };
         if (locked?.NuGetLock is { } restoreLock)
         {
@@ -190,6 +206,23 @@ internal static partial class PackageInputs
             throw new BuildInputException(DistributionFailureCategory.Integrity, $"Target '{target.Name}' has resolved package bytes different from its distribution lock.");
         using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(lockPath, token));
         return (resolved, document.RootElement.Clone(), packages);
+    }
+
+    // Take package identities from NuGet's structured logs, never messages or URLs.
+    internal static IReadOnlyList<(string Id, string Code)> RestoreIssues(string workspace)
+    {
+        var issues = new List<(string, string)>();
+        try
+        {
+            using var assets = JsonDocument.Parse(File.ReadAllText(Path.Combine(workspace, "obj", "project.assets.json")));
+            if (assets.RootElement.TryGetProperty("logs", out var logs))
+                foreach (var log in logs.EnumerateArray())
+                    if (log.TryGetProperty("libraryId", out var library) && library.GetString() is { } id &&
+                        PackageId().IsMatch(id) && log.TryGetProperty("code", out var code))
+                        issues.Add((id, code.GetString() ?? ""));
+        }
+        catch (Exception error) when (error is IOException or JsonException) { }
+        return issues;
     }
 
     private static async Task CopyLockedAsync(IReadOnlyList<PackageArchive> selected, IEnumerable<string> files,

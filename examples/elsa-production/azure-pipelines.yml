@@ -1,0 +1,45 @@
+# Set these pipeline variables:
+#   registryConnection  a Docker Registry service connection
+#   image               the repository to publish to, such as registry.example.com/team/elsa-server
+#   ELSA_EF_CONNECTION  the database, as a secret
+trigger:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  tag: $(Build.BuildId)
+
+steps:
+  - task: UseDotNet@2
+    inputs:
+      packageType: sdk
+      version: 10.0.x
+
+  - bash: |
+      set -euo pipefail
+      dotnet tool restore
+      docker buildx create --use --driver docker-container
+      dotnet tool run rivetline -- build --recipe recipe.json --lock recipe.lock.json --locked \
+        --output "$(Build.ArtifactStagingDirectory)/image"
+    displayName: Bake the image
+
+  - task: Docker@2
+    inputs:
+      command: login
+      containerRegistry: $(registryConnection)
+
+  - bash: |
+      set -euo pipefail
+      skopeo copy --preserve-digests --authfile "$DOCKER_CONFIG/config.json" \
+        "oci-archive:$(Build.ArtifactStagingDirectory)/image/elsa-server.oci.tar" "docker://$(image):$(tag)"
+    displayName: Publish the image
+
+  - bash: bash migrate.sh "$(image):$(tag)"
+    displayName: Apply the migrations
+    env:
+      ELSA_EF_CONNECTION: $(ELSA_EF_CONNECTION)
+
+  # Deploy "$(image):$(tag)" here.
