@@ -48,6 +48,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public, "Identity" GRANT SELECT, INSERT, UPDA
 ALTER DEFAULT PRIVILEGES IN SCHEMA public, "Identity" GRANT USAGE, SELECT ON SEQUENCES TO elsa_app;
 ```
 
+A database made with PostgreSQL 14 or older lets every account create tables in `public`. There, a superuser also runs `REVOKE CREATE ON SCHEMA public FROM PUBLIC;` and gives the owner's account that right.
+
 ## Run it
 
 Give every host the same values, from your secret store:
