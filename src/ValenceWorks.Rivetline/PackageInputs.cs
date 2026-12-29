@@ -124,6 +124,8 @@ internal static partial class PackageInputs
                 new XElement("CentralPackageFloatingVersionsEnabled", true),
                 new XElement("CentralPackageTransitivePinningEnabled", true)));
             var versions = new Dictionary<string, string>(transitive, StringComparer.OrdinalIgnoreCase);
+            // A plain version is a minimum, so NuGet would replace a missing one by a newer one.
+            foreach (var id in transitive.Keys.Where(id => !provided.ContainsKey(id))) versions[id] = $"[{transitive[id]}]";
             foreach (var (id, version) in pins)
             {
                 if (provided.TryGetValue(id, out var supplied))

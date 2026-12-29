@@ -241,6 +241,9 @@ class TestDistribution(unittest.TestCase):
         fixed = json.dumps({"Library": "1.0.1", "Unused": "1.0.0"})
         self.assertEqual(baked("fixed", {"Module": "1.0.0"}, fixed), {"Module": "1.0.0", "Library": "1.0.1"})
         self.assertEqual(baked("chosen", {"Module": "1.0.0", "Library": "1.0.2"}, fixed), {"Module": "1.0.0", "Library": "1.0.2"})
+        self.assertIn("NU1102 Library", baked("missing", {"Module": "1.0.0"}, json.dumps({"Library": "1.0.0.1"})))
+        self.assertEqual(baked("preview", {"Module": "1.0.0"}, json.dumps({"Unused": "1.0.0-preview.1"})),
+                         {"Module": "1.0.0", "Library": "1.0.0"})
         self.assertIn("The host's versions.json is not valid.", baked("invalid", {"Module": "1.0.0"}, "[]"))
 
     def test_packages_keep_dependencies_that_the_sdk_framework_supersedes(self):

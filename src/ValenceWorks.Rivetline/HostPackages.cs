@@ -77,7 +77,8 @@ internal static partial class PackageInputs
             foreach (var package in file.RootElement.EnumerateObject())
             {
                 ValidateId(package.Name, target);
-                versions.Add(package.Name, ExactVersion(package.Value.GetString() ?? throw new JsonException(), target).ToNormalizedString());
+                if (!NuGetVersion.TryParse(package.Value.GetString(), out var version)) throw new JsonException();
+                versions.Add(package.Name, version.ToNormalizedString());
             }
             return versions;
         }
