@@ -26,7 +26,7 @@ if (unknown.Length > 0)
 foreach (var id in packages.Select(package => package.Key).Where(versions.ContainsKey).ToArray())
     packages[id] = versions[id];
 target["baseImage"] = image;
-File.WriteAllText(recipePath, recipe.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+File.WriteAllText(recipePath, recipe.ToJsonString(new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" }) + "\n");
 Console.WriteLine($"recipe.json now uses {image}");
 return 0;
 

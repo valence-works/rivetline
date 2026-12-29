@@ -1,15 +1,15 @@
-# Set these pipeline variables:
-#   registryConnection  a Docker Registry service connection
-#   image               the repository to publish to, such as registry.example.com/team/elsa-server
-#   ELSA_EF_CONNECTION  the database, as a secret
+# Edit the variables below, and add the database as the secret pipeline variable ELSA_EF_CONNECTION.
 trigger:
   branches:
     include: [main]
+pr: none
 
 pool:
   vmImage: ubuntu-24.04
 
 variables:
+  registryConnection: my-registry # a Docker Registry service connection
+  image: registry.example.com/team/elsa-server
   tag: $(Build.BuildId)
 
 steps:

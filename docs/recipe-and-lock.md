@@ -197,7 +197,9 @@ The lock binds the recipe hash, target identity, platform, base reference, conte
 
 NuGet's vulnerability audit is off, because an advisory published tomorrow must not stop the replay of today's lock. Scan the built image instead.
 
-Version 1.6 also bakes the dependencies that the .NET SDK leaves out because its own framework carries them; a package loader needs them all. Resolve such a recipe once more after the update: `--locked` refuses its older lock.
+Version 1.6 also bakes the dependencies that the .NET SDK leaves out because its own framework carries them; a package loader needs them all. NuGet reports `NU1102` for such a package when an older lock lacks it.
+
+A lock from before 1.6 therefore stops working when its recipe has such packages, or when its contract 1 base [shares its own projects](#host-packages). Delete the lock and resolve the recipe again.
 
 To change inputs, write a new lock through a fresh build. Review the diff and retain the prior lock and receipt with their original artifacts.
 
@@ -206,5 +208,7 @@ To change inputs, write a new lock through a fresh build. Review the diff and re
 Set `"useHostPackages": true` on a registry target with `packages` and either `nuGetConfig` or `packageFeed`. The SDK and CLI inspect a pinned platform manifest using Docker. They copy the dependency file from a stopped container without running the image. This requires registry access even during prepare and locked replay. Local base layouts and preselected inventories use the ordinary path.
 
 Use labels under `io.valenceworks.image-profile.`. Set `contract` to `2`, `tfm` to the target framework and `deps` to the published file under `/app`, for example `/app/CShells.Host.deps.json`. Set `provided` to a comma-separated list of package IDs the host shares with extensions. Only the dependency file supplies versions. Contract 1 infers all package libraries from that file. From version 1.6 it also takes the host's own projects that `Nuplane:HostProvidedPackages` names in `appsettings.Production.json`, or else in `appsettings.json`, beside that file. A product that publishes those projects as packages would otherwise end up in the image twice.
+
+NuGet gives a dependency that you don't name the lowest version its range allows. When you publish packages with your base image, that can be one without your latest fix. Set the label `versions` to a JSON file under `/app` that maps each package ID to the version for this image, for example `{"Example.Engine": "1.0.1"}`. Rivetline takes a dependency in exactly that version. The file adds no packages, and a version in the recipe wins. Rivetline reads this label from version 1.6.
 
 Rivetline checks the declared versions against the graph, including transitive version ranges. Explicit roots remain in the image. Shared transitive packages stay in the NuGet lock and are omitted from the baked archives. The distribution lock records the supplied versions in `providedPackages`. Replay rejects changes to the host declaration or package graph.

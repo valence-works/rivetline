@@ -250,7 +250,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
             var context = Path.Combine(directory, "context");
             var reference = prior?.BaseImage ?? target.BaseImage;
             var platformDigest = "";
-            SortedDictionary<string, string>? provided = null;
+            HostPackages? host = null;
             if (target.UseHostPackages)
             {
                 if (target.Packages is not { Count: > 0 } || target.BaseLayout is not null ||
@@ -259,16 +259,16 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
                         "Host package resolution requires a registry base and NuGet package roots.");
                 state.Enter(DistributionBuildPhase.BaseResolution, DistributionFailureCategory.Resolution, target.Name);
                 (reference, platformDigest) = await ResolveBaseAsync(target, prior?.BaseImage, null, directory, token);
-                provided = await PackageInputs.ReadHostAsync(target, Repository(reference) + "@" + platformDigest, directory, token);
-                if (prior is not null && (prior.ProvidedPackages is null || prior.ProvidedPackages.Count != provided.Count ||
-                    prior.ProvidedPackages.Any(p => !provided.TryGetValue(p.Key, out var version) || p.Value != version)))
+                host = await PackageInputs.ReadHostAsync(target, Repository(reference) + "@" + platformDigest, directory, token);
+                if (prior is not null && (prior.ProvidedPackages is null || prior.ProvidedPackages.Count != host.Provided.Count ||
+                    prior.ProvidedPackages.Any(p => !host.Provided.TryGetValue(p.Key, out var version) || p.Value != version)))
                     throw new BuildInputException(DistributionFailureCategory.Integrity, "The host packages differ from the lock.");
             }
             else if (prior?.ProvidedPackages is not null)
                 throw new BuildInputException(DistributionFailureCategory.Integrity, "Unexpected host packages in the lock.");
             state.Enter(DistributionBuildPhase.PackageResolution, DistributionFailureCategory.Resolution, target.Name);
             var packageDirectory = Path.Combine(directory, "packages");
-            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token, provided);
+            var (packages, nugetLock) = await PackageInputs.PrepareAsync(target, prior, recipeDirectory, directory, packageDirectory, token, host?.Provided, host?.Matching);
             state.Enter(DistributionBuildPhase.Inputs, DistributionFailureCategory.InvalidInput, target.Name);
             var declared = target.Assembly is null ? null :
                 await AssemblyContext.PrepareAsync(target, recipeDirectory, directory, packages, token);
@@ -283,7 +283,7 @@ public sealed partial class DistributionBuilder : IDistributionBuilder, IDistrib
                 throw new InvalidOperationException($"Target '{target.Name}' must use one FROM rivetline-base and Docker's bundled frontend.");
             var baseLayout = target.BaseLayout is null ? null : Path.GetFullPath(target.BaseLayout, recipeDirectory);
             staged.Add(new PreparedTarget(target, new TargetLock(target.Name, target.Platform,
-                reference, contextHash, packages, nugetLock, provided), directory, baseLayout, platformDigest, declared));
+                reference, contextHash, packages, nugetLock, host?.Provided), directory, baseLayout, platformDigest, declared));
         }
 
         // Ordinary targets need no base inspection until their inputs have been validated.

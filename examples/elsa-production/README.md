@@ -16,21 +16,24 @@ You need the .NET 10 SDK and Docker with Buildx.
 ```bash
 dotnet tool restore
 dotnet run update-elsa.cs -- 4.0.0-preview.N
-dotnet tool run rivetline -- prepare --recipe recipe.json --lock recipe.lock.json --output /tmp/elsa
+rm -rf recipe.lock.json out
+dotnet tool run rivetline -- prepare --recipe recipe.json --lock recipe.lock.json --output out
 ```
 
-Commit `recipe.json` and `recipe.lock.json`, then create the pipeline. It bakes exactly what the lock names.
+Commit `recipe.json` and `recipe.lock.json`, then create the pipeline. It bakes exactly what the lock names, so every later change of the recipe or of `context` needs the last two commands again.
 
 ## Add your own activities
 
 1. Add your feed to `NuGet.config`, with a `packageSource` pattern for your package IDs. A private feed also needs `NuGetAuthenticate@1` before the bake step.
 2. Add your package with its version to `packages` in `recipe.json`.
 3. Add its feature to `Features` in `context/shells.json`.
-4. Run `prepare` again and commit the new lock.
+4. Make a new lock with the last two commands of [First build](#first-build), and commit it.
 
 ## Move to another Elsa version
 
-Run the last two commands of [First build](#first-build) with an empty output folder, and commit both files. The script names the packages that the new version no longer has. Read that version's release notes for renamed features and settings, and for whether it needs a new database.
+Run the last three commands of [First build](#first-build) with that version, and commit both files. The script names the packages that the new version no longer has. Read that version's release notes for renamed features and settings, and for whether it needs a new database.
+
+A fix of your preview is a version like any other: `4.0.0-preview.4001.1` fixes `4.0.0-preview.4001` and keeps its database. The script writes exact versions, the fixed ones included. Elsa packages that the recipe doesn't name get the version that belongs to the image too.
 
 The pipeline applies new migrations before you deploy. Replace the hosts one at a time.
 
