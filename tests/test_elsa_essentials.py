@@ -201,6 +201,10 @@ def layout(folder, connection):
         for name, database in databases.items():
             present = sql(database, f"select to_regclass('public.{table}') is not null") == "t"
             assert present == (name == connection_name), f"{table} is in the wrong database."
+    # The other stores use ConnectionStrings__Elsa. Without a provider they would silently fall back to SQLite.
+    for table in ["elsa_secrets", "elsa_studio_preferences", "identity_users", "identity_provider_configurations"]:
+        assert sql(identity, f"select to_regclass('public.{table}') is not null") == "t", f"{table} is not in PostgreSQL."
+    assert sql(identity, "select count(*) > 0 from identity_users") == "t", "The administrator is not in PostgreSQL."
     # A new container has no local data, so everything it returns comes from PostgreSQL.
     verify(Server(image, platform, settings).sign_in(password), records)
     print(f"The {folder.name} layout passed on {platform} with {len(databases)} database(s).", flush=True)

@@ -71,9 +71,9 @@ def read_features(packages, names):
 
 def package_versions(image, platform):
     """Read which package versions belong to this Elsa release. Previews up to 4000 have no such list."""
-    result = subprocess.run(["docker", "run", "--rm", "--platform", platform, "--network", "none", "--entrypoint", "cat",
-                             image, "/app/package-versions.json"], capture_output=True, text=True)
-    return json.loads(result.stdout) if result.returncode == 0 else {}
+    script = "test ! -e /app/package-versions.json || cat /app/package-versions.json"
+    return json.loads(subprocess.check_output(["docker", "run", "--rm", "--platform", platform, "--network", "none",
+                                               "--entrypoint", "sh", image, "-c", script]) or "{}")
 
 
 def decision_packages(version, image, platform):
@@ -82,6 +82,8 @@ def decision_packages(version, image, platform):
     packages = document["packages"]
     if version != document["elsa"]:
         versions = package_versions(image, platform)
+        if not versions:
+            raise SystemExit(f"Elsa {version} does not list its package versions. Choose {document['elsa']} or later.")
         missing = [package["id"] for package in packages if package["id"] not in versions]
         if missing:
             raise SystemExit(f"Elsa {version} does not list {', '.join(missing)}. Update decisions.json for this release.")
@@ -125,7 +127,12 @@ def stage(keelchart, version, root, platform, work, decisions=False):
     app = json.loads((HERE / "published.json").read_bytes())
     if decisions:
         app.update(json.loads((HERE / "application.json").read_bytes()))
-    for feature, settings in json.loads(files.pop(overlay))["CShells"]["Shells"]["default"]["Features"].items():
+    postgresql = json.loads(files.pop(overlay))
+    provided = postgresql["CShells"]["Shells"]["default"].pop("Features")
+    if postgresql != {"CShells": {"Shells": {"default": {}}}}:
+        # Leaving these out would silently keep stores on SQLite.
+        raise SystemExit(f"Essentials {version} has PostgreSQL settings that this script does not know: {json.dumps(postgresql)}")
+    for feature, settings in provided.items():
         if decisions and feature in WORKFLOW_STORES:
             continue  # A provider here would override the resource that the deployment selects.
         # Studio starts the image without a network, so that check goes back to SQLite.

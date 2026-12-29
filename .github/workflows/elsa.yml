@@ -1,28 +1,32 @@
 name: Elsa
 
 # Builds the Elsa Essentials example with Decisions from public inputs and runs it on PostgreSQL. A pull request uses the
-# release that the example pins. The daily run takes the newest preview, so it can fail because Elsa changed.
+# release that the example pins. The daily run takes the newest preview, so it can also fail because Elsa changed.
 on:
   schedule:
     - cron: '23 6 * * *'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Elsa release, for example 4.0.0-preview.4000. Empty takes the newest preview.'
+        description: 'Elsa release, for example 4.0.0-preview.4000. 4000 is the first that works. Empty takes the newest preview.'
         type: string
   pull_request:
     paths:
       - .github/workflows/elsa.yml
       - examples/elsa-essentials/**
+      - src/**
+      - compose.yaml
+      - Directory.Build.props
       - tests/test_elsa_essentials.py
+      - tests/test_studio.py
       - tests/test_studio_integrations.py
 
 permissions:
   contents: read
 
 concurrency:
-  group: elsa-${{ github.ref }}
-  cancel-in-progress: true
+  group: elsa-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   essentials:
@@ -47,12 +51,14 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+(\.[0-9]+)?)?$'
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             VERSION="$(jq -r .elsa examples/elsa-essentials/decisions.json)"
           elif [[ -z "$VERSION" ]]; then
             VERSION="$(curl -fsS --retry 5 "https://hub.docker.com/v2/repositories/elsaworkflows/elsa-essentials-host/tags?page_size=100&ordering=last_updated" |
               jq -er '[.results[].name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+-preview\\.[0-9]+(\\.[0-9]+)?$"))] | max_by([scan("[0-9]+") | tonumber])')"
           fi
+          [[ "$VERSION" =~ $pattern ]] || { echo "::error::Name an Elsa release such as 4.0.0-preview.4000."; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Elsa Essentials \`$VERSION\` on \`$(uname -m)\`" >> "$GITHUB_STEP_SUMMARY"
 
