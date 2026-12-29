@@ -358,7 +358,7 @@ Each selection goes through one Keelchart plan and a single approval covering al
 
 ### Logical connections and application requirements
 
-The Elsa Essentials template can also offer Decisions and leave the choice of databases to the deployment. It uses the [same published image and prerequisites](#customize-a-published-elsa-essentials-release), and downloads the Decisions packages that [decisions.json](../examples/elsa-essentials/decisions.json) pins for that release from the public Elsa feed.
+The Elsa Essentials template can also offer Decisions and leave the choice of databases to the deployment. It uses the [same published image and prerequisites](#customize-a-published-elsa-essentials-release), and downloads the Decisions packages from the public Elsa feed. [decisions.json](../examples/elsa-essentials/decisions.json) pins them for `4.0.0-preview.4000`. For a later release, the script takes the versions that the image lists in `/app/package-versions.json`, and names any package that the release no longer has.
 
 ```bash
 VERSION=4.0.0-preview.4000
@@ -366,6 +366,8 @@ python3 -B examples/elsa-essentials/stage-published.py /path/to/keelchart "$VERS
 RIVETLINE_KEELCHART="$PWD/.artifacts/essentials-decisions" \
   RIVETLINE_WORKSPACE="$PWD/.artifacts/essentials-decisions-workspace" docker compose up --build -d
 ```
+
+The [Elsa workflow](../.github/workflows/elsa.yml) runs this example on PostgreSQL every day with the newest Elsa preview, on AMD64 in Development mode.
 
 Add `--platform linux/arm64` for ARM64. Use a fresh output directory and a separate workspace. [The profile](../examples/elsa-essentials/application.json) supplies the application identity, category, provider, connection type, roles and initial logical name. Keelchart resolves the active consumers from the pinned catalog and mappings.
 
@@ -403,7 +405,7 @@ CShells__Shells__default__Configuration__Elsa__Persistence__Bindings__DecisionsE
 - **Check `/health/ready`, not only the container.** When a binding names an unknown resource, Elsa creates no tables and the check returns 503, but the container can keep running. The log says `resource-not-found`.
 - **Production needs more settings.** These layouts are tested in Development mode only. See **Run the image** under [Customize a published Elsa Essentials release](#customize-a-published-elsa-essentials-release).
 
-Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Add `--output NEW_DIRECTORY` to save the images and their requirements. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
+Run `python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build` on an isolated example workspace to verify both configurations and compare each export with its receipt and bundle. Add `--output NEW_DIRECTORY` to save the images and their requirements. With the published Elsa image, `python3 -B tests/test_elsa_essentials.py NEW_DIRECTORY` then runs them on PostgreSQL in both layouts. It needs Skopeo. Omit `--build` for review checks only. Run `node tests/test_studio_integrations.cjs http://127.0.0.1:5187` with Playwright for the editor checks. Both tests create workspace records.
 
 ## Build the published Elsa Foundation hosts together
 

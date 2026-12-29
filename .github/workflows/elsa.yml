@@ -1,0 +1,78 @@
+name: Elsa
+
+# Builds the Elsa Essentials example with Decisions from public inputs and runs it on PostgreSQL. A pull request uses the
+# release that the example pins. The daily run takes the newest preview, so it can fail because Elsa changed.
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Elsa release, for example 4.0.0-preview.4000. Empty takes the newest preview.'
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/elsa.yml
+      - examples/elsa-essentials/**
+      - tests/test_elsa_essentials.py
+      - tests/test_studio_integrations.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: elsa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  essentials:
+    name: Run Essentials and Decisions on PostgreSQL
+    if: ${{ github.event_name != 'schedule' || github.repository == 'valence-works/rivetline' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.404
+
+      - name: Choose the Elsa release
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            VERSION="$(jq -r .elsa examples/elsa-essentials/decisions.json)"
+          elif [[ -z "$VERSION" ]]; then
+            VERSION="$(curl -fsS --retry 5 "https://hub.docker.com/v2/repositories/elsaworkflows/elsa-essentials-host/tags?page_size=100&ordering=last_updated" |
+              jq -er '[.results[].name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+-preview\\.[0-9]+(\\.[0-9]+)?$"))] | max_by([scan("[0-9]+") | tonumber])')"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Elsa Essentials \`$VERSION\` on \`$(uname -m)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stage the example
+        run: |
+          set -euo pipefail
+          revision="$(sed -n 's/^REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' examples/elsa-essentials/stage.py)"
+          git init -q "$RUNNER_TEMP/keelchart"
+          git -C "$RUNNER_TEMP/keelchart" fetch -q --depth 1 https://github.com/valence-works/keelchart "$revision"
+          python3 -B examples/elsa-essentials/stage-published.py "$RUNNER_TEMP/keelchart" "$VERSION" "$RUNNER_TEMP/essentials" --decisions
+
+      - name: Review and build both database layouts in Studio
+        run: |
+          set -euo pipefail
+          RIVETLINE_KEELCHART="$RUNNER_TEMP/essentials" docker compose up --build -d
+          python3 -B tests/test_studio_integrations.py http://127.0.0.1:5187 --build --output "$RUNNER_TEMP/images"
+
+      - name: Run the images on PostgreSQL
+        run: python3 -B tests/test_elsa_essentials.py "$RUNNER_TEMP/images"
+
+      - name: Show the Studio log
+        if: failure()
+        run: docker compose logs --tail 200
