@@ -88,7 +88,8 @@ def decision_packages(version, image, platform):
         packages = [dict(id=package["id"], version=versions[package["id"]]) for package in packages]
     pins, archives = [], {}
     for package in packages:
-        name = f"{package['id']}.{package['version']}.nupkg"
+        # Studio looks for archives by their lowercase name.
+        name = f"{package['id']}.{package['version']}.nupkg".lower()
         url = f"{document['feed']}/v3/packages/{package['id']}/{package['version']}/{name}".lower()
         with urllib.request.urlopen(url, timeout=60) as response:
             archives[name] = response.read()
